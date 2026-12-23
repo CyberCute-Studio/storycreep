@@ -1,0 +1,57 @@
+{
+  "entry": {
+    "boardId": "bd_000000000000000000000000B1",
+    "nodeId": "nd_000000000000000000000000N1"
+  },
+  "functions": [
+    {
+      "name": "give_item",
+      "parameters": [
+        {
+          "name": "item",
+          "type": "string"
+        },
+        {
+          "name": "count",
+          "type": "int"
+        }
+      ],
+      "pure": false,
+      "returns": "int"
+    },
+    {
+      "description": "Whether the player has the item.",
+      "name": "has_item",
+      "parameters": [
+        {
+          "name": "item",
+          "type": "string"
+        }
+      ],
+      "pure": true,
+      "returns": "bool"
+    },
+    {
+      "name": "roll",
+      "parameters": [
+        {
+          "name": "sides",
+          "type": "int"
+        }
+      ],
+      "pure": false,
+      "returns": "int"
+    },
+    {
+      "name": "weather",
+      "parameters": [],
+      "pure": true,
+      "returns": "string"
+    }
+  ],
+  "schemaVersion": 1,
+  "signals": [
+    "bell",
+    "door_open"
+  ]
+}

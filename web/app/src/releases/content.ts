@@ -4,7 +4,7 @@
 // (FR-TEXT-04 AC2), breadth-first from the entry node along the connections
 // in the order of each node's ports and choices, and then the nodes that it
 // does not reach, its variables, its component types and components, and
-// its project's entry and signals. It is of the files alone, and of nothing
+// its project's entry, signals, and host functions. It is of the files alone, and of nothing
 // of the project's document, so that what it shows is the release as it was
 // published, whatever the draft has become.
 
@@ -16,6 +16,7 @@ import type {
   ComponentTypes,
   Connection,
   Entry,
+  Function as HostFunction,
   Manifest,
   Node,
   Settings,
@@ -42,6 +43,8 @@ export interface ReleaseContent {
   entry?: Entry;
   /** The names of the signals that the project's scripts emit. */
   signals: string[];
+  /** The host functions that the project declares, sorted by name, [] for none. */
+  functions: HostFunction[];
   boards: ReleaseBoard[];
   variables: Variable[];
   componentTypes: ComponentType[];
@@ -140,6 +143,7 @@ export function readRelease(
   return {
     ...(settings.entry === undefined ? {} : { entry: settings.entry }),
     signals: settings.signals,
+    functions: settings.functions ?? [],
     boards,
     variables: read<Variables>("project/variables.json").variables,
     componentTypes: read<ComponentTypes>("project/component_types.json")

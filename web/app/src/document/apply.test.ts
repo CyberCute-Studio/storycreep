@@ -571,6 +571,57 @@ describe("the board appliers", () => {
     });
     expect(result.sure(projectId)).toBe(true);
   });
+
+  it("declares a host function, changes it, its name too, and deletes it, sorted by name and surely, and nothing that the server refuses", () => {
+    const hasItem = {
+      name: "has_item",
+      parameters: [{ name: "item", type: "string" as const }],
+      returns: "bool" as const,
+      pure: true,
+    };
+    const give = { ...hasItem, name: "give", pure: false };
+    const added = apply(
+      docOf(),
+      command("project.add_function", {
+        // The server keeps no empty description.
+        function: { ...hasItem, description: "" },
+      }),
+      command("project.add_function", { function: give }),
+    );
+    expect(added.doc.project?.functions).toEqual([give, hasItem]);
+    expect(added.sure(projectId)).toBe(true);
+    const taken = apply(
+      added.doc,
+      command("project.add_function", { function: { ...give, pure: true } }),
+      command("project.change_function", {
+        name: "has_item",
+        function: { ...hasItem, name: "give" },
+      }),
+      command("project.change_function", { name: "gone", function: hasItem }),
+      command("project.delete_function", { name: "gone" }),
+    );
+    expect(taken.doc.project?.functions).toEqual([give, hasItem]);
+    const lost = { ...hasItem, name: "_lost", description: "Is it lost?" };
+    const changed = apply(
+      added.doc,
+      command("project.change_function", { name: "has_item", function: lost }),
+      command("project.change_function", {
+        name: "give",
+        function: { ...give, parameters: [] },
+      }),
+    );
+    expect(changed.doc.project?.functions).toEqual([
+      lost,
+      { ...give, parameters: [] },
+    ]);
+    const deleted = apply(
+      changed.doc,
+      command("project.delete_function", { name: "_lost" }),
+      command("project.delete_function", { name: "give" }),
+    );
+    expect(deleted.doc.project).not.toHaveProperty("functions");
+    expect(deleted.sure(projectId)).toBe(true);
+  });
 });
 
 describe("an operation held to its revisions (reconcile.ts)", () => {
@@ -1216,6 +1267,41 @@ describe("the derivation that compiles a batch's expressions again", () => {
     );
     expect(result.sure(id("node", 1))).toBe(false);
     expect(result.sure(id("variable", 1))).toBe(true);
+  });
+
+  it("makes a change of a node with a script not sure in a batch that declares, changes, or deletes a host function", () => {
+    const f = {
+      name: "f",
+      parameters: [],
+      returns: "int" as const,
+      pure: true,
+    };
+    const declared = apply(
+      docOf({ nodes: [scripted] }),
+      command("project.add_function", { function: f }),
+    ).doc;
+    for (const [doc, changes] of [
+      [
+        docOf({ nodes: [scripted] }),
+        command("project.add_function", { function: f }),
+      ],
+      [
+        declared,
+        command("project.change_function", {
+          name: "f",
+          function: { ...f, returns: "bool" },
+        }),
+      ],
+      [declared, command("project.delete_function", { name: "f" })],
+    ] as const) {
+      const result = apply(
+        doc,
+        command("node.update", { id: id("node", 1), title: "A" }),
+        changes,
+      );
+      expect(result.sure(id("node", 1))).toBe(false);
+      expect(result.sure(projectId)).toBe(true);
+    }
   });
 
   it("makes a change of a connection whose expression names a node that the batch deletes not sure, by the node's ID in either case", () => {

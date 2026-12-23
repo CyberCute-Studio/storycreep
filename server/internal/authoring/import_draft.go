@@ -21,6 +21,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/published"
 	"github.com/CyberCute-Studio/storycreep/server/internal/richtext"
 	"github.com/CyberCute-Studio/storycreep/server/internal/schemaversion"
+	"github.com/CyberCute-Studio/storycreep/server/internal/serializer"
 	"github.com/CyberCute-Studio/storycreep/server/internal/value"
 	"github.com/CyberCute-Studio/storycreep/server/internal/variable"
 )
@@ -90,6 +91,7 @@ func (c *archived) buildFromRelease(files schemaversion.Files) error {
 		return err
 	}
 	c.project = &Project{Name: m.Project.Name, Slug: m.Project.Slug, Settings: Value(doc)}
+	c.project.Functions = archivedFunctions(serializer.ProjectFunctions(set.Functions))
 	c.boards, c.nodes, c.outputs, c.connections, c.expressions = nil, nil, nil, nil, nil
 	boardOrders := orderkey.Spread(len(m.Boards))
 	source := func(owner, id string, field expression.Field, src string) {
@@ -463,6 +465,16 @@ func applyDraft(ctx context.Context, t *commands.Tx, c *archived) error {
 		}
 		if err := p.apply("boards", b.ID, node.SetBoardEntry, node.EntryPayload{ID: b.ID,
 			NodeID: b.EntryNodeID}); err != nil {
+			return err
+		}
+	}
+	for _, f := range c.project.Functions {
+		g := project.HostFunction{Name: f.Name, Returns: f.Returns, Pure: f.Pure, Description: f.Description}
+		for _, x := range f.Parameters {
+			g.Parameters = append(g.Parameters, project.HostFunctionParameter(x))
+		}
+		if err := p.apply("project", c.manifest.Project.ID, project.AddFunction,
+			project.FunctionPayload{Function: g}); err != nil {
 			return err
 		}
 	}

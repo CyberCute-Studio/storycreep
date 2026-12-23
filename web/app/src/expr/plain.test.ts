@@ -4,13 +4,13 @@ import en from "../../../shared/i18n/en.json";
 import { analyze } from "./analyze";
 import type { Words } from "./messages";
 import { type Part, plainOf } from "./plain";
-import { englishWords, harbourScope, ids } from "./testdata";
+import { englishWords, functions, harbourScope, ids } from "./testdata";
 
 // The plain-language rendering of an expression (PRD FR-EXPR-01 AC4, plan
 // note N74): generated from the AST, not from its source, and in the user's
 // language, from the catalog's phrases.
 
-const scope = harbourScope();
+const scope = harbourScope(ids.harbour, { functions });
 
 /** Returns what the rendering of source says, names in backticks, a sentence a line. */
 function said(
@@ -56,6 +56,31 @@ describe("the plain-language rendering of an expression", () => {
     // the global one qualified.
     expect(said("trust > global.trust")).toBe(
       "`trust` is more than `global.trust`",
+    );
+  });
+
+  it("says a call of the project's host functions by the function's name and what it is given", () => {
+    expect(said('has_item("rope")')).toBe(
+      "the result of the game's function `has_item` for “rope” is true",
+    );
+    // Another condition than one that compares what it gives.
+    expect(said('has_item("rope") == true')).toBe(
+      "(the result of the game's function `has_item` for “rope”) is true",
+    );
+    expect(said("not has_item(keeper) and hour() < 6.5")).toBe(
+      "(it is not so that (the result of the game's function `has_item` for `keeper` is true)) and (the result of the game's function `hour`) is less than 6.5",
+    );
+    expect(
+      said(
+        'give_item("rope", gold + 1)\ngold = give_item("coin", 2)\nmet_elara = has_item("rope")',
+        "script",
+      ),
+    ).toBe(
+      [
+        "Call the game's function `give_item` with “rope”, (`gold` plus 1).",
+        "Set `gold` to (the result of the game's function `give_item` for “coin”, 2).",
+        "Set `met_elara` to (the result of the game's function `has_item` for “rope”).",
+      ].join("\n"),
     );
   });
 

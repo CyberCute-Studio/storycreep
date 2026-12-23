@@ -77,6 +77,9 @@ type Snapshot struct {
 	options       map[attributeKey][]string
 	boards        map[string]*board
 	nodes         map[string]*node
+	// names are what its expressions name, the host functions that it
+	// declares among them.
+	names *expr.Project
 }
 
 // attributeKey names a component's runtime attribute: the component's ID and
@@ -244,10 +247,12 @@ func (l *loader) load(fsys fs.FS) error {
 	for _, b := range m.Boards {
 		nodes = append(nodes, files[b.ID].Nodes...)
 	}
-	p, err := published.ExprProject(variables.Variables, types.ComponentTypes, components.Components, nodes)
+	p, err := published.ExprProject(variables.Variables, types.ComponentTypes, components.Components, nodes,
+		settings.Functions...)
 	if err != nil {
 		return err
 	}
+	s.names = p
 	for _, b := range m.Boards {
 		if err := l.addConnections(b.ID, files[b.ID], p); err != nil {
 			return fmt.Errorf("%s: %w", b.File, err)

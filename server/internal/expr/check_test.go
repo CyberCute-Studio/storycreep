@@ -743,7 +743,7 @@ func TestBuiltins(t *testing.T) {
 			highest = max(highest, v)
 		}
 	}
-	if highest != ASTVersion {
+	if highest = max(highest, hostVersion); highest != ASTVersion {
 		t.Errorf("the highest version of a construct is %d; want ASTVersion, %d", highest, ASTVersion)
 	}
 	if len(kindVersions) != 9 || len(unaryVersions) != len(unaryOps) || len(binaryVersions) != len(binaryOps) ||
@@ -785,10 +785,10 @@ func TestVersionOf(t *testing.T) {
 	trim := builtins["trim"]
 	t.Cleanup(func() { builtins["trim"] = trim })
 	newer := trim
-	newer.version = 2
+	newer.version = 3
 	builtins["trim"] = newer
-	if v := VersionOf(without, with); v != 2 {
-		t.Errorf("VersionOf of an AST that calls a built-in of the version 2 = %d; want 2", v)
+	if v := VersionOf(without, with); v != 3 {
+		t.Errorf("VersionOf of an AST that calls a built-in of the version 3 = %d; want 3", v)
 	}
 	if v := VersionOf(without); v != 1 {
 		t.Errorf("VersionOf of an AST that does not call it = %d; want 1", v)
@@ -807,6 +807,110 @@ func TestVersionOf(t *testing.T) {
 		Value: &Lit{Type: value.String}}
 	if v := VersionOf(odd, &Binary{Op: OpAnd, Left: odd, Right: shared}, &Script{Statements: []Node{target}}); v != 1 {
 		t.Errorf("VersionOf of nodes of no kind, and of a call of trim as a target = %d; want 1", v)
+	}
+}
+
+// hostProject returns a project that declares the host functions has_item,
+// of a string, and weight, of an int and a float, both pure, and take, of a
+// string, which is not, and has a global variable gold.
+func hostProject(t testing.TB) *Project {
+	t.Helper()
+	p, err := NewProject([]Variable{{ID: varTrust, Key: "gold", Type: value.Int}}, nil, nil,
+		Function{Name: "has_item", Parameters: []Parameter{{"item", value.String}}, Returns: value.Bool, Pure: true},
+		Function{Name: "weight", Parameters: []Parameter{{"items", value.Int}, {"factor", value.Float}},
+			Returns: value.Float, Pure: true},
+		Function{Name: "take", Parameters: []Parameter{{"item", value.String}}, Returns: value.Int})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// TestHostVersion checks that an AST that calls a host function is of the
+// ast_version that introduced its call, so that a runtime of the first one
+// refuses a snapshot whose expressions call one, and loads one that only
+// declares them (FR-EXPR-04, FR-EXPR-05).
+func TestHostVersion(t *testing.T) {
+	t.Parallel()
+	p := hostProject(t)
+	for source, want := range map[string]int{`has_item("rope") && gold > 1`: hostVersion, "gold > 1": 1} {
+		n, err := Compile(source, ContextCondition, p, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := VersionOf(n); v != want {
+			t.Errorf("VersionOf(%s) = %d; want %d", source, v, want)
+		}
+	}
+}
+
+// TestHostBeforeBuiltin checks that a function that a project declares comes
+// before a built-in of its name, as a later version of the language may add,
+// so that the project's expressions keep calling the game's.
+func TestHostBeforeBuiltin(t *testing.T) {
+	t.Parallel()
+	p, err := NewProject(nil, nil, nil, Function{Name: "len", Returns: value.Bool, Pure: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := Compile("len()", ContextCondition, p, "")
+	if err != nil {
+		t.Fatalf("Compile of a call of the project's len: %v", err)
+	}
+	env := newTestEnv()
+	env.p, env.results = p, map[string]Value{"len": BoolValue(true)}
+	if !Condition(n, env) || !slices.Equal(env.calls, []string{"len"}) {
+		t.Errorf("the evaluation called %v; want the project's len", env.calls)
+	}
+	if _, err := Compile(`len("a") == 1`, ContextCondition, p, ""); codeOf(err) != WrongArgumentCount {
+		t.Errorf("Compile of a call of the built-in len = %v; want wrong_argument_count", err)
+	}
+	for name, want := range map[string]bool{"len": true, "node": true, "signal": true, "has_item": false} {
+		if IsBuiltin(name) != want {
+			t.Errorf("IsBuiltin(%s) = %v; want %v", name, !want, want)
+		}
+	}
+}
+
+// TestHostFunctions checks that NewProject refuses what declares no host
+// function, keeps nothing of what a change afterwards could change, and that
+// a Project that With returns declares its base's.
+func TestHostFunctions(t *testing.T) {
+	t.Parallel()
+	many := make([]Parameter, MaxArguments+1)
+	for i := range many {
+		many[i] = Parameter{Name: fmt.Sprintf("p%d", i), Type: value.Int}
+	}
+	good := Function{Name: "f", Parameters: many[:MaxArguments], Returns: value.Int}
+	for name, fs := range map[string][]Function{
+		"no name":                  {{Returns: value.Int}},
+		"a reserved word":          {{Name: "global", Returns: value.Int}},
+		"two of a name":            {good, good},
+		"no type":                  {{Name: "f"}},
+		"a text":                   {{Name: "f", Returns: value.Text}},
+		"too many parameters":      {{Name: "f", Parameters: many, Returns: value.Int}},
+		"a parameter of no type":   {{Name: "f", Parameters: []Parameter{{"a", ""}}, Returns: value.Int}},
+		"a parameter of no name":   {{Name: "f", Parameters: []Parameter{{"", value.Int}}, Returns: value.Int}},
+		"two parameters of a name": {{Name: "f", Parameters: []Parameter{{"a", value.Int}, {"a", value.Int}}, Returns: value.Int}},
+	} {
+		if _, err := NewProject(nil, nil, nil, fs...); !errors.Is(err, ErrProject) {
+			t.Errorf("%s: NewProject = %v; want an error that wraps ErrProject", name, err)
+		}
+	}
+	p, err := NewProject(nil, nil, nil, good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good.Parameters[0].Type = value.String
+	of, err := p.With(boardElara, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := of.Function("f"); f == nil || f.Parameters[0].Type != value.Int {
+		t.Errorf("the function that With's Project declares is %v; want f, of an int", f)
+	}
+	if f := (*Project)(nil).Function("f"); f != nil {
+		t.Errorf("no project declares %v", f)
 	}
 }
 

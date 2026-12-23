@@ -13,8 +13,8 @@ import (
 
 const insertPlayState = `-- name: InsertPlayState :exec
 
-INSERT INTO play_state (id, workspace_id, project_id, name, state, names, created_by, updated_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+INSERT INTO play_state (id, workspace_id, project_id, name, state, names, stubs, created_by, updated_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
 `
 
 type InsertPlayStateParams struct {
@@ -24,6 +24,7 @@ type InsertPlayStateParams struct {
 	Name        string
 	State       []byte
 	Names       []byte
+	Stubs       []byte
 	CreatedBy   pgtype.UUID
 }
 
@@ -42,13 +43,14 @@ func (q *Queries) InsertPlayState(ctx context.Context, arg InsertPlayStateParams
 		arg.Name,
 		arg.State,
 		arg.Names,
+		arg.Stubs,
 		arg.CreatedBy,
 	)
 	return err
 }
 
 const playState = `-- name: PlayState :one
-SELECT live_play_state.id, live_play_state.workspace_id, live_play_state.project_id, live_play_state.name, live_play_state.state, live_play_state.names, live_play_state.rev, live_play_state.deleted_at, live_play_state.created_by, live_play_state.updated_by, live_play_state.created_at, live_play_state.updated_at
+SELECT live_play_state.id, live_play_state.workspace_id, live_play_state.project_id, live_play_state.name, live_play_state.state, live_play_state.names, live_play_state.rev, live_play_state.deleted_at, live_play_state.created_by, live_play_state.updated_by, live_play_state.created_at, live_play_state.updated_at, live_play_state.stubs
 FROM live_play_state
 WHERE workspace_id = $1 AND project_id = $2 AND id = $3
 `
@@ -81,12 +83,13 @@ func (q *Queries) PlayState(ctx context.Context, arg PlayStateParams) (PlayState
 		&i.LivePlayState.UpdatedBy,
 		&i.LivePlayState.CreatedAt,
 		&i.LivePlayState.UpdatedAt,
+		&i.LivePlayState.Stubs,
 	)
 	return i, err
 }
 
 const playStateAny = `-- name: PlayStateAny :one
-SELECT id, workspace_id, project_id, name, state, names, rev, deleted_at, created_by, updated_by, created_at, updated_at FROM play_state
+SELECT id, workspace_id, project_id, name, state, names, rev, deleted_at, created_by, updated_by, created_at, updated_at, stubs FROM play_state
 WHERE workspace_id = $1 AND project_id = $2 AND id = $3
 `
 
@@ -114,6 +117,7 @@ func (q *Queries) PlayStateAny(ctx context.Context, arg PlayStateAnyParams) (Pla
 		&i.UpdatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Stubs,
 	)
 	return i, err
 }
@@ -225,7 +229,7 @@ func (q *Queries) PlayStates(ctx context.Context, arg PlayStatesParams) ([]PlayS
 }
 
 const playStatesByID = `-- name: PlayStatesByID :many
-SELECT id, workspace_id, project_id, name, state, names, rev, deleted_at, created_by, updated_by, created_at, updated_at FROM play_state
+SELECT id, workspace_id, project_id, name, state, names, rev, deleted_at, created_by, updated_by, created_at, updated_at, stubs FROM play_state
 WHERE workspace_id = $1 AND project_id = $2 AND id = ANY($3::uuid[])
 `
 
@@ -259,6 +263,7 @@ func (q *Queries) PlayStatesByID(ctx context.Context, arg PlayStatesByIDParams) 
 			&i.UpdatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Stubs,
 		); err != nil {
 			return nil, err
 		}
@@ -346,28 +351,31 @@ func (q *Queries) TrashPlayState(ctx context.Context, arg TrashPlayStateParams) 
 }
 
 const updatePlayState = `-- name: UpdatePlayState :one
-UPDATE play_state SET state = $1, names = $2, rev = rev + 1, updated_at = now(), updated_by = $3
-WHERE workspace_id = $4 AND project_id = $5 AND id = $6
-    AND (state <> $1 OR names <> $2)
+UPDATE play_state SET state = $1, names = $2, stubs = $3, rev = rev + 1, updated_at = now(),
+    updated_by = $4
+WHERE workspace_id = $5 AND project_id = $6 AND id = $7
+    AND (state <> $1 OR names <> $2 OR stubs <> $3)
 RETURNING rev
 `
 
 type UpdatePlayStateParams struct {
 	State       []byte
 	Names       []byte
+	Stubs       []byte
 	UpdatedBy   pgtype.UUID
 	WorkspaceID pgtype.UUID
 	ProjectID   pgtype.UUID
 	ID          pgtype.UUID
 }
 
-// UpdatePlayState changes the play state's state and the names of its
-// values, unless it has both already, and returns its new revision, or no
-// row if it does.
+// UpdatePlayState changes the play state's state, the names of its values,
+// and the values of the host functions' calls, unless it has all three
+// already, and returns its new revision, or no row if it does.
 func (q *Queries) UpdatePlayState(ctx context.Context, arg UpdatePlayStateParams) (int64, error) {
 	row := q.db.QueryRow(ctx, updatePlayState,
 		arg.State,
 		arg.Names,
+		arg.Stubs,
 		arg.UpdatedBy,
 		arg.WorkspaceID,
 		arg.ProjectID,

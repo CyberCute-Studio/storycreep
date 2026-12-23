@@ -20,6 +20,43 @@ export const TY_NUMBER = TY_INT | TY_FLOAT;
 /** The types of the language's values. */
 export const TY_VALUE = TY_BOOL | TY_INT | TY_FLOAT | TY_STRING;
 
+/**
+ * The types of a host function's parameters, and of what it gives: those of
+ * the language's values.
+ */
+export type FunctionType = "bool" | "int" | "float" | "string";
+
+/** A parameter of a host function. */
+export interface FunctionParameter {
+  readonly name: string;
+  readonly type: FunctionType;
+}
+
+/**
+ * A host function (FR-EXPR-05): one that the project declares and the game
+ * that plays it registers, which its expressions call by its name, as they
+ * call a built-in. A project's declaration comes before a built-in of the
+ * same name, which only a later version of the language can add, as no
+ * project declares a function by the name of one that the language has
+ * (isBuiltin), so that a project keeps its meaning.
+ */
+export interface HostFunction {
+  readonly name: string;
+  /**
+   * The function's parameters, in order, at most MAX_ARGUMENTS, all of which
+   * a call gives.
+   */
+  readonly parameters: readonly FunctionParameter[];
+  /** The type of what the function gives. */
+  readonly returns: FunctionType;
+  /**
+   * Whether the function has no effect, so that a condition may call it; one
+   * that is not pure is called only in a script, as a value or as a
+   * statement, which drops what it gives.
+   */
+  readonly pure: boolean;
+}
+
 // typeNames name each type, in the order that an error's expected lists
 // them.
 const typeNames: readonly [TypeSet, TypeName][] = [
@@ -153,11 +190,25 @@ export function builtins(): string[] {
 }
 
 /**
+ * Reports whether name is a built-in function's, or node, whose call is a
+ * node reference rather than a function's (§5.8.4): a name that a project
+ * declares no host function by (FR-EXPR-05).
+ */
+export function isBuiltin(name: string): boolean {
+  return BUILTINS.has(name) || name === "node";
+}
+
+/**
  * The ast_version of this module's language (FR-EXPR-04): the highest of its
  * constructs', the newest that check accepts and that a runtime must support
  * to evaluate every AST that it accepts.
  */
-export const AST_VERSION = 1;
+export const AST_VERSION = 2;
+
+// The ast_version that introduced the call of a host function (FR-EXPR-05),
+// a function that the project declares: a runtime of an older one takes each
+// call that is not of a built-in for an unknown construct.
+const HOST_VERSION = 2;
 
 // The ast_version that introduced each node kind and operator, or last
 // changed what it does (FR-EXPR-04).
@@ -236,7 +287,7 @@ function constructVersion(n: Node): number {
     case "assign":
       return Math.max(v, versionIn(assignVersions, n.op));
     case "call":
-      return Math.max(v, BUILTINS.get(n.function)?.version ?? 0);
+      return Math.max(v, BUILTINS.get(n.function)?.version ?? HOST_VERSION);
   }
   return v;
 }

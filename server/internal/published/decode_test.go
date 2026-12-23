@@ -530,11 +530,12 @@ func TestTags(t *testing.T) {
 	// limit that its package holds what the file is built from to.
 	coordinate := strconv.Itoa(geometry.MaxCoordinate)
 	limits := map[string]map[string]string{
-		"Title":   {"maxLength": strconv.Itoa(node.MaxTitleLength)},
-		"Tags":    {"maxItems": strconv.Itoa(node.MaxTags), "maxLength": strconv.Itoa(node.MaxTagLength)},
-		"Options": {"maxItems": strconv.Itoa(value.MaxOptions), "maxLength": strconv.Itoa(value.MaxOptionLength)},
-		"X":       {"minimum": "-" + coordinate, "maximum": coordinate},
-		"Y":       {"minimum": "-" + coordinate, "maximum": coordinate},
+		"Title":      {"maxLength": strconv.Itoa(node.MaxTitleLength)},
+		"Tags":       {"maxItems": strconv.Itoa(node.MaxTags), "maxLength": strconv.Itoa(node.MaxTagLength)},
+		"Options":    {"maxItems": strconv.Itoa(value.MaxOptions), "maxLength": strconv.Itoa(value.MaxOptionLength)},
+		"Parameters": {"maxItems": strconv.Itoa(expr.MaxArguments)},
+		"X":          {"minimum": "-" + coordinate, "maximum": coordinate},
+		"Y":          {"minimum": "-" + coordinate, "maximum": coordinate},
 	}
 	for _, rt := range packageTypes(t) {
 		for i := range rt.NumField() {

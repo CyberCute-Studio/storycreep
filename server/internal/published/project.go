@@ -9,10 +9,12 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/value"
 )
 
-// Settings is a snapshot's project/settings.json: the project's entry and the
-// signals that its scripts emit (§6.3).
+// Settings is a snapshot's project/settings.json: the project's entry, the
+// host functions that it declares, and the signals that its scripts emit
+// (§6.3).
 type Settings struct {
-	Entry *Entry `json:"entry,omitempty" doc:"Where the flow starts, as the manifest's entry. Without it, the project has none."`
+	Entry     *Entry     `json:"entry,omitempty" doc:"Where the flow starts, as the manifest's entry. Without it, the project has none."`
+	Functions []Function `json:"functions,omitempty" minItems:"1" doc:"The host functions that the project declares, which its expressions call by their names and the game registers, sorted by name, whether or not an expression calls them (FR-EXPR-05). Without it, the project declares none."`
 	// SchemaVersion is SchemaVersion.
 	SchemaVersion Int      `json:"schemaVersion" const:"1" doc:"The version of the published format, 1."`
 	Signals       []string `json:"signals" minLength:"1" doc:"The names of the signals that the project's scripts emit with signal(), each once, sorted by their code points, [] for none (FR-EXPR-04)."`
@@ -27,8 +29,41 @@ func (s Settings) MarshalJSON() ([]byte, error) {
 
 // JSONSchemaDoc describes the settings (schemagen.Documented).
 func (Settings) JSONSchemaDoc() string {
-	return "A snapshot's project/settings.json: the project's entry and the signals that its scripts emit " +
-		"(PRD §6.3)."
+	return "A snapshot's project/settings.json: the project's entry, the host functions that it declares, and the " +
+		"signals that its scripts emit (PRD §6.3)."
+}
+
+// Function is a host function's declaration (FR-EXPR-05): a function that the
+// game registers, and the project's expressions call.
+type Function struct {
+	Description string      `json:"description,omitempty" minLength:"1" doc:"What the function does. Without it, the function has no description."`
+	Name        string      `json:"name" pattern:"^[A-Za-z_][A-Za-z0-9_]*$" maxLength:"64" doc:"The name by which expressions call the function and the game registers it, unique among the project's functions. A call of the name is the function's, though a later version of the language may have a built-in of it."`
+	Parameters  []Parameter `json:"parameters" maxItems:"8" doc:"The function's parameters, in order, [] for none, each of which every call gives a value."`
+	Pure        bool        `json:"pure" doc:"Whether the function has no effect, so that a condition may call it, and a script may not call it as a statement. One that is not pure is called in scripts alone, as a value or as a statement, which drops what it gives."`
+	Returns     string      `json:"returns" enum:"bool,int,float,string" doc:"The type of what the function gives. A call of a function that the game did not register, or that gives a value of another type, gives the type's zero value, with a runtime error (PRD §5.8.7)."`
+}
+
+// MarshalJSON writes the function, its parameters [] when it has none.
+func (f Function) MarshalJSON() ([]byte, error) {
+	type plain Function
+	return marshalObject(plain(f))
+}
+
+// JSONSchemaDoc describes a host function (schemagen.Documented).
+func (Function) JSONSchemaDoc() string {
+	return "A host function's declaration: a function that the game registers, and the project's expressions call " +
+		"(FR-EXPR-05)."
+}
+
+// Parameter is a parameter of a host function.
+type Parameter struct {
+	Name string `json:"name" pattern:"^[A-Za-z_][A-Za-z0-9_]*$" maxLength:"64" doc:"The parameter's name, for readers alone, unique among its function's: a call gives its arguments in order."`
+	Type string `json:"type" enum:"bool,int,float,string" doc:"The type of the value that a call gives the parameter, an int widened for a float."`
+}
+
+// JSONSchemaDoc describes a host function's parameter (schemagen.Documented).
+func (Parameter) JSONSchemaDoc() string {
+	return "A parameter of a host function (FR-EXPR-05)."
 }
 
 // Variables is a snapshot's project/variables.json: every variable, global
@@ -199,14 +234,15 @@ func (AttributeValues) JSONSchema(g *schemagen.Generator) *schemagen.Schema {
 }
 
 // ExprProject returns what the expressions of a snapshot of the variables,
-// the component types, the components, and the boards' nodes can name, as
-// expr.NewProject returns it, or its error, which wraps expr.ErrProject: each
+// the component types, the components, the boards' nodes, and the host
+// functions can name, as expr.NewProject returns it, or its error, which
+// wraps expr.ErrProject: each
 // component with its type's attribute definitions, of a type that types
 // has, and each node a jumper or not. It reads them in their order, so that
 // of a snapshot that is wrong in several ways its error is always the same
 // one.
-func ExprProject(variables []Variable, types []ComponentType, components []Component, nodes []Node) (
-	*expr.Project, error) {
+func ExprProject(variables []Variable, types []ComponentType, components []Component, nodes []Node,
+	functions ...Function) (*expr.Project, error) {
 	var vars []expr.Variable
 	for _, v := range variables {
 		vars = append(vars, expr.Variable{ID: v.ID, Key: v.Key, Type: v.Type, Board: v.BoardID})
@@ -233,5 +269,18 @@ func ExprProject(variables []Variable, types []ComponentType, components []Compo
 		_, jumper := n.(*Jumper)
 		ns = append(ns, expr.BoardNode{ID: n.NodeID(), Jumper: jumper})
 	}
-	return expr.NewProject(vars, cmps, ns)
+	return expr.NewProject(vars, cmps, ns, ExprFunctions(functions)...)
+}
+
+// ExprFunctions returns the host functions fs as expressions call them.
+func ExprFunctions(fs []Function) []expr.Function {
+	var out []expr.Function
+	for _, f := range fs {
+		g := expr.Function{Name: f.Name, Returns: f.Returns, Pure: f.Pure}
+		for _, p := range f.Parameters {
+			g.Parameters = append(g.Parameters, expr.Parameter{Name: p.Name, Type: p.Type})
+		}
+		out = append(out, g)
+	}
+	return out
 }

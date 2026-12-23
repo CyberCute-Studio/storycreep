@@ -11,6 +11,7 @@
 import {
   type Attr,
   BUILTINS,
+  type HostFunction,
   isKey,
   type Node,
   TY_BOOL,
@@ -35,14 +36,19 @@ export interface Unknown {
   readonly type: VariableType;
 }
 
-/** What tells the type of what a name of a source names, a variable or a component's attribute, of a type that a variable may have, or an enum, or undefined of one that names none. */
-type Known = (n: Var | Attr) => VariableType | "enum" | undefined;
+/** What tells of the names of a source. */
+interface Known {
+  /** Returns the type of what n names, a variable or a component's attribute, of a type that a variable may have, or an enum, or undefined of one that names none. */
+  type(n: Var | Attr): VariableType | "enum" | undefined;
+  /** Returns the host function of the name, or undefined of one that the project declares none of. */
+  host(name: string): HostFunction | undefined;
+}
 
 /** Returns what tells the types of the names of scope's board, of its Project's variables and components, as the checker resolves them (§5.8.3): a bare key the board's variable of it, or else the global one, and an attribute of a component's key that no variable has, or after cmp., its runtime attribute. */
 function knownOf(scope: Scope | undefined): Known {
   const project = scope?.project;
   if (scope === undefined || project === undefined) {
-    return () => undefined;
+    return { type: () => undefined, host: () => undefined };
   }
   const { boardId } = scope;
   const variable = (key: string, where: Var["scope"]) =>
@@ -51,7 +57,7 @@ function knownOf(scope: Scope | undefined): Known {
       : where === "board"
         ? project.ofBoard(boardId, key)
         : (project.ofBoard(boardId, key) ?? project.global(key));
-  return (n) => {
+  const type: Known["type"] = (n) => {
     if (n.kind === "var") {
       return variable(n.key, n.scope)?.type;
     }
@@ -64,6 +70,7 @@ function knownOf(scope: Scope | undefined): Known {
     }
     return a.type === "text" ? undefined : a.type;
   };
+  return { type, host: (name) => project.function(name) };
 }
 
 /** Returns the number that arithmetic of the operands is of: a float where one is a float, and else an int. */
@@ -90,7 +97,7 @@ function valueType(n: Node, known: Known): VariableType | undefined {
       return n.op === "not" ? "bool" : numberOf([n.operand], known);
     case "var":
     case "attr": {
-      const type = known(n);
+      const type = known.type(n);
       return type === "enum" ? "string" : type;
     }
     case "binary":
@@ -124,7 +131,7 @@ function valueType(n: Node, known: Known): VariableType | undefined {
           // no value.
           return b?.effect === false ? numberOf(n.args, known) : undefined;
       }
-      return undefined;
+      return known.host(n.function)?.returns;
     }
   }
   return undefined;
@@ -143,7 +150,8 @@ function valueType(n: Node, known: Known): VariableType | undefined {
  * float with a float among the others, and else the number that the place
  * of what it is within suggests, as of -x > 2.5 or x * 2 == 3.5 a float; of
  * an argument of floor, ceil, or round, a float, which they round; of an
- * argument of a function of strings, a string; and otherwise an int, of a
+ * argument of a function of strings, a string; of an argument of a host
+ * function, its parameter's; and otherwise an int, of a
  * script's, or a bool, of a condition's. It is null of a place that no
  * variable may be at, whatever its type: an argument of visited or visits,
  * which takes a node, the value that an enum attribute is assigned, which
@@ -219,7 +227,7 @@ function placeType(
       if (
         parent.value === n &&
         parent.target.kind === "attr" &&
-        known(parent.target) === "enum"
+        known.type(parent.target) === "enum"
       ) {
         return null;
       }
@@ -283,7 +291,10 @@ function placeType(
         case "clamp":
           return widenedWith(parent.args.filter((a) => a !== n));
       }
-      return "int";
+      return (
+        known.host(parent.function)?.parameters[parent.args.indexOf(n)]?.type ??
+        "int"
+      );
   }
   return "int";
 }

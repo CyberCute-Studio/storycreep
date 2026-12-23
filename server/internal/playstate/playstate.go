@@ -66,13 +66,17 @@ const MaxValueNameLength = 200
 // variables takes (PRD §8.5). MaxNamesBytes is the most that the names of its
 // values may take, as JSON, as many again, so that the undo of a change of
 // the state, which holds the state that it changed and the names of its
-// values, fits the undo's bound twice over (commands.DefaultMaxUndoBytes),
+// values, takes about half of the undo's bound (commands.DefaultMaxUndoBytes),
 // but for a state of many numbers that the operation log writes with every
 // digit, as 1e300, whose change is refused once its undo would pass the bound
-// (commands.LogBytes).
+// (commands.LogBytes). MaxStubsBytes is the most that the values of the host
+// functions' calls may take, as JSON, of at most MaxStubs functions, as many
+// as a project declares (project.MaxFunctions), a small part of either.
 const (
 	MaxStateBytes = 1 << 20
 	MaxNamesBytes = MaxStateBytes
+	MaxStubs      = project.MaxFunctions
+	MaxStubsBytes = 1 << 18
 )
 
 // ErrNotFound is returned for a play state that the project does not have, or
@@ -96,8 +100,9 @@ type PlayStateSummary struct {
 // an answer of revision_conflict shows it (commands.Entity.States).
 type PlayStateBody struct {
 	PlayStateSummary
-	State published.SaveState `json:"state" doc:"The play state's state: a save state of the project's flow, as a runtime's save_state() returns it (PRD §8.5), whose JSON Schema is /schema/save-state/v1/save-state.schema.json: where the flow is, and the values of the variables and of the components' runtime attributes, and the nodes' visit counts, by ID, never by key, as the project's entities were when it was saved, which they may no longer be (PRD FR-PLAY-05 AC2)."`
-	Names PlayStateNames      `json:"names" doc:"The names of the state's values, as play mode named them when it saved the state, which it names a value that a load of the state drops by once its entity is deleted (PRD FR-PLAY-05 AC2): a variable's by its ID, and a runtime attribute's by its component's ID and its attribute definition's"`
+	State published.SaveState    `json:"state" doc:"The play state's state: a save state of the project's flow, as a runtime's save_state() returns it (PRD §8.5), whose JSON Schema is /schema/save-state/v1/save-state.schema.json: where the flow is, and the values of the variables and of the components' runtime attributes, and the nodes' visit counts, by ID, never by key, as the project's entities were when it was saved, which they may no longer be (PRD FR-PLAY-05 AC2)."`
+	Names PlayStateNames         `json:"names" doc:"The names of the state's values, as play mode named them when it saved the state, which it names a value that a load of the state drops by once its entity is deleted (PRD FR-PLAY-05 AC2): a variable's by its ID, and a runtime attribute's by its component's ID and its attribute definition's"`
+	Stubs map[string]value.Value `json:"stubs" doc:"The values that play mode answered the calls of the project's host functions with when it saved the state, by the functions' names, as {\"has_item\": true}, of at most 200 functions (PRD FR-EXPR-05): each a boolean, a number, or a string, which play mode reads by the type that the function returns when it loads the state, and drops if the project declares no such function by then. They are no part of the save state, which a game reads"`
 	// DeletedAt is set while the play state is in the project's trash, which
 	// only an answer of revision_conflict shows, since the reads show no play
 	// state in the trash.
@@ -129,31 +134,35 @@ func summaryOf(id, project, createdBy, updatedBy pgtype.UUID, name string, rev i
 // bodyOf returns the play state p as the API shows it, or an error if its
 // state is not one that the commands store.
 func bodyOf(p queries.PlayState) (PlayStateBody, error) {
-	st, names, err := stateOf(p.State, p.Names)
+	st, names, stubs, err := stateOf(p.State, p.Names, p.Stubs)
 	if err != nil {
 		return PlayStateBody{}, fmt.Errorf("playstate: the state of the play state %s: %w",
 			ids.Encode(ids.PlayState, p.ID.Bytes), err)
 	}
 	return PlayStateBody{PlayStateSummary: summaryOf(p.ID, p.ProjectID, p.CreatedBy, p.UpdatedBy, p.Name, p.Rev,
-		p.CreatedAt, p.UpdatedAt), State: st, Names: names, DeletedAt: timeOf(p.DeletedAt)}, nil
+		p.CreatedAt, p.UpdatedAt), State: st, Names: names, Stubs: stubs, DeletedAt: timeOf(p.DeletedAt)}, nil
 }
 
-// stateOf returns the state and the names of its values that the columns
-// state and names hold, as the commands stored them (stored), with each
-// number written as a runtime writes it (shortestNumbers), rather than as
+// stateOf returns the state, the names of its values, and the values of the
+// host functions' calls that the columns state, names, and stubs hold, as the
+// commands stored them (stored), with each number written as a runtime writes it (shortestNumbers), rather than as
 // jsonb writes it back, without an exponent, as 1e300 with 301 digits, so
 // that a read returns the state as a runtime saved it, as package variable
 // reads a stored value.
-func stateOf(state, names []byte) (published.SaveState, PlayStateNames, error) {
+func stateOf(state, names, stubs []byte) (published.SaveState, PlayStateNames, map[string]value.Value, error) {
 	var st published.SaveState
 	if err := json.Unmarshal(state, &st); err != nil {
-		return published.SaveState{}, PlayStateNames{}, err
+		return published.SaveState{}, PlayStateNames{}, nil, err
 	}
 	var n PlayStateNames
 	if err := json.Unmarshal(names, &n); err != nil {
-		return published.SaveState{}, PlayStateNames{}, fmt.Errorf("the names of its values: %w", err)
+		return published.SaveState{}, PlayStateNames{}, nil, fmt.Errorf("the names of its values: %w", err)
 	}
-	return shortestNumbers(st), n, nil
+	var values map[string]value.Value
+	if err := json.Unmarshal(stubs, &values); err != nil {
+		return published.SaveState{}, PlayStateNames{}, nil, fmt.Errorf("the values of the host functions: %w", err)
+	}
+	return shortestNumbers(st), n, shortestValues(values), nil
 }
 
 // shortestNumbers returns st with each of its values that is a number written
@@ -164,28 +173,27 @@ func stateOf(state, names []byte) (published.SaveState, PlayStateNames, error) {
 // back, with every digit; and every other value as it is. It writes them into
 // maps of its own, so that st's are as they were.
 func shortestNumbers(st published.SaveState) published.SaveState {
-	shortest := func(v value.Value) value.Value {
-		if v.Kind() == "number" {
-			if f, problem := v.Read(value.Float, value.Checks{}); problem == "" {
-				return f
-			}
-		}
-		return v
-	}
-	variables := make(map[string]value.Value, len(st.Variables))
-	for k, v := range st.Variables {
-		variables[k] = shortest(v)
-	}
 	attributes := make(map[string]published.AttributeValues, len(st.Attributes))
 	for c, values := range st.Attributes {
-		out := make(published.AttributeValues, len(values))
-		for a, v := range values {
-			out[a] = shortest(v)
-		}
-		attributes[c] = out
+		attributes[c] = shortestValues(values)
 	}
-	st.Variables, st.Attributes = variables, attributes
+	st.Variables, st.Attributes = shortestValues(st.Variables), attributes
 	return st
+}
+
+// shortestValues returns values, each number written as shortestNumbers
+// writes one, in a map of its own.
+func shortestValues(values map[string]value.Value) map[string]value.Value {
+	out := make(map[string]value.Value, len(values))
+	for k, v := range values {
+		out[k] = v
+		if v.Kind() == "number" {
+			if f, problem := v.Read(value.Float, value.Checks{}); problem == "" {
+				out[k] = f
+			}
+		}
+	}
+	return out
 }
 
 // encode returns the ID of the entity of the kind k whose UUID is the column

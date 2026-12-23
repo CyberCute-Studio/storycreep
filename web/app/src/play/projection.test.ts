@@ -49,6 +49,7 @@ import {
   text,
 } from "../test/play";
 import { encoded, ProjectionError, projectDraft } from "./projection";
+import { functionKey } from "./stubs";
 
 const now = new Date("2026-11-14T12:00:00.250Z");
 
@@ -164,12 +165,15 @@ describe("the conformance suite's snapshots", () => {
       ).toEqual([
         ...snapshot.variables,
         ...snapshot.attributes.map(([c, a]) => attributeKey(c, a)),
+        ...[...snapshot.functions.keys()].map(functionKey),
       ]);
       for (const v of projected.values) {
         expect(v.type, `${name}: ${v.name}`).toBe(
           v.kind === "variable"
             ? snapshot.declared.get(v.variable)?.type
-            : snapshot.declaredTypes.get(v.key),
+            : v.kind === "function"
+              ? snapshot.functions.get(v.function)?.returns
+              : snapshot.declaredTypes.get(v.key),
         );
         if (v.type === "enum") {
           expect(v.options).toEqual(snapshot.options.get(v.key));

@@ -12,7 +12,10 @@ import {
   type Env,
   type EvaluationError,
   equalValue,
+  type FunctionType,
   floatValue,
+  type HostFunction,
+  intValue,
   isJsonObject,
   JsonError,
   type JsonValue,
@@ -27,6 +30,7 @@ import {
   semantics,
   type Value,
   valueString,
+  zeroOf,
 } from "../expr";
 import type { SaveState } from "../save-state";
 import {
@@ -132,6 +136,15 @@ export interface Observer {
 }
 
 /**
+ * What a game registers for a host function that its project declares
+ * (FR-EXPR-05), and play mode, whose author answers its calls: it gives the
+ * function's value of args, a value of each of its parameters' types, or
+ * undefined for none. It calls nothing of the Runtime that calls it, and
+ * throws nothing.
+ */
+export type HostCallable = (args: readonly Value[]) => Value | undefined;
+
+/**
  * The most branches that the flow passes through in one call, so that a
  * cycle of branches whose conditions always hold, which no element stops,
  * ends rather than runs without end.
@@ -231,7 +244,8 @@ export function interpolate(v: Value, decimals: number | undefined): string {
  * start, goto, reset, choose, advance, and loadState, returns the events that
  * it emits, in order, once it has run to its end, as the Godot runtime emits
  * its signals one after another within the call (§8.4.3); nothing runs
- * within a call but the call itself, so that between two calls the flow is
+ * within a call but the call itself, and the host functions that its
+ * expressions call (registerFunction), so that between two calls the flow is
  * always at rest: before it starts, awaiting a choice, or ended.
  *
  * In strict mode, as play mode always runs and the Godot runtime in a debug
@@ -274,6 +288,9 @@ export class Runtime {
   // evaluates, which its runtime errors are of.
   private at = "";
   private expression: ExpressionField | "" = "";
+  // callables are the registered host functions, by their names, which are
+  // no state of the flow: no call that moves it changes them.
+  private readonly callables = new Map<string, HostCallable>();
   // env is the evaluator's Env of the runtime's state.
   private readonly env: Env;
 
@@ -300,6 +317,8 @@ export class Runtime {
       signal: (name, value) => {
         this.emit({ kind: "signal", name, value });
       },
+      function: (name) => this.s.functions.get(name),
+      call: (f, args, statement) => this.callHost(f, args, statement),
       error: (code) => {
         this.errored = true;
         this.emit({
@@ -311,6 +330,49 @@ export class Runtime {
       },
     };
     this.defaults();
+  }
+
+  /**
+   * Registers f for the host function of the name, instead of what is
+   * registered for it, if anything, or nothing for it if f is undefined, as
+   * register_function() does (§8.4.2). A name that the snapshot declares no
+   * function by is registered all the same, and is never called. The
+   * registrations stay as they are whatever the flow does, a reset and a
+   * loadState too. The choices of the current node stay as they are
+   * (choices).
+   */
+  registerFunction(name: string, f: HostCallable | undefined): void {
+    if (f === undefined) {
+      this.callables.delete(name);
+    } else {
+      this.callables.set(name, f);
+    }
+  }
+
+  // callHost calls what is registered for the host function f, and returns
+  // its value as one of f's type (resultOf), or reports why there is none,
+  // and returns the type's zero value. It drops the value of a statement's
+  // call, whatever it is.
+  private callHost(
+    f: HostFunction,
+    args: readonly Value[],
+    statement: boolean,
+  ): Value {
+    const callable = this.callables.get(f.name);
+    if (callable === undefined) {
+      this.env.error("function_unregistered");
+      return zeroOf(f.returns);
+    }
+    const given = callable(args);
+    if (statement) {
+      return NONE;
+    }
+    const v = resultOf(given, f.returns);
+    if (v === undefined) {
+      this.env.error("function_result_invalid");
+      return zeroOf(f.returns);
+    }
+    return v;
   }
 
   // defaults sets every value to its snapshot's, and clears the visit counts
@@ -988,6 +1050,37 @@ export class Runtime {
       }
     });
     return { events, report: read.report };
+  }
+}
+
+/**
+ * Returns v, which a host function of the type typ gave, as a value of the
+ * type, as the Godot runtime reads one (§8.4.2): an int for a float, and a
+ * whole float within ±(2^53 − 1) for an int, which a game's language may
+ * write alike, a -0 as 0, and undefined of any other, as none, or as no value
+ * of the language is, as a string of more than 4,096 characters.
+ */
+export function resultOf(
+  v: Value | undefined,
+  typ: FunctionType,
+): Value | undefined {
+  if (v === undefined) {
+    return undefined;
+  }
+  let given = v;
+  if (typ === "int" && v.type === "float") {
+    if (!Number.isSafeInteger(v.float)) {
+      return undefined;
+    }
+    given = intValue(v.float);
+  }
+  try {
+    return asSaved(typed(given, typ), typ, []);
+  } catch (e) {
+    if (e instanceof ValueError) {
+      return undefined;
+    }
+    throw e;
   }
 }
 

@@ -55,13 +55,22 @@ type scenarioJSON struct {
 // stepJSON is a step of a scenario: a call of the runtime's, the events that
 // it reports, in order, what a load_state reported that it could not keep,
 // and the view of the flow after it, and, if the step has one, the state
-// that save_state() returns after it.
+// that save_state() returns after it, and the calls that it made of the
+// host functions registered, in order, if any.
 type stepJSON struct {
+	Calls  []callJSON           `json:"calls,omitempty"`
 	Events []eventJSON          `json:"events"`
 	Input  inputJSON            `json:"input"`
 	Loaded *loadedJSON          `json:"loaded,omitempty"`
 	State  *published.SaveState `json:"state,omitempty"`
 	View   viewJSON             `json:"view"`
+}
+
+// callJSON is a call of a registered host function, with its arguments'
+// values.
+type callJSON struct {
+	Args     []typedJSON `json:"args"`
+	Function string      `json:"function"`
 }
 
 // loadedJSON is what a load_state step reported that it could not keep of
@@ -86,18 +95,23 @@ const (
 	callSetVariable  = "set_variable"
 	callSetAttribute = "set_attribute"
 	callLoadState    = "load_state"
+	callRegister     = "register_function"
 )
 
 // inputJSON is a step's call, and its arguments: a start's or a goto's board
 // and node, a choose's choice, a set_variable's variable and value, a
-// set_attribute's component, attribute, and value, and a load_state's state.
+// set_attribute's component, attribute, and value, a load_state's state, and
+// a register_function's function and the result that what it registers always
+// gives, or none.
 type inputJSON struct {
 	Attribute string               `json:"attribute,omitempty"`
 	Board     string               `json:"board,omitempty"`
 	Call      string               `json:"call"`
 	Choice    string               `json:"choice,omitempty"`
 	Component string               `json:"component,omitempty"`
+	Function  string               `json:"function,omitempty"`
 	Node      string               `json:"node,omitempty"`
+	Result    *typedJSON           `json:"result,omitempty"`
 	State     *published.SaveState `json:"state,omitempty"`
 	Value     *value.Value         `json:"value,omitempty"`
 	Variable  string               `json:"variable,omitempty"`
@@ -197,6 +211,7 @@ type suite struct {
 	types      []fixtureType
 	components []fixtureComponent
 	boards     []fixtureBoard
+	functions  []published.Function
 	// entry is the project's entry, a board's and a node's mnemonics.
 	entry     [2]string
 	scenarios []scenarioJSON
@@ -310,7 +325,7 @@ func (s *suite) fixtureProject() (*expr.Project, error) {
 			nodes = append(nodes, expr.BoardNode{ID: nd(n.id), Jumper: n.typ == jumper})
 		}
 	}
-	return expr.NewProject(vars, comps, nodes)
+	return expr.NewProject(vars, comps, nodes, published.ExprFunctions(s.functions)...)
 }
 
 // valuePattern is a value or a mention in a fixture's text: {key},
@@ -559,7 +574,7 @@ func (s *suite) files() (map[string][]byte, error) {
 	}
 	slices.SortFunc(components.Components, func(a, b published.Component) int { return strings.Compare(a.ID, b.ID) })
 	entry := &published.Entry{BoardID: bd(s.entry[0]), NodeID: nd(s.entry[1])}
-	settings := published.Settings{Entry: entry, SchemaVersion: published.SchemaVersion,
+	settings := published.Settings{Entry: entry, Functions: s.functions, SchemaVersion: published.SchemaVersion,
 		Signals: slices.Sorted(maps.Keys(signals))}
 	if settings.Signals == nil {
 		settings.Signals = []string{}
@@ -774,9 +789,11 @@ func runScenario(t *testing.T, where string, s *Snapshot, sc scenarioJSON) {
 	t.Helper()
 	r := New(s, sc.Strict)
 	r.AllowCrossProject = sc.AllowCrossProject
+	var calls []callJSON
 	for i, st := range sc.Steps {
 		at := fmt.Sprintf("%s: step %d (%s)", where, i+1, st.Input.Call)
-		emitted, loaded, err := call(r, s, st.Input)
+		calls = nil
+		emitted, loaded, err := call(r, s, st.Input, &calls)
 		if err != nil {
 			t.Errorf("%s: %v", at, err)
 			return
@@ -793,6 +810,11 @@ func runScenario(t *testing.T, where string, s *Snapshot, sc scenarioJSON) {
 		}
 		if !sameEvents(events, st.Events) {
 			t.Errorf("%s: events\n%s\nwant\n%s", at, show(events), show(st.Events))
+		}
+		if !slices.EqualFunc(calls, st.Calls, func(a, b callJSON) bool {
+			return a.Function == b.Function && slices.EqualFunc(a.Args, b.Args, sameTyped)
+		}) {
+			t.Errorf("%s: calls\n%s\nwant\n%s", at, show(calls), show(st.Calls))
 		}
 		if got := viewOf(r); !reflect.DeepEqual(got, st.View) {
 			t.Errorf("%s: view\n%s\nwant\n%s", at, show(got), show(st.View))
@@ -819,10 +841,15 @@ func sameEvents(got, want []eventJSON) bool {
 		case gv == nil:
 			return true
 		}
-		a, errA := valueOf(gv.Value, gv.Type, nil)
-		b, errB := valueOf(wv.Value, wv.Type, nil)
-		return gv.Type == wv.Type && errA == nil && errB == nil && a == b
+		return sameTyped(*gv, *wv)
 	})
+}
+
+// sameTyped reports whether a and b are one value of one type.
+func sameTyped(a, b typedJSON) bool {
+	x, errA := valueOf(a.Value, a.Type, nil)
+	y, errB := valueOf(b.Value, b.Type, nil)
+	return a.Type == b.Type && errA == nil && errB == nil && x == y
 }
 
 // show returns v's JSON, for a failure's message.
@@ -835,10 +862,11 @@ func show(v any) string {
 }
 
 // call makes the input's call of r, its values typed by their declarations
-// in s, and returns the events that it emits, none of a set_variable or a
-// set_attribute, which moves no flow, and, of a load_state, what it reported
-// that it could not keep, as a step writes it.
-func call(r *Runtime, s *Snapshot, in inputJSON) ([]Event, *loadedJSON, error) {
+// in s, and returns the events that it emits, none of a set_variable, a
+// set_attribute, or a register_function, which moves no flow, and, of a
+// load_state, what it reported that it could not keep, as a step writes it.
+// What a register_function registers adds each of its calls to calls.
+func call(r *Runtime, s *Snapshot, in inputJSON, calls *[]callJSON) ([]Event, *loadedJSON, error) {
 	switch in.Call {
 	case callStart:
 		return r.Start(in.Board, in.Node), nil, nil
@@ -871,6 +899,24 @@ func call(r *Runtime, s *Snapshot, in inputJSON) ([]Event, *loadedJSON, error) {
 			return nil, nil, err
 		}
 		return nil, nil, r.SetAttribute(in.Component, in.Attribute, v)
+	case callRegister:
+		var result expr.Value
+		if in.Result != nil {
+			v, err := valueOf(in.Result.Value, in.Result.Type, nil)
+			if err != nil {
+				return nil, nil, err
+			}
+			result = v
+		}
+		r.RegisterFunction(in.Function, func(args []expr.Value) expr.Value {
+			c := callJSON{Args: []typedJSON{}, Function: in.Function}
+			for _, a := range args {
+				c.Args = append(c.Args, typedJSON{Type: a.Type, Value: jsonOf(a, a.Type)})
+			}
+			*calls = append(*calls, c)
+			return result
+		})
+		return nil, nil, nil
 	case callLoadState:
 		if in.State == nil {
 			return nil, nil, errors.New("load_state of no state")
@@ -1019,6 +1065,38 @@ func loadState(st published.SaveState) inputJSON {
 	return inputJSON{Call: callLoadState, State: &st}
 }
 
+// register returns the call that registers a function that gives v, or
+// nothing.
+func register(name string, v ...any) inputJSON {
+	in := inputJSON{Call: callRegister, Function: name}
+	if len(v) == 1 {
+		in.Result = typedOf(v[0])
+	}
+	return in
+}
+
+// typedOf returns v, a bool, an int, a float64, or a string, with its type.
+func typedOf(v any) *typedJSON {
+	typ := map[reflect.Kind]string{reflect.Bool: value.Bool, reflect.Int: value.Int, reflect.Float64: value.Float,
+		reflect.String: value.String}[reflect.TypeOf(v).Kind()]
+	return &typedJSON{Type: typ, Value: raw(v)}
+}
+
+// called returns the call of the function with the arguments' values.
+func called(name string, args ...any) callJSON {
+	c := callJSON{Args: []typedJSON{}, Function: name}
+	for _, a := range args {
+		c.Args = append(c.Args, *typedOf(a))
+	}
+	return c
+}
+
+// calling returns st with the calls that it makes of registered functions.
+func calling(st stepJSON, calls ...callJSON) stepJSON {
+	st.Calls = calls
+	return st
+}
+
 func enter(node string) eventJSON { return eventJSON{Event: EventEnter, Node: nd(node)} }
 func ready(node string) eventJSON { return eventJSON{Event: EventReady, Node: nd(node)} }
 func exit(node string) eventJSON  { return eventJSON{Event: EventExit, Node: nd(node)} }
@@ -1157,5 +1235,5 @@ func (s *suite) state(board, node, phase string, vars map[string]any, attrs map[
 // suites returns the suites of the conformance suite.
 func suites() []*suite {
 	return []*suite{choicesSuite(), branchesSuite(), jumpersSuite(), valuesSuite(), visitsSuite(),
-		savesSuite()}
+		savesSuite(), functionsSuite()}
 }

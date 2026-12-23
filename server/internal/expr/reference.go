@@ -72,6 +72,8 @@ var runtimeErrors = []struct {
 	{semantics.FloatNotFinite, "A `float` result that is not a finite number, as of `to_float(\"1e400\")`."},
 	{semantics.StringTooLong, fmt.Sprintf("A `string` result of more than %d characters, which only `+` can give.", MaxStringLength)},
 	{semantics.ConversionFailed, "`to_int` of a string that is not an integer, or `to_float` of one that is not a number."},
+	{FunctionUnregistered, "A call of a function of the game that the game did not register."},
+	{FunctionResultInvalid, fmt.Sprintf("A call of a function of the game that gave no value of its declared type, as a `string` of a function that gives an `int`, or a value that no expression holds, as an `int` beyond ±%d, a `float` that is not a finite number, or a `string` of more than %d characters. A statement's call drops what the function gives, so it never has this error.", semantics.MaxInt, MaxStringLength)},
 	{StepBudgetExceeded, fmt.Sprintf("An evaluation of more than %d steps, which no expression that compiles reaches.", MaxSteps)},
 }
 
@@ -203,6 +205,8 @@ func Reference() string {
 	}
 	b.WriteString("\n")
 
+	b.WriteString(referenceFunctions)
+
 	b.WriteString("## Limits\n\n")
 	b.WriteString("The editor and the server refuse an expression beyond these, so that no published project reaches them in a game.\n\n")
 	b.WriteString("| Limit | Value |\n| --- | --- |\n")
@@ -224,7 +228,7 @@ func Reference() string {
 
 const referenceIntro = `---
 title: Expression language
-description: The language of conditions and scripts, with its syntax, operators, types, built-in functions, and limits.
+description: The language of conditions and scripts, with its syntax, operators, types, functions, and limits.
 section: reference
 order: 10
 ---
@@ -232,7 +236,7 @@ order: 10
 <!-- Generated from server/internal/expr. Do not edit; run
      "go test ./internal/expr -run TestReference -update" in server/ instead. -->
 
-Conditions and scripts are written in a small language that gates choices and changes the story's state, and nothing else. It has no loops, no functions of your own, and no collections, and it reads nothing but the project's variables, its components' attributes, and the built-in functions below, so every expression ends, and every runtime evaluates it alike: the editor's play mode, the server, and the Godot addon.
+Conditions and scripts are written in a small language that gates choices and changes the story's state, and nothing else. It has no loops, no functions written in it, and no collections, and it reads nothing but the project's variables, its components' attributes, the built-in functions below, and the functions of the game that the project declares, so every expression ends, and every runtime evaluates it alike: the editor's play mode, the server, and the Godot addon.
 
 ## Where expressions are used
 
@@ -244,7 +248,7 @@ Conditions and scripts are written in a small language that gates choices and ch
 | A connection's on-traverse script | script | yes | — |
 | A value shown in a text | expression | no | any, written as text |
 
-A condition is one expression. A script is a sequence of statements, each an assignment or a call of ` + "`signal`" + `, separated by ` + "`;`" + ` or by line breaks:
+A condition is one expression. A script is a sequence of statements, each an assignment, a call of ` + "`signal`" + `, or a call of a function of the game that has an effect, separated by ` + "`;`" + ` or by line breaks:
 
 ` + "```" + `
 gold -= 10
@@ -259,6 +263,25 @@ When the flow leaves a node along a connection, it runs the node's on-exit scrip
 A name is resolved where its expression is, in this order: a variable of the current board, a global variable, or a component. ` + "`global.x`" + ` names the global variable ` + "`x`" + `, and ` + "`board.x`" + ` the current board's variable ` + "`x`" + `. ` + "`elara.trust`" + ` reads the attribute ` + "`trust`" + ` of the component ` + "`elara`" + `, unless a variable named ` + "`elara`" + ` hides the component, which ` + "`cmp.elara.trust`" + ` names whatever hides it. An expression reads only the attributes that are part of the game's state, its runtime attributes. An ` + "`enum`" + ` attribute is read as a ` + "`string`" + `, and a script sets it only with ` + "`=`" + ` and one of its options. ` + "`node(\"nd_…\")`" + ` refers to a node, for ` + "`visited`" + ` and ` + "`visits`" + `, which the editor shows as the node's board and title.
 
 A name that resolves to nothing, as a misspelt variable, is an error, which the editor shows with the names that it may have meant.
+
+`
+
+const referenceFunctions = `## Functions of the game
+
+A project may declare functions that the game provides, each with its name, its parameters and their types, the type of what it gives, ` + "`bool`" + `, ` + "`int`" + `, ` + "`float`" + `, or ` + "`string`" + `, and whether it is pure. An expression calls one as it calls a built-in function, with a value for every parameter, an ` + "`int`" + ` widened where a ` + "`float`" + ` is declared, and the editor checks the call against the declaration:
+
+` + "```" + `
+has_item("lantern") && reputation("guild") >= 3
+` + "```" + `
+
+A **pure** function has no effect, so a condition may call it, and a script wherever it reads a value, but a call of it alone is no statement. A function that is **not pure** may change something in the game, so no condition may call it: a script does, as a value or as a statement, which drops what the function gives:
+
+` + "```" + `
+gold += open_chest("cellar")
+play_sound("chest")
+` + "```" + `
+
+A function's name is that of no built-in function. In play mode, each function gives the value that you set for it in the inspector, at first ` + "`false`" + `, ` + "`0`" + `, ` + "`0.0`" + `, or ` + "`\"\"`" + `; in Godot, the game registers a callable for each function with ` + "`register_function`" + `.
 
 `
 

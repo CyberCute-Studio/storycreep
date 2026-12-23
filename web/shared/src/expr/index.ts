@@ -26,5 +26,6 @@ export {
   evaluate,
   MAX_STEPS,
   run,
+  zeroOf,
 } from "./eval";
 export * as unicode from "./unicode";

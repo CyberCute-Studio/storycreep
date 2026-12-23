@@ -169,8 +169,8 @@ async function savedAtDock(): Promise<SavedStart> {
     variables: { [met.id]: "met", [gold.id]: "gold" },
     attributes: { [elara.id]: { [trust.id]: "elara.trust" } },
   });
-  const { state, names } = JSON.parse(JSON.stringify(saving));
-  return { name: "At the dock", state, names };
+  const { state, names, stubs } = JSON.parse(JSON.stringify(saving));
+  return { name: "At the dock", state, names, stubs };
 }
 
 describe("a saved play state", () => {

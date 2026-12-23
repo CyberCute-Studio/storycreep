@@ -3,6 +3,7 @@ import { editOf, offersAt, type Spot, spotAt, typedWhole } from "./complete";
 import {
   elara,
   englishWords,
+  functions,
   harbourScope,
   ids,
   testSources,
@@ -136,6 +137,29 @@ describe("what the editor offers", () => {
     expect(offered("si")).toEqual([]);
     expect(offered("si", "script")).toEqual(["signal(name[, value])"]);
     expect(offered("vis")).toEqual(["visited(node)", "visits(node)"]);
+  });
+
+  it("offers the project's host functions, those that change something only in a script", () => {
+    const { view, boardId } = harbourScope(ids.harbour, { functions });
+    const offers = (source: string, context: "condition" | "script") =>
+      offersAt(spotOf(source, source.length), context, view, boardId, words)
+        .offers;
+    expect(offers("ha", "condition")).toEqual([
+      {
+        id: "host:has_item",
+        kind: "function",
+        label: "has_item(item)",
+        insert: "has_item(",
+        detail: "Game function, gives true or false",
+        description: "Whether the player has the item.",
+      },
+    ]);
+    expect(offers("gi", "condition")).toEqual([]);
+    expect(offers("gi", "script").map((o) => o.label)).toEqual([
+      "give_item(item, count)",
+    ]);
+    // Of a project that declares none, none.
+    expect(offered("ha")).toEqual([]);
   });
 
   it("tells of each offer's type and what it is", () => {

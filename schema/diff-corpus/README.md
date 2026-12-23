@@ -39,7 +39,7 @@ Each entity is compared by its ID, by these fields, each as its file holds it, t
 
 | Kind | Its fields | Added by the diff |
 | --- | --- | --- |
-| The project | `name` and `slug`, of the manifest's `project`; `entry` and `signals`, of `project/settings.json` | |
+| The project | `name` and `slug`, of the manifest's `project`; `entry` and `signals`, of `project/settings.json`; and each host function that `project/settings.json` declares, a field `functions` of its own, with the `function`'s name | |
 | `variable` | every field of its object but `id` | |
 | `component_type` | every field but `id` and `attributes`, its attribute definitions, which are entities of their own | |
 | `attribute` (an attribute definition) | every field but `id` | `componentType`, its type's ID; `order`, its place among its type's attributes, from 0 |
@@ -50,6 +50,8 @@ Each entity is compared by its ID, by these fields, each as its file holds it, t
 | `connection` | every field but `id` | |
 
 Each node, branch output, and connection is on a board: its file's, and a branch output its branch's.
+
+A host function (PRD FR-EXPR-05) has no ID, so that it is one with the function of its name on the other side, and one whose name changed is one that only `from` has and one that only `to` has. A snapshot whose settings declare a function twice does not validate, and the Go diff refuses it.
 
 ### What happened to an entity
 
@@ -62,10 +64,10 @@ A change of an entity has the entity's `kind`, its `id`, and its `change`, and n
 
 ### A field's change
 
-Each change of `fields` has the `field`'s name, and `attribute` for a component's attribute, and its value on each side, `before` and `after`, each left out where its side does not have the field, sorted by `field`, a component's attributes by their IDs. A value is as its file holds it, without the keys that the format does not define, but:
+Each change of `fields` has the `field`'s name, and `attribute` for a component's attribute, its definition's ID, or `function` for a host function of the project, its name, and its value on each side, `before` and `after`, each left out where its side does not have the field, sorted by `field`, a component's attributes by their IDs, and the project's functions by their names. A function's value is its declaration, as `project/settings.json` holds it. A value is as its file holds it, without the keys that the format does not define, but:
 
 - A rich text, an element's `text` or a connection's `label`, is its plain text, as [`../rich-text/README.md`](../rich-text/README.md) derives it from its segments, and its change has `words`, the word-level diff of the plain texts below, an absent one read as the empty text, but for a change whose two plain texts are both empty, whose diff has no run, and which has no `words`.
-- An expression, a `condition`, or an `onEnter`, `onExit`, or `onTraverse` script, is its `source`, and its change has `refsChanged`: whether the sets of what the two ASTs name differ, each AST's being the `ref` of each of its nodes of the kinds `var` and `node_ref`, and the `ref`, a period, and the `attribute` of each of its `attr` nodes, and an absent expression's the empty set.
+- An expression, a `condition`, or an `onEnter`, `onExit`, or `onTraverse` script, is its `source`, and its change has `refsChanged`: whether the sets of what the two ASTs name differ, each AST's being the `ref` of each of its nodes of the kinds `var` and `node_ref`, and the `ref`, a period, and the `attribute` of each of its `attr` nodes, and an absent expression's the empty set. A call names no entity, whichever function it calls, so that an expression that calls another host function than before changed its source, and no ref.
 
 These are what a change shows of a rich text and of an expression, not what it compares: a field is compared as its file holds it, a rich text by its segments, and an element's text by its `preview` too, and an expression by its AST and its source. So a text or a label whose marks alone changed, as a word made bold, is modified with the same plain text as `before` and `after`, and `words` of one `equal` run, and an expression whose AST alone changed is modified with the same source as `before` and `after`.
 

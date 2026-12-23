@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { type Context, NO_RANGE, type Node } from "./ast";
-import { versionOf } from "./builtins";
+import { type HostFunction, versionOf } from "./builtins";
 import { check, compile } from "./check";
 import { encode } from "./encode";
 import {
@@ -45,6 +45,7 @@ const project = corpus.project as {
   variables: Variable[];
   components: Component[];
   nodes: BoardNode[];
+  functions: HostFunction[];
 };
 const cases = corpus.cases as CompileCase[];
 
@@ -77,7 +78,12 @@ function fullyResolved(v: unknown): boolean {
 // a signal in a condition (FR-EXPR-04 AC2, AC3).
 // Verifies: FR-EXPR-02/AC1, FR-EXPR-02/AC2, FR-EXPR-02/AC4, FR-VAR-02/AC2, FR-COMP-03/AC2, FR-EXPR-04/AC2, FR-EXPR-04/AC3
 test("the checker gives each source of the compile corpus its AST or its error", () => {
-  const p = Project.of(project.variables, project.components, project.nodes);
+  const p = Project.of(
+    project.variables,
+    project.components,
+    project.nodes,
+    project.functions,
+  );
   const notes = new Set<string>();
   const seen = new Set<Code>();
   const failures: string[] = [];

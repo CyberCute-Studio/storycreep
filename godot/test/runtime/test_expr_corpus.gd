@@ -43,6 +43,12 @@ class Env:
 	func _env_signal(_name: String, _has_value: bool, _value) -> void:
 		pass
 
+	func _env_function(_name) -> Dictionary:
+		return {}
+
+	func _env_call(_function: Dictionary, _args: Array, _statement: bool):
+		return null
+
 	func _env_error(code: String) -> void:
 		errors.append(code)
 

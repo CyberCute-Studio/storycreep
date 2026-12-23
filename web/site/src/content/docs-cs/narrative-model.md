@@ -69,6 +69,20 @@ visits(node("nd_01HQ8Z41M9D2PK7VW3RB6XGHTY")) < 2 and elara.trust >= 3
 
 Editor kontroluje každý výraz už při psaní, jeho názvy i typy, a kontrola projektu vypisuje všechny problémy projektu, například proměnnou, kterou podmínka uvádí, ale nikdo ji nenastavuje, nebo uzel, ke kterému nevede žádný tok.
 
+## Funkce hry
+
+Na to, co ví hra, ale příběh ne, například zda má hráč určitý předmět, se výraz hry zeptá: zavolá **funkci**, kterou hra poskytuje.
+
+```
+has_item("lantern") and elara.trust >= 3
+```
+
+Funkce projektu jsou v části *Funkce*, kde je editoři deklarují: název funkce, její parametry a jejich typy, typ toho, co vrací, a zda jen odpovídá a ve hře nic nemění. Funkci, která jen odpovídá, smí volat podmínky i skripty. Funkci, která něco mění, například `give_item`, smí volat jen skripty, protože podmínka se vyhodnocuje už při nabídnutí volby, ne až když si ji hráč vybere. Editor kontroluje každé volání podle deklarace.
+
+Výraz volá funkci jejím názvem, takže přejmenování funkce na rozdíl od přejmenování proměnné žádný výraz nepřepíše: výrazy, které ji volají starým názvem, nejsou platné, dokud je neupravíte, stejně jako výrazy, které volají smazanou funkci. Vypíše je kontrola projektu.
+
+Na volání odpovídá hra. V Godotu registruje každou funkci jejím názvem pomocí `register_function()` doplňku. Režim hraní se nemá které hry zeptat, a tak jeho inspektor funkce vypisuje a každé volání vrátí hodnotu, kterou tam nastavíte, na začátku `false`, 0 nebo prázdný text. Hodnoty zůstanou i při dalším hraní a uložený stav si je pamatuje.
+
 ## Jak prochází tok
 
 Když tok opouští uzel po spojení:
@@ -85,7 +99,7 @@ Ve skoku se tok nikdy nezastaví: hned pokračuje v jeho cíli. Tok končí v ko
 
 Publikování promění koncept projektu ve **vydání**: snímek celého projektu s verzí, poznámkou a zprávou z kontroly, který se nikdy nemění. Soubory vydání jsou publikovaný formát pro hry, který popisují [schémata JSON](/docs/reference/schemas): manifest, soubory projektu s jeho nastavením, proměnnými, typy komponent a komponentami a soubor každé tabule. Hra dodává vydání, takže autoři mohou psát dál, zatímco hra zůstává u verze, se kterou byla otestována.
 
-Vlastník nebo správce projektu může koncept vrátit k některému vydání: **Obnovit** u připraveného vydání v části *Vydání* obě podoby porovná a vypíše, co by se v konceptu změnilo. Nic se nezmění, dokud to nepotvrdíte tlačítkem **Obnovit koncept**, a pokud mezitím koncept někdo změnil, Storycreep porovnání zopakuje a zeptá se znovu. Obnovený koncept obsahuje tabule, uzly, spojení, proměnné a komponenty vydání a to, co vydání nemá, se přesune do koše projektu. Co žádné vydání neobsahuje, zůstane, jak je: složky, barvy, velikosti a popisy tabulí a komponent, a také název projektu. Zůstanou i komentáře, rámce a poznámky, jen ty, které patří k něčemu, co se přesune do koše, se tam přesunou také. **Zpět** vrátí celé obnovení jedním krokem, dokud někdo jiný nezmění něco z toho, co obnovení změnilo.
+Vlastník nebo správce projektu může koncept vrátit k některému vydání: **Obnovit** u připraveného vydání v části *Vydání* obě podoby porovná a vypíše, co by se v konceptu změnilo. Nic se nezmění, dokud to nepotvrdíte tlačítkem **Obnovit koncept**, a pokud mezitím koncept někdo změnil, Storycreep porovnání zopakuje a zeptá se znovu. Obnovený koncept obsahuje tabule, uzly, spojení, proměnné, komponenty a funkce vydání a to, co vydání nemá, se přesune do koše projektu, kromě funkcí, které se smažou. Co žádné vydání neobsahuje, zůstane, jak je: složky, barvy, velikosti a popisy tabulí a komponent, a také název projektu. Zůstanou i komentáře, rámce a poznámky, jen ty, které patří k něčemu, co se přesune do koše, se tam přesunou také. **Zpět** vrátí celé obnovení jedním krokem, dokud někdo jiný nezmění něco z toho, co obnovení změnilo.
 
 ## Jak velký projekt může být
 

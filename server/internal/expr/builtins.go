@@ -185,10 +185,34 @@ func Builtins() []string {
 	return slices.Sorted(maps.Keys(builtins))
 }
 
+// IsBuiltin reports whether name is a built-in function's, or node, whose
+// call is a node reference rather than a function's (§5.8.4): a name that a
+// project declares no host function by (FR-EXPR-05).
+func IsBuiltin(name string) bool {
+	_, ok := builtins[name]
+	return ok || name == TypeNode
+}
+
+// MayBeDeclared reports whether a call of the name may be one of a host
+// function, now or once a project declares it (FR-EXPR-05): of any name but
+// node, and those that were built-ins before a project could declare a
+// function (hostVersion), which none ever declared. A later built-in's name is one, as
+// a project that declared it before keeps its function (Project.Function).
+func MayBeDeclared(name string) bool {
+	b, ok := builtins[name]
+	return name != TypeNode && (!ok || b.version >= hostVersion)
+}
+
 // ASTVersion is the ast_version of this package's language (FR-EXPR-04): the
 // highest of its constructs', the newest that Check accepts and that a
 // runtime must support to evaluate every AST that it accepts.
-const ASTVersion = 1
+const ASTVersion = 2
+
+// hostVersion is the ast_version that introduced the call of a host function
+// (FR-EXPR-05), a function that the project declares (Function): a runtime
+// of an older one takes each call that is not of a built-in for an unknown
+// construct.
+const hostVersion = 2
 
 // The ast_version that introduced each node kind and operator, or last
 // changed what it does (FR-EXPR-04).
@@ -210,7 +234,8 @@ var (
 // VersionOf returns the ast_version of the ASTs, as a snapshot's manifest
 // declares it of its expressions' ASTs, and as an expression stores it of its
 // own (FR-EXPR-04, PRD §6.4): the highest of the node kinds, the operators,
-// and the built-ins that they use, or 1, the first, for none, so that a
+// the built-ins, and the calls of host functions, each a call of what is no
+// built-in, that they use, or 1, the first, for none, so that a
 // project that uses no construct of a newer version stays loadable by an
 // older runtime. It reads ASTs that Check accepted, of constructs that this
 // package knows; a node that is none of an AST's at its place, as a nil one
@@ -255,7 +280,10 @@ func versionOf(n Node) int {
 	case *Assign:
 		v = max(v, assignVersions[n.Op])
 	case *Call:
-		v = max(v, builtins[n.Function].version)
+		if b, ok := builtins[n.Function]; ok {
+			return max(v, b.version)
+		}
+		v = max(v, hostVersion)
 	}
 	return v
 }

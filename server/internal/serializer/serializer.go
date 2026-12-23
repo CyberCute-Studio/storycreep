@@ -340,8 +340,11 @@ func (w *writer) content() (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	settings := published.Settings{Entry: w.entry, SchemaVersion: published.SchemaVersion,
-		Signals: slices.Sorted(maps.Keys(w.signals))}
+	functions := slices.SortedFunc(slices.Values(w.d.Project.Functions), func(a, b published.Function) int {
+		return strings.Compare(a.Name, b.Name)
+	})
+	settings := published.Settings{Entry: w.entry, Functions: functions,
+		SchemaVersion: published.SchemaVersion, Signals: slices.Sorted(maps.Keys(w.signals))}
 	for _, f := range []struct {
 		path string
 		v    any

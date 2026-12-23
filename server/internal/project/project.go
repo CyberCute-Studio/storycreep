@@ -108,16 +108,17 @@ type ProjectEntry struct {
 // Project is a project as the API shows it, and as an answer of
 // revision_conflict shows it (commands.Entity.States).
 type Project struct {
-	ID             string       `json:"id" doc:"The project's ID"`
-	WorkspaceID    string       `json:"workspace_id" doc:"The ID of the project's workspace"`
-	Name           string       `json:"name" doc:"The project's name"`
-	Slug           string       `json:"slug" doc:"The project's slug, which the published format's manifest shows (PRD §6.5): derived from the project's name when it was created, and changed only when it is changed itself, never when the project is renamed. Projects may share a slug."`
-	Description    string       `json:"description" doc:"The project's description, which may be empty"`
-	DefaultLocale  string       `json:"default_locale" doc:"The locale of the project's text, as a BCP 47 tag"`
-	PublishMinRole string       `json:"publish_min_role" enum:"editor,admin" doc:"The least role that may publish the project's snapshots: editor, or admin once raised (PRD FR-SNAP-01 AC3)"`
-	Entry          ProjectEntry `json:"entry" doc:"Where the game starts: the entry board, and the node on it"`
-	Rev            int64        `json:"rev" doc:"The project's revision, which every change of its name, description, settings, archiving, or deletion increments, and which a change expects with expected_rev"`
-	Seq            int64        `json:"seq" doc:"The sequence number of the project's latest operation, 0 before its first"`
+	ID             string         `json:"id" doc:"The project's ID"`
+	WorkspaceID    string         `json:"workspace_id" doc:"The ID of the project's workspace"`
+	Name           string         `json:"name" doc:"The project's name"`
+	Slug           string         `json:"slug" doc:"The project's slug, which the published format's manifest shows (PRD §6.5): derived from the project's name when it was created, and changed only when it is changed itself, never when the project is renamed. Projects may share a slug."`
+	Description    string         `json:"description" doc:"The project's description, which may be empty"`
+	DefaultLocale  string         `json:"default_locale" doc:"The locale of the project's text, as a BCP 47 tag"`
+	PublishMinRole string         `json:"publish_min_role" enum:"editor,admin" doc:"The least role that may publish the project's snapshots: editor, or admin once raised (PRD FR-SNAP-01 AC3)"`
+	Entry          ProjectEntry   `json:"entry" doc:"Where the game starts: the entry board, and the node on it"`
+	Functions      []HostFunction `json:"functions,omitempty" nullable:"false" doc:"The host functions that the project declares, which its expressions call and the game registers (PRD FR-EXPR-05), sorted by name, absent for none"`
+	Rev            int64          `json:"rev" doc:"The project's revision, which every change of its name, description, settings, archiving, or deletion increments, and which a change expects with expected_rev"`
+	Seq            int64          `json:"seq" doc:"The sequence number of the project's latest operation, 0 before its first"`
 	// DuplicatedFrom is set on a copy of a project (FR-PROJ-01).
 	DuplicatedFrom string `json:"duplicated_from,omitempty" doc:"The ID of the project that this project was duplicated from, if it is a copy, until that project is purged. It may be in the trash, or one that the user cannot see."`
 	// ArchivedAt, DeletedAt, and HardDeleteAfter are set while the project is
@@ -142,6 +143,9 @@ type settings struct {
 	DefaultLocale  string       `json:"default_locale"`
 	PublishMinRole string       `json:"publish_min_role"`
 	Entry          ProjectEntry `json:"entry"`
+	// Functions are the host functions that the project declares, sorted by
+	// their names.
+	Functions []HostFunction `json:"functions,omitempty"`
 }
 
 // PublishMinRole returns the least role that may publish the snapshots of
@@ -197,7 +201,7 @@ func stateOf(p queries.Project) Project {
 	set := decodeSettings(p.Settings)
 	return Project{ID: ids.Encode(ids.Project, p.ID.Bytes), WorkspaceID: ids.Encode(ids.Workspace, p.WorkspaceID.Bytes),
 		Name: p.Name, Slug: p.Slug, Description: p.Description, DefaultLocale: set.DefaultLocale,
-		PublishMinRole: set.PublishMinRole, Entry: set.Entry, Rev: p.Rev, Seq: p.Seq,
+		PublishMinRole: set.PublishMinRole, Entry: set.Entry, Functions: set.Functions, Rev: p.Rev, Seq: p.Seq,
 		DuplicatedFrom: encodeOptional(ids.Project, p.DuplicatedFrom), ArchivedAt: timeOf(p.ArchivedAt),
 		DeletedAt: timeOf(p.DeletedAt), HardDeleteAfter: timeOf(p.HardDeleteAfter), CreatedAt: p.CreatedAt.Time,
 		UpdatedAt: p.UpdatedAt.Time}

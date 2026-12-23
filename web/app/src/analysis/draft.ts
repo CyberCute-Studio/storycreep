@@ -285,6 +285,7 @@ export function readDraft(view: AnalysisSources): Draft {
         id: n.id,
         jumper: n.type === "jumper",
       })),
+      project?.functions,
     );
   } catch (e) {
     if (e instanceof UsageError) {

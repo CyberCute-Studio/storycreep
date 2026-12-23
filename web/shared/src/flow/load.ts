@@ -15,6 +15,7 @@ import {
   decode,
   ExprError,
   fixedView,
+  type HostFunction,
   isIntegral,
   isJsonObject,
   JsonError,
@@ -208,6 +209,8 @@ export class Snapshot {
   >;
   /** The nodes, by ID. */
   readonly nodes: ReadonlyMap<string, SnapshotNode>;
+  /** The host functions that the project declares, by name (FR-EXPR-05). */
+  readonly functions: ReadonlyMap<string, HostFunction>;
 
   /** @internal Use load. */
   constructor(s: {
@@ -222,6 +225,7 @@ export class Snapshot {
     options: Map<string, string[]>;
     boards: Map<string, { info: ManifestBoard; reset: string[] }>;
     nodes: Map<string, SnapshotNode>;
+    functions: ReadonlyMap<string, HostFunction>;
   }) {
     this.manifest = s.manifest;
     this.entry = s.entry;
@@ -234,6 +238,7 @@ export class Snapshot {
     this.options = s.options;
     this.boards = s.boards;
     this.nodes = s.nodes;
+    this.functions = s.functions;
   }
 }
 
@@ -752,7 +757,8 @@ class Loader {
     }
     // What the snapshot's expressions can name, against which its ASTs are
     // checked, of the nodes in the order of the index and of their files.
-    const p = this.project(variables.file, boardFiles, m.boards);
+    const functions = settings.functions ?? [];
+    const p = this.project(variables.file, boardFiles, m.boards, functions);
     for (const b of m.boards) {
       const f = boardFiles.get(b.id) as BoardFile;
       this.addConnections(b.id, b.file, f, p);
@@ -824,6 +830,7 @@ class Loader {
       options: this.options,
       boards: this.boards,
       nodes: this.nodes,
+      functions: new Map(functions.map((f) => [f.name, f])),
     });
   }
 
@@ -1047,6 +1054,7 @@ class Loader {
     variables: Variables,
     boardFiles: Map<string, BoardFile>,
     boards: readonly ManifestBoard[],
+    functions: readonly HostFunction[],
   ): Project {
     try {
       return Project.of(
@@ -1063,6 +1071,7 @@ class Loader {
             jumper: n.type === "jumper",
           })),
         ),
+        functions,
       );
     } catch (e) {
       if (e instanceof UsageError) {

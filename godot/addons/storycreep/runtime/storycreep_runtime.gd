@@ -57,6 +57,10 @@ extends Node
 ## reported at its place (_print_once), so that a game that repeats a call
 ## each frame prints its error once, MAX_PRINTED errors at most.
 ##
+## register_function() registers the game's function for a host function that
+## the project declares (FR-EXPR-05), which an expression's call of it calls,
+## and gets its value of.
+##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
 
@@ -80,6 +84,8 @@ const UNKNOWN_ATTRIBUTE := "unknown_attribute"
 const ATTRIBUTE_NOT_RUNTIME := "attribute_not_runtime"
 const TYPE_MISMATCH := "type_mismatch"
 const STATE_VERSION_UNSUPPORTED := "state_version_unsupported"
+const FUNCTION_UNREGISTERED := "function_unregistered"
+const FUNCTION_RESULT_INVALID := "function_result_invalid"
 
 ## Every code that runtime_error reports, which stay as they are, so that a
 ## game may match on them (FR-GODOT-08): the evaluation's, the flow's, a
@@ -87,7 +93,7 @@ const STATE_VERSION_UNSUPPORTED := "state_version_unsupported"
 ## §8.4.2, §8.5). The addon's README gives each one's fallback.
 const ERROR_CODES := [
 	Semantics.DIVISION_BY_ZERO, Semantics.INTEGER_OVERFLOW, Semantics.FLOAT_NOT_FINITE, Semantics.STRING_TOO_LONG,
-	Semantics.CONVERSION_FAILED, Evaluator.STEP_BUDGET_EXCEEDED,
+	Semantics.CONVERSION_FAILED, Evaluator.STEP_BUDGET_EXCEEDED, FUNCTION_UNREGISTERED, FUNCTION_RESULT_INVALID,
 	JUMPER_BROKEN, FLOW_LOOP, UNKNOWN_NODE, INVALID_CHOICE, CANNOT_ADVANCE, FLOW_HALTED,
 	Loader.SCHEMA_UNSUPPORTED, Loader.AST_UNSUPPORTED, Loader.UNKNOWN_CONSTRUCT, Loader.SCHEMA_INVALID,
 	Loader.FILE_UNREADABLE,
@@ -115,7 +121,13 @@ const _EVALUATION_ERRORS := {
 		"it gave 0, or 0.0 of to_float(), and the evaluation went on"],
 	Evaluator.STEP_BUDGET_EXCEEDED: ["more than 10,000 evaluation steps", "the evaluation stopped there: a "
 		+ "condition is false, and the statement of a script that the step is in, and those after it, have no effect"],
+	FUNCTION_UNREGISTERED: ["a call of a host function that the game registered nothing for",
+		"it gave its type's zero value, and the evaluation went on"],
+	FUNCTION_RESULT_INVALID: ["a call of a host function that gave no value of its type",
+		"it gave its type's zero value, and the evaluation went on"],
 }
+# The zero value of each type that a host function gives.
+const _ZEROS := {"bool": false, "int": 0, "float": 0.0, "string": ""}
 # The name of each field of an expression, as a message says it.
 const _FIELDS := {"onEnter": "on-enter script", "onExit": "on-exit script", "onTraverse": "on-traverse script",
 	"condition": "condition"}
@@ -174,7 +186,9 @@ signal flow_ended(reason: String)
 ## names the "board" and the "node" of the expression, the ID of the entity
 ## whose expression it is, "at", a node, a connection, or a branch's output,
 ## the expression's field, "field", onEnter, onExit, onTraverse, or
-## condition, and its source, "expression"; a jumper_broken's and a
+## condition, and its source, "expression", and, of a host function's call,
+## its "function", with the "value" that it gave where that is not of its
+## type; a jumper_broken's and a
 ## flow_loop's name the jumper or the branch as "at"; a call's own name what
 ## it was given; and a board's file that does not load is reported with its
 ## error, as StorycreepProject.get_board gives it. A load that fails reports
@@ -198,6 +212,9 @@ var allow_cross_project := false
 
 var _project: StorycreepProject = null
 var _evaluator = null
+# What the game registered for the host functions, by their names, which is
+# no state of the flow, and which no load, reset, or state changes.
+var _callables := {}
 # The state: the variables' values by ID, the runtime attributes' by
 # component ID and then by definition ID, and the visit counts by node ID.
 var _values := {}
@@ -480,6 +497,37 @@ func set_variable(key_or_id: String, value: Variant, board: String = "") -> void
 				{"variable": d.id, "value": value})
 		return
 	_write_variable(d.id, typed[0])
+
+
+## Registers callable for the host function name that the project declares
+## (FR-EXPR-05), instead of what was registered for it, or nothing, for an
+## empty callable, Callable(). Each call of the function that an expression
+## evaluates calls it, with the values of the call's arguments, each of its
+## parameter's type, a bool, an int, a float, or a String, and gets the value
+## that it returns, of the function's type, which is read as set_variable
+## reads one: a whole float for an int, and an int for a float, too. A call of a
+## function of which nothing is registered, or whose object was freed,
+## reports function_unregistered, and one whose value is of another type, as
+## the null of a callable that returns nothing, or does not take the
+## arguments, reports function_result_invalid, and each then gives the zero
+## value of the function's type: false, 0, 0.0, or "". A script's statement
+## that is such a call drops the value, whatever it is, so that a function
+## that is only called so may return nothing.
+##
+## What it registers stays, whatever load_project(), reset(), and load_state()
+## do, so register the functions before start(), and before load_project() if
+## need be: a name that the loaded project does not declare is never called.
+## StorycreepProject.list_functions() lists those that it does. The function
+## runs within the call that moves the flow, so it must return at once: one
+## that awaits returns no value. A call that it makes of start(), choose(),
+## and the others that move the flow runs once that call has ended, as one of
+## a signal's handler does. The choices of the current node stay as they are
+## (§5.8.5).
+func register_function(name: String, callable: Callable) -> void:
+	if callable.is_null():
+		_callables.erase(name)
+	else:
+		_callables[name] = callable
 
 
 ## Returns the value of a component's attribute: component is the component's
@@ -1645,10 +1693,35 @@ func _env_signal(name: String, has_value: bool, value) -> void:
 	narrative_signal.emit(name, value if has_value else null)
 
 
-func _env_error(code: String) -> void:
+func _env_function(name) -> Dictionary:
+	return _project._functions.get(name, {})
+
+
+# _env_call calls what the game registered for the host function declared as
+# f with args, and returns its value as one of f's type, or reports why there
+# is none, and returns the type's zero value; it drops the value of a
+# statement's call, whatever it is. callv returns null of a callable that
+# does not take args, where call would end this function.
+func _env_call(f: Dictionary, args: Array, statement: bool):
+	var callable: Callable = _callables.get(f.name, Callable())
+	if not callable.is_valid():
+		_env_error(FUNCTION_UNREGISTERED, {"function": f.name})
+		return _ZEROS[f.returns]
+	var given = callable.callv(args)
+	if statement:
+		return null
+	var typed := _typed(given, f.returns, [])
+	if typed.is_empty():
+		_env_error(FUNCTION_RESULT_INVALID, {"function": f.name, "value": given})
+		return _ZEROS[f.returns]
+	return typed[0]
+
+
+func _env_error(code: String, more: Dictionary = {}) -> void:
 	_errored = true
 	_reported.append(code)
 	var c: Dictionary = _context.duplicate()
+	c.merge(more)
 	_report(code, _evaluation_message(code, c), c)
 
 
@@ -1656,9 +1729,14 @@ func _env_error(code: String) -> void:
 # evaluation, of the expression that context names: what happened, where,
 # the expression's source on one line, each line break of it written as
 # "; ", of its first MAX_SOURCE characters and an ellipsis where it is
-# longer, and what the evaluation went on with (§5.8.7).
+# longer, and what the evaluation went on with (§5.8.7); of a host
+# function's call, the function's name too, and the value that it gave.
 static func _evaluation_message(code: String, context: Dictionary) -> String:
 	var what: Array = _EVALUATION_ERRORS.get(code, [code, "the evaluation went on"])
+	if context.has("function"):
+		what = [what[0] + ", " + String(context.function), what[1]]
+	if context.has("value"):
+		what[0] += ", but %s" % _shown(context.value)
 	var at := String(context.get("at", ""))
 	var node := String(context.get("node", ""))
 	var where: String = "the %s of %s" % [_FIELDS.get(context.get("field", ""), "expression"), at]

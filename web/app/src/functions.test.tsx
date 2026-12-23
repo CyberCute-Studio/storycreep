@@ -1,0 +1,340 @@
+import type { HostFunction, ProjectBody } from "@storycreep/shared/api";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { renderApp, testSession } from "./test/app";
+import { fakeApi, refused, startPage, testProject } from "./test/fake";
+import { fakeRealtime } from "./test/realtime";
+
+// The page of a project's host functions, as the router shows it, over a
+// fake of the API's client (PRD FR-EXPR-05, plan note N149): the list, what
+// the dialogs send, their refusals, and what a viewer sees.
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const giveItem: HostFunction = {
+  name: "give_item",
+  parameters: [
+    { name: "item", type: "string" },
+    { name: "count", type: "int" },
+  ],
+  returns: "int",
+  pure: false,
+};
+const hasItem: HostFunction = {
+  name: "has_item",
+  description: "Whether the player has the item.",
+  parameters: [{ name: "item", type: "string" }],
+  returns: "bool",
+  pure: true,
+};
+
+/** Answers the page of project, whose batches answer answers, each applied by default. */
+function functionsPage(
+  project: ProjectBody = { ...testProject, functions: [giveItem, hasItem] },
+  answer: (batch: number) => unknown = (batch) => ({
+    status: "applied",
+    seq: 2 + batch,
+    revisions: [{ id: testProject.id, rev: 2 + batch }],
+    not_reconnected: [],
+    undo: [],
+  }),
+) {
+  let batch = 0;
+  return fakeApi((operation) => {
+    switch (operation) {
+      case "getProject":
+        return project;
+      case "listFolders":
+      case "listBoards":
+        return { items: [], next_cursor: null };
+      case "applyCommands":
+        return answer(batch++);
+    }
+    const start = startPage(operation);
+    if (start === undefined) {
+      throw new Error(`unexpected ${operation}`);
+    }
+    return start;
+  });
+}
+
+/** Returns the commands of the batches that calls sent, without their IDs. */
+function sent(calls: ReturnType<typeof fakeApi>) {
+  return calls.mock.calls
+    .filter(([operation]) => operation === "applyCommands")
+    .map(([, input]) =>
+      (
+        input as {
+          body: { commands: { command_id: string; type: string }[] };
+        }
+      ).body.commands.map(({ command_id: _, ...command }) => command),
+    );
+}
+
+async function open(options: Parameters<typeof renderApp>[1] = {}) {
+  renderApp(`/projects/${testProject.id}/functions`, {
+    session: testSession,
+    ...options,
+  });
+  return screen.findByRole("region", { name: "All functions" });
+}
+
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+
+describe("the page of a project's host functions", () => {
+  it("lists each with what it takes and gives, and where it may be called", async () => {
+    functionsPage();
+    const list = await open();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Game functions" }),
+    ).toBeDefined();
+    const items = within(list).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(
+      within(items[0]).getByRole("heading", { name: "give_item(item, count)" }),
+    ).toBeDefined();
+    expect(items[0].textContent).toContain("countwhole number (int)");
+    expect(items[0].textContent).toContain("Scripts only");
+    expect(items[1].textContent).toContain("Whether the player has the item.");
+    expect(items[1].textContent).toContain("true or false (bool)");
+    expect(items[1].textContent).toContain("Conditions and scripts");
+    // The project's navigation has the page, and says that it is the one shown.
+    expect(
+      within(
+        screen.getByRole("navigation", { name: "Project Harbour" }),
+      ).getByRole("link", { name: "Functions", current: "page" }),
+    ).toBeDefined();
+  });
+
+  it("shows a viewer the functions, and offers no change of them, nor to anyone in an archived project", async () => {
+    functionsPage({ ...testProject, role: "viewer", functions: [hasItem] });
+    const list = await open();
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(list).queryAllByRole("button")).toEqual([]);
+  });
+
+  it("offers no change in an archived project", async () => {
+    functionsPage({
+      ...testProject,
+      archived_at: "2026-11-01T10:00:00Z",
+    });
+    const list = await open();
+    expect(within(list).getByText("No game functions yet.")).toBeDefined();
+    expect(within(list).queryAllByRole("button")).toEqual([]);
+  });
+
+  it("declares a function with its parameters in the order that the form shows them, and gives the focus back", async () => {
+    const user = userEvent.setup();
+    const calls = functionsPage(testProject);
+    await open();
+    await user.click(button("New function"));
+    const dialog = await screen.findByRole("dialog", { name: "New function" });
+    const form = within(dialog);
+    await user.type(form.getByLabelText("Name"), " open_chest ");
+    // Each parameter's name has the focus as it is added, and the button that
+    // adds one as one is removed.
+    const add = form.getByRole("button", { name: "Add a parameter" });
+    for (const name of ["place", "wrong", "loud"]) {
+      await user.click(add);
+      await user.keyboard(name);
+    }
+    await user.click(form.getByRole("button", { name: "Remove parameter 2" }));
+    await waitFor(() => expect(document.activeElement).toBe(add));
+    await user.selectOptions(
+      form.getByLabelText("Type of parameter 2"),
+      "bool",
+    );
+    await user.selectOptions(form.getByLabelText("Returns"), "int");
+    await user.click(form.getByRole("checkbox"));
+    await user.type(form.getByLabelText("Description"), "Opens a chest.");
+    await user.click(form.getByRole("button", { name: "Create the function" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent(calls)).toEqual([
+      [
+        {
+          type: "project.add_function",
+          payload: {
+            function: {
+              name: "open_chest",
+              description: "Opens a chest.",
+              parameters: [
+                { name: "place", type: "string" },
+                { name: "loud", type: "bool" },
+              ],
+              returns: "int",
+              pure: false,
+            },
+          },
+        },
+      ],
+    ]);
+    expect(screen.getByText("Function open_chest was saved.")).toBeDefined();
+    expect(
+      screen.getByRole("heading", { name: "open_chest(place, loud)" }),
+    ).toBeDefined();
+    expect(document.activeElement).toBe(button("New function"));
+  });
+
+  it("offers no ninth parameter", async () => {
+    const user = userEvent.setup();
+    functionsPage(testProject);
+    await open();
+    await user.click(button("New function"));
+    const form = within(await screen.findByRole("dialog"));
+    for (let i = 0; i < 8; i++) {
+      await user.click(form.getByRole("button", { name: "Add a parameter" }));
+    }
+    expect(form.getByLabelText("Name of parameter 8")).toBeDefined();
+    expect(form.queryByRole("button", { name: "Add a parameter" })).toBeNull();
+    await user.click(form.getByRole("button", { name: "Remove parameter 1" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        form.getByRole("button", { name: "Add a parameter" }),
+      ),
+    );
+  });
+
+  it("changes a function whole, expecting the project as it was, and says that a new name rewrites no call", async () => {
+    const user = userEvent.setup();
+    const calls = functionsPage();
+    await open();
+    await user.click(button("Change has_item"));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Change has_item",
+    });
+    const form = within(dialog);
+    const name = form.getByLabelText("Name") as HTMLInputElement;
+    expect(name.value).toBe("has_item");
+    expect(dialog.textContent).toContain(
+      "Expressions that call the function by its old name are not rewritten.",
+    );
+    expect((form.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+    await user.clear(name);
+    await user.type(name, "holds");
+    await user.clear(form.getByLabelText("Description"));
+    await user.click(form.getByRole("button", { name: "Save the function" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent(calls)).toEqual([
+      [
+        {
+          type: "project.change_function",
+          payload: {
+            name: "has_item",
+            function: {
+              name: "holds",
+              parameters: [{ name: "item", type: "string" }],
+              returns: "bool",
+              pure: true,
+            },
+          },
+          expected_rev: { [testProject.id]: 1 },
+        },
+      ],
+    ]);
+    expect(screen.getByRole("heading", { name: "holds(item)" })).toBeDefined();
+    // Its item, and the button in it, has gone with the old name.
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { name: "All functions" }),
+    );
+  });
+
+  it("says a refusal under the field that it is of, and gives that the focus", async () => {
+    const user = userEvent.setup();
+    const refusals = [
+      refused(409, {
+        code: "key_taken",
+        details: {
+          errors: [
+            {
+              location: "body.commands[0].payload.function.name",
+              message: "is the name of another function of the project",
+            },
+          ],
+        },
+      }),
+      refused(422, {
+        code: "key_invalid",
+        details: {
+          errors: [
+            {
+              location: "body.commands[0].payload.function.parameters[1].name",
+              message: "is a reserved word",
+            },
+          ],
+        },
+      }),
+    ];
+    functionsPage(undefined, (batch) => {
+      throw refusals[batch];
+    });
+    await open();
+    await user.click(button("Change give_item"));
+    const form = within(await screen.findByRole("dialog"));
+    const save = form.getByRole("button", { name: "Save the function" });
+    await user.click(save);
+    expect(
+      await form.findByText(
+        "Another function of the project has this name. Choose another.",
+      ),
+    ).toBeDefined();
+    const name = form.getByLabelText("Name");
+    await waitFor(() => expect(document.activeElement).toBe(name));
+    await user.click(save);
+    const second = form.getByLabelText("Name of parameter 2");
+    await waitFor(() => expect(document.activeElement).toBe(second));
+    expect(second.getAttribute("aria-invalid")).toBe("true");
+    // Removing a parameter takes the refusal of a place away with it.
+    await user.click(form.getByRole("button", { name: "Remove parameter 1" }));
+    expect(
+      form.getByLabelText("Name of parameter 1").getAttribute("aria-invalid"),
+    ).not.toBe("true");
+  });
+
+  it("deletes a function once confirmed, which says that calls of it stop being valid", async () => {
+    const user = userEvent.setup();
+    const calls = functionsPage();
+    await open();
+    await user.click(button("Delete has_item"));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Delete has_item?",
+    });
+    expect(dialog.textContent).toContain("are not valid until");
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(sent(calls)).toEqual([
+      [
+        {
+          type: "project.delete_function",
+          payload: { name: "has_item" },
+          expected_rev: { [testProject.id]: 1 },
+        },
+      ],
+    ]);
+    expect(screen.queryByRole("heading", { name: /has_item/ })).toBeNull();
+    expect(screen.getByText("Function has_item was deleted.")).toBeDefined();
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { name: "All functions" }),
+    );
+  });
+
+  it("shows what another session declares as it commits", async () => {
+    const realtime = fakeRealtime();
+    functionsPage(testProject);
+    const list = await open({ realtime });
+    expect(within(list).getByText("No game functions yet.")).toBeDefined();
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "project.add_function", payload: { function: hasItem } }],
+        [{ id: testProject.id, rev: 2 }],
+      ),
+    );
+    expect(
+      await within(list).findByRole("heading", { name: "has_item(item)" }),
+    ).toBeDefined();
+  });
+});

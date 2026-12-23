@@ -22,6 +22,7 @@ import {
 import {
   accepts,
   BUILTINS,
+  type HostFunction,
   TY_BOOL,
   TY_INT,
   TY_NODE,
@@ -470,6 +471,10 @@ class Checker {
   // function's purity at its place, and its number of arguments, and then
   // each argument in order.
   private call(n: Call, statement: boolean): TypeSet {
+    const host = this.p.function(n.function);
+    if (host !== undefined) {
+      return this.host(n, host, statement);
+    }
     const b = BUILTINS.get(n.function);
     const src = rangeOf(n);
     if (b === undefined) {
@@ -508,14 +513,45 @@ class Checker {
     return b.result === 0 ? widened(...types) : b.result;
   }
 
-  // functions returns the names of the built-ins that a call can be of at
-  // its place, which an unknown_function suggests: one that has an effect as
-  // a script's statement, and one that has none anywhere else.
+  // host checks the call n of the host function f (FR-EXPR-05), as call
+  // checks one of a built-in, and returns its type, f's: a pure function is
+  // called where a value is read, in a condition or in a script, and one that
+  // is not in a script alone, as a value or as a statement. A parameter takes
+  // a value of its type, or an int for a float.
+  private host(n: Call, f: HostFunction, statement: boolean): TypeSet {
+    if (!f.pure && this.ctx === "condition") {
+      throw new ExprError("condition_must_be_pure", rangeOf(n));
+    }
+    if (f.pure && statement) {
+      throw new ExprError("invalid_statement", rangeOf(n));
+    }
+    if (n.args.length !== f.parameters.length) {
+      throw new ExprError("wrong_argument_count", rangeOf(n));
+    }
+    n.args.forEach((a, i) => {
+      this.operand(a, accepts(typeOf(f.parameters[i].type)));
+    });
+    return typeOf(f.returns);
+  }
+
+  // functions returns the names of the built-ins and of the project's host
+  // functions that a call can be of at its place, which an unknown_function
+  // suggests: one that has an effect as a script's statement, and one that
+  // has none anywhere else, where a script calls a host function that has
+  // one too, as a value.
   private functions(statement: boolean): string[] {
     const names: string[] = [];
     for (const [name, b] of BUILTINS) {
-      if (b.effect === (statement && this.ctx === "script")) {
+      if (
+        this.p.function(name) === undefined &&
+        b.effect === (statement && this.ctx === "script")
+      ) {
         names.push(name);
+      }
+    }
+    for (const f of this.p.hostFunctions()) {
+      if (statement ? !f.pure : f.pure || this.ctx === "script") {
+        names.push(f.name);
       }
     }
     return names;

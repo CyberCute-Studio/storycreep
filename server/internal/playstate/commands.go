@@ -15,6 +15,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
+	"github.com/CyberCute-Studio/storycreep/server/internal/ident"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/input"
 	"github.com/CyberCute-Studio/storycreep/server/internal/published"
@@ -43,10 +44,11 @@ const (
 
 // createPayload is Create's payload.
 type createPayload struct {
-	ID    string              `json:"id" doc:"The new play state's ID, a pst_ ID of a UUIDv7 that the client makes, which no entity of the instance has (PRD §5.2)"`
-	Name  string              `json:"name" maxLength:"100" doc:"The play state's name, of 1 to 100 characters, without white space around it, and without control characters, which need not be unique among the project's play states"`
-	State published.SaveState `json:"state" doc:"The play state's state: a save state of the project's flow, as a runtime's save_state() returns it (PRD §8.5), whose JSON Schema is /schema/save-state/v1/save-state.schema.json: where the flow is, and the values of the variables and of the components' runtime attributes, and the nodes' visit counts, by ID, never by key. Its stateVersion is 1, its projectId the project's ID, and each ID, as the keys of its variables, attributes, and visits, a canonical ID of its kind, as the schema's patterns say; one that is not is answered with 422 validation_failed, as a state of more than 1048576 bytes is, as JSON. The server keeps its values as the client sent them, but for each number, which it keeps as a double reads it, and a read returns written as a runtime writes it, in its shortest form, and it reads nothing of the project's content in it: what its entities have become since it was saved is play mode's to read as it loads it (PRD FR-PLAY-05 AC2)."`
-	Names PlayStateNames      `json:"names,omitzero" doc:"The names of the state's values, as play mode named them when it saved the state, which it names a value that a load of the state drops by once its entity is deleted (PRD FR-PLAY-05 AC2): a variable's by its ID, and a runtime attribute's by its component's ID and its attribute definition's, each of a value that the state holds, of 1 to 200 characters, without white space around it, and without control characters. A name of a value that the state does not hold is answered with 422 validation_failed, as names of more than 1048576 bytes are, as JSON. Without it, none."`
+	ID    string                 `json:"id" doc:"The new play state's ID, a pst_ ID of a UUIDv7 that the client makes, which no entity of the instance has (PRD §5.2)"`
+	Name  string                 `json:"name" maxLength:"100" doc:"The play state's name, of 1 to 100 characters, without white space around it, and without control characters, which need not be unique among the project's play states"`
+	State published.SaveState    `json:"state" doc:"The play state's state: a save state of the project's flow, as a runtime's save_state() returns it (PRD §8.5), whose JSON Schema is /schema/save-state/v1/save-state.schema.json: where the flow is, and the values of the variables and of the components' runtime attributes, and the nodes' visit counts, by ID, never by key. Its stateVersion is 1, its projectId the project's ID, and each ID, as the keys of its variables, attributes, and visits, a canonical ID of its kind, as the schema's patterns say; one that is not is answered with 422 validation_failed, as a state of more than 1048576 bytes is, as JSON. The server keeps its values as the client sent them, but for each number, which it keeps as a double reads it, and a read returns written as a runtime writes it, in its shortest form, and it reads nothing of the project's content in it: what its entities have become since it was saved is play mode's to read as it loads it (PRD FR-PLAY-05 AC2)."`
+	Names PlayStateNames         `json:"names,omitzero" doc:"The names of the state's values, as play mode named them when it saved the state, which it names a value that a load of the state drops by once its entity is deleted (PRD FR-PLAY-05 AC2): a variable's by its ID, and a runtime attribute's by its component's ID and its attribute definition's, each of a value that the state holds, of 1 to 200 characters, without white space around it, and without control characters. A name of a value that the state does not hold is answered with 422 validation_failed, as names of more than 1048576 bytes are, as JSON. Without it, none."`
+	Stubs map[string]value.Value `json:"stubs,omitempty" maxProperties:"200" doc:"The values that play mode answered the calls of the project's host functions with when it saved the state, by the functions' names, as {\"has_item\": true}, of at most 200 functions (PRD FR-EXPR-05): each a boolean, a number, or a string, which play mode reads by the type that the function returns when it loads the state, and drops if the project declares no such function by then. They are no part of the save state, which a game reads. Without it, there are none"`
 }
 
 // renamePayload is Rename's payload.
@@ -57,9 +59,10 @@ type renamePayload struct {
 
 // statePayload is SetState's payload.
 type statePayload struct {
-	ID    string              `json:"id" doc:"The play state's ID"`
-	State published.SaveState `json:"state" doc:"The play state's new state: a save state of the project's flow, as a runtime's save_state() returns it (PRD §8.5), whose JSON Schema is /schema/save-state/v1/save-state.schema.json: where the flow is, and the values of the variables and of the components' runtime attributes, and the nodes' visit counts, by ID, never by key. Its stateVersion is 1, its projectId the project's ID, and each ID, as the keys of its variables, attributes, and visits, a canonical ID of its kind, as the schema's patterns say; one that is not is answered with 422 validation_failed, as a state of more than 1048576 bytes is, as JSON. The server keeps its values as the client sent them, but for each number, which it keeps as a double reads it, and a read returns written as a runtime writes it, in its shortest form, and it reads nothing of the project's content in it: what its entities have become since it was saved is play mode's to read as it loads it (PRD FR-PLAY-05 AC2)."`
-	Names PlayStateNames      `json:"names,omitzero" doc:"The names of the state's values, as play mode named them when it saved the state, which it names a value that a load of the state drops by once its entity is deleted (PRD FR-PLAY-05 AC2): a variable's by its ID, and a runtime attribute's by its component's ID and its attribute definition's, each of a value that the state holds, of 1 to 200 characters, without white space around it, and without control characters. A name of a value that the state does not hold is answered with 422 validation_failed, as names of more than 1048576 bytes are, as JSON. Without it, none."`
+	ID    string                 `json:"id" doc:"The play state's ID"`
+	State published.SaveState    `json:"state" doc:"The play state's new state: a save state of the project's flow, as a runtime's save_state() returns it (PRD §8.5), whose JSON Schema is /schema/save-state/v1/save-state.schema.json: where the flow is, and the values of the variables and of the components' runtime attributes, and the nodes' visit counts, by ID, never by key. Its stateVersion is 1, its projectId the project's ID, and each ID, as the keys of its variables, attributes, and visits, a canonical ID of its kind, as the schema's patterns say; one that is not is answered with 422 validation_failed, as a state of more than 1048576 bytes is, as JSON. The server keeps its values as the client sent them, but for each number, which it keeps as a double reads it, and a read returns written as a runtime writes it, in its shortest form, and it reads nothing of the project's content in it: what its entities have become since it was saved is play mode's to read as it loads it (PRD FR-PLAY-05 AC2)."`
+	Names PlayStateNames         `json:"names,omitzero" doc:"The names of the state's values, as play mode named them when it saved the state, which it names a value that a load of the state drops by once its entity is deleted (PRD FR-PLAY-05 AC2): a variable's by its ID, and a runtime attribute's by its component's ID and its attribute definition's, each of a value that the state holds, of 1 to 200 characters, without white space around it, and without control characters. A name of a value that the state does not hold is answered with 422 validation_failed, as names of more than 1048576 bytes are, as JSON. Without it, none."`
+	Stubs map[string]value.Value `json:"stubs,omitempty" maxProperties:"200" doc:"The values that play mode answered the calls of the project's host functions with when it saved the state, by the functions' names, as {\"has_item\": true}, of at most 200 functions (PRD FR-EXPR-05): each a boolean, a number, or a string, which play mode reads by the type that the function returns when it loads the state, and drops if the project declares no such function by then. They are no part of the save state, which a game reads. Without it, there are none"`
 }
 
 // idPayload is the payload of a command that needs nothing but its play
@@ -113,7 +116,8 @@ func Register(r *commands.Registry) {
 	commands.Register(r, commands.Spec[createPayload]{
 		Type: Create, Capability: op, Scope: sc, Touches: playState,
 		Check: func(p createPayload) input.FieldErrors {
-			return append(append(newID(p.ID), checkState("state", p.State)...), checkNames(p.State, p.Names)...)
+			return slices.Concat(newID(p.ID), checkState("state", p.State), checkNames(p.State, p.Names),
+				checkStubs(p.Stubs))
 		},
 		CheckNew: func(p createPayload) input.FieldErrors {
 			return append(field("name", checkName(p.Name)), checkNameTexts(p.Names)...)
@@ -151,7 +155,8 @@ func Register(r *commands.Registry) {
 	commands.Register(r, commands.Spec[statePayload]{
 		Type: SetState, Capability: op, Scope: sc, Touches: playState, UndoField: "state",
 		Check: func(p statePayload) input.FieldErrors {
-			return append(append(entityID(p.ID), checkState("state", p.State)...), checkNames(p.State, p.Names)...)
+			return slices.Concat(entityID(p.ID), checkState("state", p.State), checkNames(p.State, p.Names),
+				checkStubs(p.Stubs))
 		},
 		CheckNew: func(p statePayload) input.FieldErrors { return checkNameTexts(p.Names) },
 		Inverse: func(ctx context.Context, tx *commands.Tx, p statePayload) ([]commands.Step, error) {
@@ -159,24 +164,25 @@ func Register(r *commands.Registry) {
 			if err != nil {
 				return nil, err
 			}
-			st, names, err := stateOf(s.State, s.Names)
+			st, names, stubs, err := stateOf(s.State, s.Names, s.Stubs)
 			if err != nil {
 				return nil, fmt.Errorf("playstate: the state of the play state %s: %w", p.ID, err)
 			}
-			return []commands.Step{{Type: SetState, Payload: statePayload{ID: p.ID, State: st, Names: names}}}, nil
+			return []commands.Step{{Type: SetState, Payload: statePayload{ID: p.ID, State: st, Names: names,
+				Stubs: stubs}}}, nil
 		},
 		Apply: func(ctx context.Context, tx *commands.Tx, p statePayload) error {
 			s, err := livePlayState(ctx, tx, p.ID)
 			if err != nil {
 				return err
 			}
-			data, names, err := stored(tx, p.State, p.Names)
+			c, err := stored(tx, p.State, p.Names, p.Stubs)
 			if err != nil {
 				return err
 			}
 			return changed(tx, s.ID)(queries.New(tx).UpdatePlayState(ctx, queries.UpdatePlayStateParams{
-				State: data, Names: names, UpdatedBy: by(tx), WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID,
-				ID: s.ID}))
+				State: c.State, Names: c.Names, Stubs: c.Stubs, UpdatedBy: by(tx), WorkspaceID: s.WorkspaceID,
+				ProjectID: s.ProjectID, ID: s.ID}))
 		},
 	})
 
@@ -239,12 +245,12 @@ func applyCreate(ctx context.Context, tx *commands.Tx, p createPayload) error {
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("playstate: read the play state: %w", err)
 	}
-	data, names, err := stored(tx, p.State, p.Names)
+	c, err := stored(tx, p.State, p.Names, p.Stubs)
 	if err != nil {
 		return err
 	}
 	err = q.InsertPlayState(ctx, queries.InsertPlayStateParams{ID: id, WorkspaceID: ws, ProjectID: project,
-		Name: p.Name, State: data, Names: names, CreatedBy: by(tx)})
+		Name: p.Name, State: c.State, Names: c.Names, Stubs: c.Stubs, CreatedBy: by(tx)})
 	if database.UniqueViolation(err, "play_state_pkey") {
 		// The ID is another project's, or another workspace's, whose rows
 		// this transaction does not see.
@@ -256,23 +262,86 @@ func applyCreate(ctx context.Context, tx *commands.Tx, p createPayload) error {
 	return tx.Changed(ids.PlayState, id.Bytes, 1)
 }
 
-// stored returns the state st and the names of its values as the columns of
-// a play state hold them, once it has checked that st is a state of the
-// batch's project, or refuses the batch at state.
-func stored(tx *commands.Tx, st published.SaveState, names PlayStateNames) (state, namesData []byte, err error) {
+// Columns are a play state's columns that hold what play mode saved: its
+// state, the names of the state's values, and the values of the host
+// functions' calls, each a JSON object.
+type Columns struct {
+	State, Names, Stubs []byte
+}
+
+// columnsOf returns the columns that hold the state st, the names of its
+// values, and the values of the host functions' calls, or the error of the
+// one that JSON cannot write, by its column.
+func columnsOf(st published.SaveState, names PlayStateNames, stubs map[string]value.Value) (c Columns,
+	column string, err error) {
+	if c.State, err = json.Marshal(st); err != nil {
+		return Columns{}, "state", err
+	}
+	if c.Names, err = json.Marshal(names); err != nil {
+		return Columns{}, "names", err
+	}
+	if len(stubs) == 0 {
+		c.Stubs = []byte("{}")
+	} else if c.Stubs, err = json.Marshal(stubs); err != nil {
+		return Columns{}, "stubs", err
+	}
+	return c, "", nil
+}
+
+// stored returns the columns of the state st, the names of its values, and
+// the values of the host functions' calls, once it has checked that st is a
+// state of the batch's project, or refuses the batch at state.
+func stored(tx *commands.Tx, st published.SaveState, names PlayStateNames, stubs map[string]value.Value) (Columns,
+	error) {
 	if st.ProjectID != ids.Encode(ids.Project, tx.ProjectID()) {
-		return nil, nil, commands.Refuse("state.projectId", "is not the ID of the batch's project, whose play "+
+		return Columns{}, commands.Refuse("state.projectId", "is not the ID of the batch's project, whose play "+
 			"states hold its own states only", nil)
 	}
-	if state, err = json.Marshal(st); err != nil {
-		// Check took the state, so this is only a value that the schema
-		// cannot describe.
-		return nil, nil, commands.Refuse("state", "is no save state: "+err.Error(), nil)
+	c, column, err := columnsOf(st, names, stubs)
+	if err != nil {
+		// Check took them, so this is only a value that the schema cannot
+		// describe.
+		return Columns{}, commands.Refuse(column, "cannot be written as JSON: "+err.Error(), nil)
 	}
-	if namesData, err = json.Marshal(names); err != nil {
-		return nil, nil, fmt.Errorf("playstate: write the names of the state's values: %w", err)
+	return c, nil
+}
+
+// checkStubs returns the problems of stubs, the values of the host functions'
+// calls by the functions' names, which are more than MaxStubs, or take more
+// than MaxStubsBytes, as JSON, with each number written as a runtime writes it
+// (shortestNumbers), or of which one's name is no identifier, or whose value
+// is none that a state may hold (checkValue). It checks nothing against the
+// project's functions, as nothing of a state is checked against its draft.
+func checkStubs(stubs map[string]value.Value) input.FieldErrors {
+	if len(stubs) > MaxStubs {
+		return input.FieldErrors{{Field: "stubs", Message: fmt.Sprintf("are of more than %d functions", MaxStubs)}}
 	}
-	return state, namesData, nil
+	var errs input.FieldErrors
+	for _, name := range slices.Sorted(maps.Keys(stubs)) {
+		if ident.Check(name) != nil {
+			errs = append(errs, input.FieldError{Field: "stubs." + name, Message: "is not the name of a function"})
+		} else if problem := checkValue(stubs[name]); problem != "" {
+			errs = append(errs, input.FieldError{Field: "stubs." + name, Message: problem})
+		}
+	}
+	if len(errs) > 0 {
+		return errs
+	}
+	if data, err := json.Marshal(shortestValues(stubs)); err == nil && len(data) > MaxStubsBytes {
+		return input.FieldErrors{{Field: "stubs", Message: fmt.Sprintf("take %d bytes as JSON, more than the %d "+
+			"that the values of a play state's functions may take", len(data), MaxStubsBytes)}}
+	}
+	return nil
+}
+
+// checkValue returns what is wrong with a value v of a play state, or "": one
+// that is no boolean, number, or string, or a number whose form no runtime
+// writes (value.Value.FormProblem).
+func checkValue(v value.Value) string {
+	if v.Kind() == "" {
+		return "is no value: neither a boolean, a number, nor a string"
+	}
+	return v.FormProblem()
 }
 
 // checkNames returns the problems of names, the names of the values of the
@@ -367,10 +436,8 @@ func checkState(name string, st published.SaveState) input.FieldErrors {
 		canonical("cursor.boardId", ids.Board, c.BoardID)
 		canonical("cursor.nodeId", ids.Node, c.NodeID)
 	}
-	checkValue := func(at string, v value.Value) {
-		if v.Kind() == "" {
-			add(at, "is no value: neither a boolean, a number, nor a string")
-		} else if problem := v.FormProblem(); problem != "" {
+	addValue := func(at string, v value.Value) {
+		if problem := checkValue(v); problem != "" {
 			add(at, problem)
 		}
 	}
@@ -378,13 +445,13 @@ func checkState(name string, st published.SaveState) input.FieldErrors {
 	// is, so that each is told apart.
 	for _, k := range slices.Sorted(maps.Keys(st.Variables)) {
 		canonical("variables."+k, ids.Variable, k)
-		checkValue("variables."+k, st.Variables[k])
+		addValue("variables."+k, st.Variables[k])
 	}
 	for _, c := range slices.Sorted(maps.Keys(st.Attributes)) {
 		canonical("attributes."+c, ids.Component, c)
 		for _, a := range slices.Sorted(maps.Keys(st.Attributes[c])) {
 			canonical("attributes."+c+"."+a, ids.AttributeDef, a)
-			checkValue("attributes."+c+"."+a, st.Attributes[c][a])
+			addValue("attributes."+c+"."+a, st.Attributes[c][a])
 		}
 	}
 	for _, n := range slices.Sorted(maps.Keys(st.Visits)) {
@@ -407,24 +474,26 @@ func checkState(name string, st published.SaveState) input.FieldErrors {
 	return nil
 }
 
-// CheckImported returns what is wrong with a play state of an imported
-// archive for the project projectID, by its name, its state, and the names of
-// its values. The state is held to what the commands hold one to, and to being
-// of the project, the names to naming values that it holds, and each text to
-// the lengths that the database and the readers take: a stored text may break
-// the text rules of a new one (checkName, checkNameTexts), and is kept as it
-// is, as the step of an inverse writes it back (commands.Spec.CheckNew). It
-// also returns the state and the names as a command stores them, which are what
-// it checked: jsonb sorts a document's keys, so that of two spellings of a key,
-// a read of the bytes as the archive holds them could take the other one.
-func CheckImported(projectID ids.UUID, name string, state, names []byte) (stateData, namesData []byte,
+// CheckImported returns what is wrong with a play state of an imported archive
+// for the project projectID, by its name, its state, the names of its values,
+// and the values of the host functions' calls, each of the last two null for
+// none. The state is held to what the commands hold one to, and to being of
+// the project, the names to naming values that it holds, the functions' values
+// to what the commands hold them to, and each text to the lengths that the
+// database and the readers take: a stored text may break the text rules of a
+// new one (checkName, checkNameTexts), and is kept as it is, as the step of an
+// inverse writes it back (commands.Spec.CheckNew). It also returns the columns
+// as a command stores them, which are what it checked: jsonb sorts a
+// document's keys, so that of two spellings of a key, a read of the bytes as
+// the archive holds them could take the other one.
+func CheckImported(projectID ids.UUID, name string, state, names, stubs []byte) (c Columns,
 	errs input.FieldErrors) {
 	if msg := input.CheckStoredLength(name, 1, MaxNameLength); msg != "" {
 		errs = append(errs, input.FieldError{Field: "name", Message: msg})
 	}
 	var st published.SaveState
 	if err := json.Unmarshal(state, &st); err != nil {
-		return nil, nil, append(errs, input.FieldError{Field: "state", Message: "is no save state: " + err.Error()})
+		return Columns{}, append(errs, input.FieldError{Field: "state", Message: "is no save state: " + err.Error()})
 	}
 	errs = append(errs, checkState("state", st)...)
 	if st.ProjectID != ids.Encode(ids.Project, projectID) {
@@ -432,22 +501,32 @@ func CheckImported(projectID ids.UUID, name string, state, names []byte) (stateD
 			"it is imported as, whose play states hold its own states only"})
 	}
 	var ns PlayStateNames
-	if err := json.Unmarshal(names, &ns); err != nil {
-		return nil, nil, append(errs, input.FieldError{Field: "names", Message: "are no names: " + err.Error()})
+	if err := unmarshal(names, &ns); err != nil {
+		return Columns{}, append(errs, input.FieldError{Field: "names", Message: "are no names: " + err.Error()})
+	}
+	var fs map[string]value.Value
+	if err := unmarshal(stubs, &fs); err != nil {
+		return Columns{}, append(errs, input.FieldError{Field: "stubs", Message: "are no values: " + err.Error()})
 	}
 	errs = append(errs, checkNames(st, ns)...)
 	errs = append(errs, checkStoredNames(ns)...)
+	errs = append(errs, checkStubs(fs)...)
 	if len(errs) > 0 {
-		return nil, nil, errs
+		return Columns{}, errs
 	}
-	var err error
-	if stateData, err = json.Marshal(st); err != nil {
-		return nil, nil, input.FieldErrors{{Field: "state", Message: "is no save state: " + err.Error()}}
+	c, column, err := columnsOf(st, ns, fs)
+	if err != nil {
+		return Columns{}, input.FieldErrors{{Field: column, Message: "cannot be written as JSON: " + err.Error()}}
 	}
-	if namesData, err = json.Marshal(ns); err != nil {
-		return nil, nil, input.FieldErrors{{Field: "names", Message: "are no names: " + err.Error()}}
+	return c, nil
+}
+
+// unmarshal decodes the JSON data into v, which it leaves as it is for none.
+func unmarshal(data []byte, v any) error {
+	if len(data) == 0 {
+		return nil
 	}
-	return stateData, namesData, nil
+	return json.Unmarshal(data, v)
 }
 
 // checkStoredNames returns the problems of names that are kept as they are

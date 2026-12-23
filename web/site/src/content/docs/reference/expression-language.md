@@ -1,6 +1,6 @@
 ---
 title: Expression language
-description: The language of conditions and scripts, with its syntax, operators, types, built-in functions, and limits.
+description: The language of conditions and scripts, with its syntax, operators, types, functions, and limits.
 section: reference
 order: 10
 ---
@@ -8,7 +8,7 @@ order: 10
 <!-- Generated from server/internal/expr. Do not edit; run
      "go test ./internal/expr -run TestReference -update" in server/ instead. -->
 
-Conditions and scripts are written in a small language that gates choices and changes the story's state, and nothing else. It has no loops, no functions of your own, and no collections, and it reads nothing but the project's variables, its components' attributes, and the built-in functions below, so every expression ends, and every runtime evaluates it alike: the editor's play mode, the server, and the Godot addon.
+Conditions and scripts are written in a small language that gates choices and changes the story's state, and nothing else. It has no loops, no functions written in it, and no collections, and it reads nothing but the project's variables, its components' attributes, the built-in functions below, and the functions of the game that the project declares, so every expression ends, and every runtime evaluates it alike: the editor's play mode, the server, and the Godot addon.
 
 ## Where expressions are used
 
@@ -20,7 +20,7 @@ Conditions and scripts are written in a small language that gates choices and ch
 | A connection's on-traverse script | script | yes | — |
 | A value shown in a text | expression | no | any, written as text |
 
-A condition is one expression. A script is a sequence of statements, each an assignment or a call of `signal`, separated by `;` or by line breaks:
+A condition is one expression. A script is a sequence of statements, each an assignment, a call of `signal`, or a call of a function of the game that has an effect, separated by `;` or by line breaks:
 
 ```
 gold -= 10
@@ -147,6 +147,23 @@ Every function but `signal` is pure: a condition may call it, and a call of it a
 | `visited(node)` | `node`: a node reference, `node("nd_…")` | `bool` | Whether the flow has entered the node at least once. The node is not a jumper, which the flow never enters. |
 | `visits(node)` | `node`: a node reference, `node("nd_…")` | `int` | How many times the flow has entered the node. The node is not a jumper, which the flow never enters. |
 
+## Functions of the game
+
+A project may declare functions that the game provides, each with its name, its parameters and their types, the type of what it gives, `bool`, `int`, `float`, or `string`, and whether it is pure. An expression calls one as it calls a built-in function, with a value for every parameter, an `int` widened where a `float` is declared, and the editor checks the call against the declaration:
+
+```
+has_item("lantern") && reputation("guild") >= 3
+```
+
+A **pure** function has no effect, so a condition may call it, and a script wherever it reads a value, but a call of it alone is no statement. A function that is **not pure** may change something in the game, so no condition may call it: a script does, as a value or as a statement, which drops what the function gives:
+
+```
+gold += open_chest("cellar")
+play_sound("chest")
+```
+
+A function's name is that of no built-in function. In play mode, each function gives the value that you set for it in the inspector, at first `false`, `0`, `0.0`, or `""`; in Godot, the game registers a callable for each function with `register_function`.
+
 ## Limits
 
 The editor and the server refuse an expression beyond these, so that no published project reaches them in a game.
@@ -173,6 +190,8 @@ An error while a game evaluates an expression never stops the game. The operatio
 | `float_not_finite` | A `float` result that is not a finite number, as of `to_float("1e400")`. |
 | `string_too_long` | A `string` result of more than 4096 characters, which only `+` can give. |
 | `conversion_failed` | `to_int` of a string that is not an integer, or `to_float` of one that is not a number. |
+| `function_unregistered` | A call of a function of the game that the game did not register. |
+| `function_result_invalid` | A call of a function of the game that gave no value of its declared type, as a `string` of a function that gives an `int`, or a value that no expression holds, as an `int` beyond ±9007199254740991, a `float` that is not a finite number, or a `string` of more than 4096 characters. A statement's call drops what the function gives, so it never has this error. |
 | `step_budget_exceeded` | An evaluation of more than 10000 steps, which no expression that compiles reaches. |
 
-This reference describes version 1 of the expressions' syntax tree, the `astVersion` that a published project declares, which a runtime must support to load it.
+This reference describes version 2 of the expressions' syntax tree, the `astVersion` that a published project declares, which a runtime must support to load it.

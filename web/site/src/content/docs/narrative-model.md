@@ -71,6 +71,20 @@ visits(node("nd_01HQ8Z41M9D2PK7VW3RB6XGHTY")) < 2 and elara.trust >= 3
 
 The editor checks each expression as it is written, its names and its types, and the project's validation lists every problem of the project, such as a variable that a condition names and nobody sets, or a node that no flow reaches.
 
+## Game functions
+
+What the game knows and the story does not, such as whether the player has an item, an expression asks the game for by calling a **function** that the game provides:
+
+```
+has_item("lantern") and elara.trust >= 3
+```
+
+A project's functions are listed under *Functions*, where its editors declare each: its name, its parameters and their types, the type of what it returns, and whether it only answers, and changes nothing in the game. Conditions and scripts may call a function that only answers. One that changes something, such as `give_item`, only scripts may call, since a condition is read to offer a choice, and not once the player has picked it. The editor checks every call against the declaration.
+
+An expression calls a function by its name, so renaming one rewrites no expression, unlike renaming a variable: those that call it by its old name are not valid until they are changed, as those that call a deleted function are not, and the project's validation lists them.
+
+The game answers the calls. In Godot, it registers each function by its name, with the addon's `register_function()`. Play mode has no game to ask, so its inspector lists the functions, and every call of one returns the value that you set for it there, at first `false`, 0, or an empty text. The values stay as you play again, and a saved play state keeps them.
+
 ## How the flow moves
 
 When the flow leaves a node along a connection, it:
@@ -85,9 +99,9 @@ A jumper is never stopped at: the flow goes on at its target at once. The flow e
 
 ## Releases
 
-Publishing turns the project's draft into a **release**: a snapshot of the whole project, with a version, a note, and its validation report, which never changes. A release's files are the published game format, whose [JSON Schemas](/docs/reference/schemas) describe them: a manifest, the project's files of its settings, its variables, its component types, and its components, and a file of each board. A game ships a release, so that writers keep writing while the game stays on the version that it was tested with.
+Publishing turns the project's draft into a **release**: a snapshot of the whole project, with a version, a note, and its validation report, which never changes. A release's files are the published game format, whose [JSON Schemas](/docs/reference/schemas) describe them: a manifest, the project's files of its settings, which list its functions, its variables, its component types, and its components, and a file of each board. A game ships a release, so that writers keep writing while the game stays on the version that it was tested with.
 
-An owner or an admin of the project can take the draft back to a release: **Restore**, beside a ready release on *Releases*, compares the two, and lists what would change in the draft. Nothing changes until **Restore the draft** confirms it, and if somebody has changed the draft meanwhile, Storycreep compares again and asks once more. The restored draft holds the release's boards, nodes, connections, variables, and components, and what the release does not have goes to the project's trash. What no release holds stays as it is: folders, colours, sizes, and the descriptions of boards and components, and the project's name too. So do comments, group frames, and notes, but those of what goes to the trash go there with it. **Undo** takes the whole restoration back in one step, as long as nobody else has changed anything that it changed.
+An owner or an admin of the project can take the draft back to a release: **Restore**, beside a ready release on *Releases*, compares the two, and lists what would change in the draft. Nothing changes until **Restore the draft** confirms it, and if somebody has changed the draft meanwhile, Storycreep compares again and asks once more. The restored draft holds the release's boards, nodes, connections, variables, components, and functions, and what the release does not have goes to the project's trash, but for a function, which is deleted. What no release holds stays as it is: folders, colours, sizes, and the descriptions of boards and components, and the project's name too. So do comments, group frames, and notes, but those of what goes to the trash go there with it. **Undo** takes the whole restoration back in one step, as long as nobody else has changed anything that it changed.
 
 ## How big a project can be
 

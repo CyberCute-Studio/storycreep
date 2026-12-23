@@ -246,6 +246,7 @@ export const SavedStates = memo(function SavedStates({
             name: body.name,
             state: body.state,
             names: body.names,
+            stubs: body.stubs,
           })
         ) {
           return undefined;
@@ -301,7 +302,12 @@ export const SavedStates = memo(function SavedStates({
       await doc.send([
         {
           type: "play_state.set_state",
-          payload: { id: s.id, state: now.state, names: now.names },
+          payload: {
+            id: s.id,
+            state: now.state,
+            names: now.names,
+            stubs: now.stubs,
+          },
           expected_rev: { [s.id]: s.rev },
         },
       ]);
@@ -363,6 +369,7 @@ export const SavedStates = memo(function SavedStates({
                     name,
                     state: now.state,
                     names: now.names,
+                    stubs: now.stubs,
                   },
                 },
               ]);

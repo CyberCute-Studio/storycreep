@@ -28,6 +28,8 @@ function explain(source: string, values: Record<string, Value>) {
     variable: (v) => values[v] ?? NONE,
     attribute: () => NONE,
     visits: () => 0,
+    function: (f) => project.function(f),
+    call: (f) => values[f] ?? NONE,
   });
 }
 

@@ -1,10 +1,17 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { type BinaryOp, type Context, NO_RANGE, type Node } from "./ast";
-import { BUILTINS, builtins } from "./builtins";
+import {
+  BUILTINS,
+  builtins,
+  type HostFunction,
+  isBuiltin,
+  versionOf,
+} from "./builtins";
 import { compile } from "./check";
 import { DecodeError, decode } from "./decode";
 import { encode } from "./encode";
+import { ExprError, UsageError } from "./error";
 import {
   condition,
   type Env,
@@ -13,6 +20,7 @@ import {
   evaluations,
   MAX_STEPS,
   run,
+  zeroOf,
 } from "./eval";
 import {
   decimalOf,
@@ -27,6 +35,7 @@ import {
 import { Project } from "./project";
 import { parseFloatText } from "./semantics";
 import {
+  boolValue,
   type DeclaredType,
   equalValue,
   floatValue,
@@ -37,6 +46,7 @@ import {
   sameValue,
   stringValue,
   type Value,
+  valueString,
 } from "./value";
 
 // readCorpus returns the cases of a file of schema/expr-corpus, read with
@@ -101,6 +111,32 @@ class TestEnv implements Env {
   readonly errors: EvaluationError[] = [];
   readonly signals: [string, Value | undefined][] = [];
   readonly vars = new Map<string, Value>();
+  // calls are the calls of host functions, as the Go test writes them, and
+  // results what the functions give, those that it holds none of being
+  // unregistered.
+  readonly calls: string[] = [];
+  constructor(
+    private readonly project: Project = Project.EMPTY,
+    private readonly results: Readonly<Record<string, Value | undefined>> = {},
+  ) {}
+  function(name: string): HostFunction | undefined {
+    return this.project.function(name);
+  }
+  call(f: HostFunction, args: readonly Value[], statement: boolean): Value {
+    this.calls.push(
+      [
+        f.name,
+        ...args.map((a) => `${a.type}:${valueString(a)}`),
+        ...(statement ? ["as a statement"] : []),
+      ].join(" "),
+    );
+    const v = this.results[f.name];
+    if (v === undefined) {
+      this.error("function_unregistered");
+      return zeroOf(f.returns);
+    }
+    return v;
+  }
   variable(id: string): Value {
     return this.vars.get(id) ?? NONE;
   }
@@ -257,6 +293,126 @@ describe("the evaluator", () => {
     ]);
   });
 
+  // A call of a host function of the project evaluates its arguments, in
+  // order, an int widened for a float, and gives what the game gives, where
+  // the evaluation reaches it alone (FR-EXPR-05), as the Go evaluator's
+  // (TestHostCalls).
+  test("calls the host functions that the project declares", () => {
+    const gold = "var_01HQ8ZV01K7MWVND2CQJ4RT9XB";
+    const p = Project.of(
+      [{ id: gold, key: "gold", type: "int" }],
+      [],
+      [],
+      [
+        {
+          name: "has_item",
+          parameters: [{ name: "item", type: "string" }],
+          returns: "bool",
+          pure: true,
+        },
+        {
+          name: "weight",
+          parameters: [
+            { name: "count", type: "int" },
+            { name: "each", type: "float" },
+          ],
+          returns: "float",
+          pure: true,
+        },
+        {
+          name: "take",
+          parameters: [{ name: "item", type: "string" }],
+          returns: "int",
+          pure: false,
+        },
+      ],
+    );
+    for (const c of [
+      {
+        source: "weight(1 + 1, gold) == 4",
+        results: { weight: floatValue(4) },
+        calls: ["weight int:2 float:2.0"],
+        holds: true,
+      },
+      { source: 'gold > 5 && has_item("rope")', calls: [], holds: false },
+      {
+        source: 'has_item("rope") || gold == 2',
+        calls: ["has_item string:rope"],
+        errors: ["function_unregistered"],
+        holds: true,
+      },
+      {
+        source: 'gold += take("coin") + 1',
+        results: { take: intValue(3) },
+        calls: ["take string:coin"],
+        gold: 6,
+      },
+      {
+        source: 'take(to_string(take("a"))); gold += 1',
+        calls: ["take string:a", "take string:0 as a statement"],
+        errors: ["function_unregistered", "function_unregistered"],
+        gold: 3,
+      },
+    ]) {
+      const n = compile(
+        c.source,
+        c.holds === undefined ? "script" : "condition",
+        p,
+        "",
+      );
+      const env = new TestEnv(p, c.results);
+      env.vars.set(gold, intValue(2));
+      if (n.kind === "script") {
+        run(n, env);
+      } else {
+        expect(condition(n, env), c.source).toBe(c.holds);
+      }
+      expect(env.calls, c.source).toEqual(c.calls);
+      expect(env.errors, c.source).toEqual(c.errors ?? []);
+      expect(env.vars.get(gold)?.int, c.source).toBe(c.gold ?? 2);
+      expect(versionOf([n]), c.source).toBe(2);
+    }
+  });
+
+  // What a project's host functions may be, as the Go function takes them
+  // (TestHostFunctions), and that a project's function comes before a
+  // built-in of its name.
+  test("takes the host functions that a project may declare", () => {
+    const f: HostFunction = {
+      name: "len",
+      parameters: [],
+      returns: "bool",
+      pure: true,
+    };
+    const many = Array.from({ length: 9 }, (_, i) => ({
+      name: `p${i}`,
+      type: "int" as const,
+    }));
+    for (const fs of [
+      [{ ...f, name: "global" }],
+      [f, f],
+      [{ ...f, returns: "text" as "string" }],
+      [{ ...f, parameters: many }],
+      [{ ...f, parameters: [many[0], many[0]] }],
+      [{ ...f, parameters: [{ name: "a b", type: "int" as const }] }],
+      [{ ...f, parameters: [{ name: "a", type: "" as "int" }] }],
+    ]) {
+      expect(() => Project.of([], [], [], fs)).toThrow(UsageError);
+    }
+    const p = Project.of([], [], [], [f]);
+    const env = new TestEnv(p, { len: boolValue(true) });
+    expect(condition(compile("len()", "condition", p, ""), env)).toBe(true);
+    expect(() => compile('len("a") == 1', "condition", p, "")).toThrow(
+      ExprError,
+    );
+    expect(["len", "node", "signal", "has_item"].map(isBuiltin)).toEqual([
+      true,
+      true,
+      true,
+      false,
+    ]);
+  });
+
   // An assignment of an op that is none of the language's, as a malformed
   // node's, assigns its value as = does, as the Go evaluator's map gives,
   // whatever the op's name: that of a member of Object.prototype too.
@@ -293,6 +449,7 @@ describe("decode", () => {
       corpus.project.variables,
       corpus.project.components,
       corpus.project.nodes,
+      corpus.project.functions,
     );
     let n = 0;
     for (const c of corpus.cases) {

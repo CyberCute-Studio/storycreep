@@ -1216,6 +1216,24 @@ var permissionMatrix = []struct {
 							"id": newVariableID(), "key": "met_elara", "type": "bool", "scope": "global"}}),
 						si.header(true))
 				}},
+			{name: "declare a host function", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodPost, commandsPath(f.project(t, "")), commandBatch(t,
+						wireCommand{Type: "project.add_function", Payload: map[string]any{"function": hasItem}}),
+						si.header(true))
+				}},
+			{name: "change a host function", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodPost, commandsPath(f.declaring(t)), commandBatch(t,
+						wireCommand{Type: "project.change_function", Payload: map[string]any{"name": "has_item",
+							"function": giveItem}}), si.header(true))
+				}},
+			{name: "declare a host function no more", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodPost, commandsPath(f.declaring(t)), commandBatch(t,
+						wireCommand{Type: "project.delete_function", Payload: map[string]any{"name": "has_item"}}),
+						si.header(true))
+				}},
 			{name: "retype a variable", project: true, success: http.StatusOK,
 				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
 					p := f.project(t, "")

@@ -1227,34 +1227,6 @@ func (q *Queries) WriteDraftConnections(ctx context.Context, arg WriteDraftConne
 	return items, nil
 }
 
-const writeDraftEntry = `-- name: WriteDraftEntry :one
-UPDATE project SET settings = settings || jsonb_build_object('entry', $1::jsonb), rev = rev + 1,
-    updated_at = now(), updated_by = $2
-WHERE workspace_id = $3 AND id = $4
-RETURNING rev
-`
-
-type WriteDraftEntryParams struct {
-	Entry       []byte
-	UpdatedBy   pgtype.UUID
-	WorkspaceID pgtype.UUID
-	ID          pgtype.UUID
-}
-
-// WriteDraftEntry sets the entry of the project's settings, and returns the
-// project's new revision.
-func (q *Queries) WriteDraftEntry(ctx context.Context, arg WriteDraftEntryParams) (int64, error) {
-	row := q.db.QueryRow(ctx, writeDraftEntry,
-		arg.Entry,
-		arg.UpdatedBy,
-		arg.WorkspaceID,
-		arg.ID,
-	)
-	var rev int64
-	err := row.Scan(&rev)
-	return rev, err
-}
-
 const writeDraftFolders = `-- name: WriteDraftFolders :many
 UPDATE folder f SET deleted_at = CASE WHEN s.trashed THEN coalesce(f.deleted_at, now()) END, rev = f.rev + 1,
     updated_at = now(), updated_by = $1
@@ -1403,6 +1375,35 @@ func (q *Queries) WriteDraftOutputs(ctx context.Context, arg WriteDraftOutputsPa
 		return nil, err
 	}
 	return items, nil
+}
+
+const writeDraftProject = `-- name: WriteDraftProject :one
+UPDATE project SET settings = settings - 'functions' || $1::jsonb, rev = rev + 1, updated_at = now(),
+    updated_by = $2
+WHERE workspace_id = $3 AND id = $4
+RETURNING rev
+`
+
+type WriteDraftProjectParams struct {
+	Content     []byte
+	UpdatedBy   pgtype.UUID
+	WorkspaceID pgtype.UUID
+	ID          pgtype.UUID
+}
+
+// WriteDraftProject sets the entry of the project's settings, and the host
+// functions that they declare, to those of content, which has no functions
+// for none, and returns the project's new revision.
+func (q *Queries) WriteDraftProject(ctx context.Context, arg WriteDraftProjectParams) (int64, error) {
+	row := q.db.QueryRow(ctx, writeDraftProject,
+		arg.Content,
+		arg.UpdatedBy,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	var rev int64
+	err := row.Scan(&rev)
+	return rev, err
 }
 
 const writeDraftValues = `-- name: WriteDraftValues :exec

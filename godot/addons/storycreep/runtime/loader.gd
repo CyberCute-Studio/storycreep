@@ -63,8 +63,8 @@ extends RefCounted
 ## - AST_UNSUPPORTED: the manifest's astVersion is newer than the language
 ##   that the runtime evaluates (builtins.gd, FR-EXPR-04 AC4);
 ## - UNKNOWN_CONSTRUCT: a value of kind, type, or op that the format does not
-##   have, or an AST's call of a function that the language does not have
-##   (§7.9).
+##   have, or an AST's call of a function that neither the language has nor
+##   the settings declare (§7.9, FR-EXPR-05).
 ##
 ## A number is checked and typed as the double nearest it, correctly
 ## rounded, as Go's and play mode's loaders read it (§5.8.9, plan note N110),
@@ -262,8 +262,9 @@ func manifest(data, versions):
 	return data
 
 
-## Returns data, the settings' JSON, checked, or null with its problem, of a
-## snapshot of the version.
+## Returns data, the settings' JSON, checked, its host functions an array,
+## empty where it declares none, or null with its problem, of a snapshot of
+## the version.
 func settings(data, version: int):
 	file = SETTINGS
 	if not _file_object(data, version):
@@ -279,11 +280,59 @@ func settings(data, version: int):
 		if seen.has(name):
 			return _none(_bad("/signals/%d" % i, "is a signal that is there twice"))
 		seen[name] = true
-	if not _entry_at(data, "entry", ""):
+	if not (_entry_at(data, "entry", "") and _functions(data)):
 		return null
 	signals.make_read_only()
 	data.make_read_only()
 	return data
+
+
+# _functions checks the host functions that data, the settings, declares
+# (FR-EXPR-05), or gives it none, an empty array, where it has no functions.
+func _functions(data: Dictionary) -> bool:
+	if not data.has("functions"):
+		data["functions"] = []
+	var functions = data.functions
+	if typeof(functions) != TYPE_ARRAY:
+		return _bad("/functions", "is not an array")
+	var names := {}
+	for i in functions.size():
+		var f = functions[i]
+		var at := "/functions/%d" % i
+		if typeof(f) != TYPE_DICTIONARY:
+			return _bad(at, "is not an object")
+		if not (_string_at(f, "name", at, true, true) and _string_at(f, "description", at, false)
+				and _array_at(f, "parameters", at) and _bool_at(f, "pure", at, true) and _value_type(f, "returns", at)):
+			return false
+		if names.has(f.name):
+			return _bad(at + "/name", "is the name of two functions")
+		names[f.name] = true
+		var parameters: Array = f.parameters
+		if parameters.size() > MAX_ARGUMENTS:
+			return _bad(at + "/parameters", "has more parameters than a call may have arguments, %d" % MAX_ARGUMENTS)
+		for k in parameters.size():
+			var p = parameters[k]
+			var p_at := "%s/parameters/%d" % [at, k]
+			if typeof(p) != TYPE_DICTIONARY:
+				return _bad(p_at, "is not an object")
+			if not (_string_at(p, "name", p_at, true, true) and _value_type(p, "type", p_at)):
+				return false
+			p.make_read_only()
+		parameters.make_read_only()
+		f.make_read_only()
+	functions.make_read_only()
+	return true
+
+
+# _value_type checks the type of a value that o, at the pointer at, has at
+# its key: a variable's, as a host function's parameters and value have.
+func _value_type(o: Dictionary, key: String, at: String) -> bool:
+	var type = o.get(key)
+	if typeof(type) != TYPE_STRING:
+		return _bad(_at(o, key, at), "has no %s, a string" % key)
+	if not type in VALUE_TYPES:
+		return _fail(UNKNOWN_CONSTRUCT, "%s/%s" % [at, key], "is %s, which is no type of a value" % _shown(type))
+	return true
 
 
 ## Returns the variables of data, their file's JSON, checked, their defaults
@@ -447,8 +496,9 @@ func components(data, version: int, types: Dictionary):
 ## of the version, or null with its problem. project is what the board's
 ## references resolve to: {"variables": the declarations by ID, "components":
 ## the components by ID, "definitions": by component type ID, its
-## definitions by ID, "boards": the boards index by board ID, "release":
-## whether the snapshot is a release, whose every jumper has a target}.
+## definitions by ID, "functions": the host functions declared, by name,
+## "boards": the boards index by board ID, "release": whether the snapshot
+## is a release, whose every jumper has a target}.
 func board(data, version: int, info: Dictionary, project: Dictionary):
 	file = info.file
 	_board = info.id
@@ -1081,9 +1131,9 @@ func _ast(root, at: String, role: int, project: Dictionary) -> bool:
 			"call":
 				if not (_string_at(n, "function", n_at, true, true) and _array_at(n, "args", n_at)):
 					return false
-				if not n.function in Builtins.FUNCTIONS:
-					return _fail(UNKNOWN_CONSTRUCT, n_at + "/function", "is %s, which is no function of the language"
-							% _shown(n.function))
+				if not (n.function in Builtins.FUNCTIONS or project.functions.has(n.function)):
+					return _fail(UNKNOWN_CONSTRUCT, n_at + "/function", ("is %s, which is no function of the language, "
+							+ "and none that project/settings.json declares") % _shown(n.function))
 				var args: Array = n.args
 				if args.size() > MAX_ARGUMENTS:
 					return _bad(n_at + "/args", "has more arguments than a call may have, %d" % MAX_ARGUMENTS)
