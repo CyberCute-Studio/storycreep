@@ -131,7 +131,7 @@ func (s *Service) Export(ctx context.Context, actor commands.Actor, projectID, s
 // projectID of the workspace ws, which it reads in tx, and its files, by their
 // paths, or ErrNotFound for a snapshot that the project does not have, and a
 // *NotReadyError for one that is not ready, which has no files.
-func readyFiles(ctx context.Context, tx pgx.Tx, ws, projectID, snapshotID ids.UUID) (queries.SnapshotRow,
+func readyFiles(ctx context.Context, tx queries.DBTX, ws, projectID, snapshotID ids.UUID) (queries.SnapshotRow,
 	schemaversion.Files, error) {
 	row, err := get(ctx, tx, ws, projectID, snapshotID)
 	if err != nil {
@@ -152,6 +152,39 @@ func readyFiles(ctx context.Context, tx pgx.Tx, ws, projectID, snapshotID ids.UU
 		files[f.Path] = f.Bytes
 	}
 	return row, files, nil
+}
+
+// Files returns the files of the snapshot snapshotID of the project projectID
+// of the workspace ws, by their paths, at the version of the published format
+// that the server writes, whose types package published decodes them as, as a
+// diff compares them, read in tx: what a restoration of the draft from the
+// snapshot restores (package restoration). It returns ErrNotFound for a
+// snapshot that the project does not have, a *NotReadyError for one that is
+// not ready, and an *schemaversion.UnrepresentableError for one stored at a
+// newer version, whose content the server's cannot express.
+func Files(ctx context.Context, tx queries.DBTX, ws, projectID, snapshotID ids.UUID) (schemaversion.Files, error) {
+	row, files, err := readyFiles(ctx, tx, ws, projectID, snapshotID)
+	if err != nil {
+		return nil, err
+	}
+	out, _, err := render(files, int(row.SchemaVersion.Int32), published.SchemaVersion)
+	return out, err
+}
+
+// DraftHash returns the content hash of the draft of the project projectID of
+// the workspace ws as it is, read in tx, as the draft's export and a diff of
+// the draft give it (serializeDraft), which is the same exactly while the
+// published format would hold the same of the draft (PRD §6.3).
+func DraftHash(ctx context.Context, tx queries.DBTX, ws, projectID ids.UUID) (string, error) {
+	draft, err := serializer.Load(ctx, tx, ws, projectID)
+	if err != nil {
+		return "", err
+	}
+	built, err := serializeDraft(draft)
+	if err != nil {
+		return "", err
+	}
+	return string(built.ContentHash), nil
 }
 
 // ExportDraft returns the files of the draft of the project projectID, as

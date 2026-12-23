@@ -2363,6 +2363,27 @@ describe("the clipboard and validation appliers", () => {
     expect(result.draft.changes.size).toBe(0);
   });
 
+  it("has the project read anew for the draft's restoration from a release and its undo, and predicts nothing of either", () => {
+    for (const restoration of [
+      command("draft.restore", {
+        snapshot_id: id("snapshot", 1),
+        draft_hash: `sha256:${"0".repeat(64)}`,
+      }),
+      command("draft.revert", {
+        command_id: "00000000-0000-7000-8000-000000000001",
+      }),
+    ]) {
+      const doc = docOf({ boards: [board(1)], variables: [variable(1)] });
+      const result = apply(doc, restoration);
+      expect(result.draft.anew).toBe(true);
+      expect(result.draft.changes.size).toBe(0);
+      expect(result.doc.boards).toEqual(doc.boards);
+    }
+    expect(
+      apply(docOf(), command("board.restore", { id: boardA })).draft.anew,
+    ).toBe(false);
+  });
+
   it("changes the entity whose finding a mute or an unmute changes, an output by its own ID", () => {
     const result = apply(
       docOf({

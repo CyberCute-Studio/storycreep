@@ -5160,6 +5160,346 @@ describe("what the document reads while operations come", () => {
     expect(doc.holds("variables")).toBe(true);
   });
 
+  // Verifies: FR-SNAP-05/AC2
+  it("reads the project anew, once, with each part that it holds, once the draft was restored from a release, and undoes a change before the restoration once that is undone", async () => {
+    const commandId = "00000000-0000-7000-8000-000000000132";
+    // What the server has as of each seq, and its answer to the batch that
+    // made it so. The release has the first board, under its name of then,
+    // and neither the second nor the variable.
+    const both = (name: string, a: number, b: number) => ({
+      boards: [board("bd_a", name, a), board("bd_b", "Tower", b)],
+      variables: [variable("var_met")],
+    });
+    let has: { boards: Board[]; variables: Variable[] } = both("Harbour", 3, 5);
+    const revs = (a: number, b: number) => [
+      { id: "bd_a", rev: a },
+      { id: "bd_b", rev: b },
+    ];
+    const answers = [
+      {
+        left: both("Harbor", 4, 5),
+        answer: applied(
+          2,
+          [{ id: "bd_a", rev: 4 }],
+          [renameBack("bd_a", "Harbour", 4)],
+        ),
+      },
+      {
+        left: { boards: [board("bd_a", "Quay", 5)], variables: [] },
+        answer: applied(3, revs(5, 6), [
+          {
+            type: "draft.revert",
+            payload: { command_id: commandId },
+            expected_rev: { bd_a: 5, bd_b: 6 },
+          },
+        ]),
+      },
+      { left: both("Harbor", 6, 7), answer: applied(4, revs(6, 7)) },
+      {
+        left: both("Harbour", 7, 7),
+        answer: applied(5, [{ id: "bd_a", rev: 7 }]),
+      },
+    ];
+    const server = serve({
+      getProject: () => testProject,
+      listFolders: () => page([]),
+      listBoards: () => page(has.boards),
+      listVariables: () => page(has.variables),
+      listBoardNodes: ({ path }) => {
+        if (!has.boards.some((b) => b.id === path?.board_id)) {
+          throw refused(404, { code: "not_found" });
+        }
+        return page([]);
+      },
+      listBoardConnections: () => page([]),
+      listBoardAnnotations: () => page([]),
+      applyCommands: () => {
+        const next = answers.shift();
+        if (next === undefined) {
+          throw new Error("unexpected batch");
+        }
+        has = next.left;
+        return next.answer;
+      },
+    });
+    const { doc, realtime } = await open();
+    realtime.hold(testProject.id);
+    await Promise.all([
+      doc.load("variables"),
+      doc.load(boardPart("bd_a")),
+      doc.load(boardPart("bd_b")),
+    ]);
+    await doc.send([rename("bd_a", "Harbor", 3)]);
+    const reads = server.calls("listBoards").length;
+    await doc.send([
+      {
+        type: "draft.restore",
+        payload: {
+          snapshot_id: "snap_a",
+          draft_hash: `sha256:${"0".repeat(64)}`,
+        },
+      },
+    ]);
+    await vi.waitFor(() => expect(doc.doc.boards.size).toBe(1));
+    await flush();
+    expect(doc.doc.boards.get("bd_a")).toMatchObject({ name: "Quay", rev: 5 });
+    expect(doc.doc.variables.size).toBe(0);
+    expect(doc.holds(boardPart("bd_a"))).toBe(true);
+    expect(doc.holds(boardPart("bd_b"))).toBe(false);
+    expect(server.calls("listBoards")).toHaveLength(reads + 1);
+    expect(server.calls("getBoard")).toHaveLength(0);
+
+    expect(await doc.undo()).toBe(true);
+    expect(server.batches[2][0]).toMatchObject({
+      type: "draft.revert",
+      payload: { command_id: commandId },
+    });
+    await vi.waitFor(() => expect(doc.doc.boards.size).toBe(2));
+    expect(doc.doc.variables.size).toBe(1);
+
+    // The rename before the restoration expects the board as the undo left
+    // it.
+    expect(await doc.undo()).toBe(true);
+    expect(server.batches[3][0]).toMatchObject({
+      type: "board.rename",
+      payload: { id: "bd_a", name: "Harbour" },
+      expected_rev: { bd_a: 6 },
+    });
+  });
+
+  it.each([
+    { live: true, how: "the channel brings it" },
+    { live: false, how: "the project read anew has it" },
+  ])(
+    "undoes a deletion before a restoration of what was deleted, once the restoration is undone, as $how",
+    async ({ live }) => {
+      const restore = {
+        type: "draft.restore",
+        payload: {
+          snapshot_id: "snap_a",
+          draft_hash: `sha256:${"0".repeat(64)}`,
+        },
+      } as const;
+      const back = (type: string, payload: unknown, rev: number) => ({
+        type,
+        payload,
+        expected_rev: { var_met: rev },
+      });
+      const revert = {
+        command_id: "00000000-0000-7000-8000-000000000132",
+      };
+      const id = { id: "var_met" };
+      // Each batch leaves the variable at the next revision: in the trash,
+      // back as the release has it, in the trash again, and back.
+      const answers = [
+        back("variable.restore", id, 2),
+        back("draft.revert", revert, 3),
+        back("draft.revert", revert, 4),
+        back("variable.delete", id, 5),
+      ];
+      let rev = 1;
+      const server = serve({
+        ...tree([board("bd_a", "Harbour")]),
+        listVariables: () => page(rev % 2 === 1 ? [variable("var_met")] : []),
+        applyCommands: () => {
+          rev++;
+          return applied(
+            rev,
+            [{ id: "var_met", rev }],
+            [answers[rev - 2] as UndoCommandBody],
+          );
+        },
+      });
+      const { doc, realtime } = await open();
+      if (live) {
+        realtime.hold(testProject.id);
+      }
+      await doc.load("variables");
+      await doc.send([{ type: "variable.delete", payload: id }]);
+      await vi.waitFor(() => expect(doc.doc.variables.size).toBe(0));
+      await doc.send([restore]);
+      await vi.waitFor(() => expect(doc.doc.variables.size).toBe(1));
+      expect(await doc.undo()).toBe(true);
+      await vi.waitFor(() => expect(doc.doc.variables.size).toBe(0));
+      expect(await doc.undo()).toBe(true);
+      expect(server.batches[3]).toMatchObject([
+        back("variable.restore", id, 4),
+      ]);
+    },
+  );
+
+  // What the undo brings back, as another member's name of a board, the page
+  // shows once it has read the project anew alone.
+  it.each([
+    { made: "as the undo is under way", early: true },
+    { made: "before the page has read what the undo left", early: false },
+  ])(
+    "writes over nothing that the undo of a restoration brings back with an edit made $made, and sends one of another field again",
+    async ({ early }) => {
+      const revertId = "00000000-0000-7000-8000-000000000132";
+      let has = board("bd_a", "Harbour");
+      let seq: number = testProject.seq;
+      const undoing = Promise.withResolvers<void>();
+      let reading: Promise<void> | undefined;
+      const server = serve({
+        ...tree([]),
+        listBoards: async () => {
+          const read = page([has]);
+          await reading;
+          return read;
+        },
+        applyCommands: async ({ body }) => {
+          const command = body?.commands?.[0] as CommandBody;
+          if (command.type === "draft.revert") {
+            await undoing.promise;
+          }
+          const expected = command.expected_rev?.bd_a;
+          if (expected !== undefined && expected !== has.rev) {
+            throw conflict(has, expected);
+          }
+          const rev = has.rev + 1;
+          has =
+            command.type === "draft.restore"
+              ? { ...has, name: "Quay", rev }
+              : command.type === "draft.revert"
+                ? { ...has, name: "Harbour", rev }
+                : { ...has, ...(command.payload as object), rev };
+          return applied(
+            ++seq,
+            [{ id: "bd_a", rev }],
+            command.type === "draft.restore"
+              ? [
+                  {
+                    type: "draft.revert",
+                    payload: { command_id: revertId },
+                    expected_rev: { bd_a: rev },
+                  },
+                ]
+              : [],
+          );
+        },
+      });
+      const { doc, realtime } = await open();
+      realtime.hold(testProject.id);
+      await doc.send([
+        {
+          type: "draft.restore",
+          payload: {
+            snapshot_id: "snap_a",
+            draft_hash: `sha256:${"0".repeat(64)}`,
+          },
+        },
+      ]);
+      await vi.waitFor(() => expect(shown(doc, "bd_a")?.name).toBe("Quay"));
+      const read = Promise.withResolvers<void>();
+      reading = read.promise;
+      const undone = doc.undo();
+      if (!early) {
+        undoing.resolve();
+        await undone;
+      }
+      expect(shown(doc, "bd_a")).toMatchObject({ name: "Quay", rev: 4 });
+      const renamed = expect(
+        doc.send([rename("bd_a", "The quay", 4)]),
+      ).rejects.toBeInstanceOf(ConflictError);
+      const described = doc.send([redescribe("bd_a", "Where it starts.", 4)]);
+      undoing.resolve();
+      await renamed;
+      expect(await described).toMatchObject({ status: "applied" });
+      read.resolve();
+      expect(has).toMatchObject({
+        name: "Harbour",
+        description: "Where it starts.",
+        rev: 6,
+      });
+      expect(
+        server.batches.slice(2).map(([c]) => [c.type, c.expected_rev?.bd_a]),
+      ).toEqual([
+        ["board.rename", 4],
+        ["board.describe", 4],
+        ["board.describe", 5],
+      ]);
+    },
+  );
+
+  it("reads the project anew, while the channel is not live, once no answer came to a restoration of the draft, which may have applied", async () => {
+    let name = "Harbour";
+    serve({
+      getProject: () => testProject,
+      listFolders: () => page([]),
+      listBoards: () => page([board("bd_a", name)]),
+      applyCommands: () => {
+        name = "Quay";
+        throw new NetworkError(new TypeError("Failed to fetch"));
+      },
+    });
+    const { doc } = await open();
+    await expect(
+      doc.send([
+        {
+          type: "draft.restore",
+          payload: {
+            snapshot_id: "snap_a",
+            draft_hash: `sha256:${"0".repeat(64)}`,
+          },
+        },
+      ]),
+    ).rejects.toBeInstanceOf(NetworkError);
+    await vi.waitFor(() =>
+      expect(shown(doc, "bd_a")).toMatchObject({ name: "Quay" }),
+    );
+  });
+
+  // Verifies: FR-SNAP-05/AC2
+  it("restores the draft again from a release that no answer came to a restoration from, once the draft is as it was then, rather than be answered as the first", async () => {
+    const releases = new Map([
+      ["snap_a", "Quay"],
+      ["snap_b", "Harbour"],
+    ]);
+    let name = "Harbour";
+    let seq: number = testProject.seq;
+    const applies = new Map<string, CommandResultBody>();
+    serve({
+      getProject: () => ({ ...testProject, seq }),
+      listFolders: () => page([]),
+      listBoards: () => page([board("bd_a", name, seq + 2)]),
+      // As the server's, which answers a command that it applied as it did.
+      applyCommands: ({ body }) => {
+        const command = body?.commands?.[0] as CommandBody;
+        const before = applies.get(command.command_id);
+        if (before !== undefined) {
+          return before;
+        }
+        const { snapshot_id } = command.payload as { snapshot_id: string };
+        name = releases.get(snapshot_id) ?? name;
+        seq++;
+        const answer = applied(seq, [{ id: "bd_a", rev: seq + 2 }]);
+        applies.set(command.command_id, answer);
+        if (applies.size === 1) {
+          throw new NetworkError(new TypeError("Failed to fetch"));
+        }
+        return answer;
+      },
+    });
+    const { doc } = await open();
+    const restore = (release: string, hash: string) =>
+      doc.send([
+        {
+          type: "draft.restore",
+          payload: {
+            snapshot_id: release,
+            draft_hash: `sha256:${hash.repeat(64)}`,
+          },
+        },
+      ]);
+    await expect(restore("snap_a", "0")).rejects.toBeInstanceOf(NetworkError);
+    await vi.waitFor(() => expect(shown(doc, "bd_a")?.name).toBe("Quay"));
+    await restore("snap_b", "1");
+    await vi.waitFor(() => expect(shown(doc, "bd_a")?.name).toBe("Harbour"));
+    await restore("snap_a", "0");
+    await vi.waitFor(() => expect(shown(doc, "bd_a")?.name).toBe("Quay"));
+  });
+
   it("reads no more of the parts that it holds once the read of one failed, as it reads the project anew later", async () => {
     // The wait before it tries again is longer than the test.
     vi.spyOn(Math, "random").mockReturnValue(1);

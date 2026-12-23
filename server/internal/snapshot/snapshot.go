@@ -560,7 +560,7 @@ func (s *Service) NextVersion(ctx context.Context, actor commands.Actor, project
 
 // get returns the snapshot snapshotID of the project projectID of the
 // workspace ws, read in tx, or ErrNotFound.
-func get(ctx context.Context, tx pgx.Tx, ws, projectID, snapshotID ids.UUID) (queries.SnapshotRow, error) {
+func get(ctx context.Context, tx queries.DBTX, ws, projectID, snapshotID ids.UUID) (queries.SnapshotRow, error) {
 	row, err := queries.New(tx).Snapshot(ctx, queries.SnapshotParams{WorkspaceID: nullUUID(ws),
 		ProjectID: nullUUID(projectID), ID: nullUUID(snapshotID)})
 	if errors.Is(err, pgx.ErrNoRows) {

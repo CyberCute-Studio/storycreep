@@ -17,8 +17,13 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { Command } from "./document/store";
 import { readProjectAgain } from "./project/queries";
-import { readReleasesAgain, releaseReportQuery } from "./releases/queries";
+import {
+  readReleasesAgain,
+  releaseReportQuery,
+  withoutKept,
+} from "./releases/queries";
 import { renderApp, testSession } from "./test/app";
 import { fakeApi, refused, startPage, testProject } from "./test/fake";
 import { fakeRealtime } from "./test/realtime";
@@ -140,15 +145,28 @@ interface Answers {
   nextCursor?: string;
   /** The version that publishing proposes. */
   next?: () => unknown;
+  /** The answer to a batch of commands. */
+  apply?: (commands: Command[]) => unknown;
+  /** When the project was archived, if it was. */
+  archivedAt?: string;
 }
 
 /** Answers the pages of the project's releases. */
 function releasesPage(answers: Answers = {}) {
   const list = answers.list ?? (() => [newer, older]);
+  // The project is as of the last batch that applied, as the server's is.
+  let seq = testProject.seq;
   return fakeApi(async (operation, input) => {
     switch (operation) {
       case "getProject":
-        return { ...testProject, role: answers.role ?? "owner" };
+        return {
+          ...testProject,
+          seq,
+          role: answers.role ?? "owner",
+          ...(answers.archivedAt === undefined
+            ? {}
+            : { archived_at: answers.archivedAt }),
+        };
       case "listSnapshots": {
         const { query } = input as {
           query?: { status?: string; limit?: number };
@@ -180,6 +198,13 @@ function releasesPage(answers: Answers = {}) {
         return (answers.validation ?? (() => report([])))();
       case "diffSnapshots":
         return (answers.diff ?? (() => diffOf()))();
+      case "applyCommands": {
+        const answer = await answers.apply?.(
+          (input as { body: { commands: Command[] } }).body.commands,
+        );
+        seq = (answer as { seq?: number } | undefined)?.seq ?? seq;
+        return answer;
+      }
       case "publishSnapshot":
         return answers.publish?.((input as { body: unknown }).body);
       case "exportSnapshot":
@@ -2126,6 +2151,533 @@ describe("comparing releases", () => {
     });
     expect(
       await screen.findByText("There is no ready release to compare yet."),
+    ).toBeDefined();
+  });
+});
+
+/** The content hash of the draft as the diff of round, from 1, read it. */
+function hashOf(round: number): string {
+  return `sha256:${String(round).padStart(64, "0")}`;
+}
+
+/** A diff of the draft, of the content hash of round, into the older release, which changes a node, but for what more says. */
+function restoration(round = 1, more: Partial<Diff> = {}): Diff {
+  const diff = diffOf();
+  return {
+    ...diff,
+    from: { kind: "draft", contentHash: hashOf(round) },
+    to: { ...diff.from },
+    summary: {
+      ...diff.summary,
+      modified: 1,
+      kinds: { ...diff.summary.kinds, node: { ...noCounts, modified: 1 } },
+    },
+    boards: [
+      {
+        board: { id: harbourId, name: "Harbour", slug: "harbour" },
+        omitted: 0,
+        changes: [
+          {
+            id: "nd_a",
+            kind: "node",
+            change: "modified",
+            title: `Greet, round ${round}`,
+            fields: [],
+          },
+        ],
+      },
+    ],
+    ...more,
+  };
+}
+
+/** The answer to a restoration that applied, or to its undo, of seq. */
+function restoredAnswer(seq = 2) {
+  return {
+    status: "applied",
+    seq,
+    revisions: [{ id: "nd_a", rev: seq + 2 }],
+    not_reconnected: [],
+    undo: [
+      {
+        type: "draft.revert",
+        payload: { command_id: "0190f7a0-0000-7000-8000-000000000001" },
+        expected_rev: { nd_a: seq + 2 },
+      },
+    ],
+  };
+}
+
+/** Renders the page that restores the draft from the older release, and returns it, with a user of it, once its heading is there. */
+async function openRestoration() {
+  const view = renderApp(
+    `/projects/${testProject.id}/releases/restore?release=${olderId}`,
+    { session: testSession },
+  );
+  await screen.findByRole("heading", { level: 1, name: "Restore the draft" });
+  return { ...view, user: userEvent.setup() };
+}
+
+/** Returns the button that confirms the restoration. */
+function confirmButton() {
+  return screen.getByRole("button", { name: "Restore the draft" });
+}
+
+/** Reports whether the button that confirms the restoration can be used. */
+function confirms(): boolean {
+  return confirmButton().getAttribute("aria-disabled") !== "true";
+}
+
+describe("restoring the draft from a release", () => {
+  // Verifies: FR-SNAP-05/AC1
+  it("shows what it changes in the draft, and restores it once that is confirmed, as the draft of the diff", async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const sent: Command[][] = [];
+    const calls = releasesPage({
+      diff: () => restoration(),
+      apply: (commands) => {
+        sent.push(commands);
+        return new Promise((resolve) => {
+          answer = resolve;
+        });
+      },
+    });
+    const { user } = await openRestoration();
+    expect(document.title).toContain("Restore the draft of Harbour");
+    await screen.findByText(/Greet, round 1/);
+    expect(callsOf(calls, "diffSnapshots")[0][1]).toMatchObject({
+      body: { from: "draft", to: olderId },
+    });
+    // Undo expects what the restoration changed to be as it left it.
+    expect(screen.getByText(/^Folders, colours, sizes/).textContent).toMatch(
+      /Undo takes the whole restoration back, as long as nobody else has changed anything that it changed\.$/,
+    );
+    expect(sent).toEqual([]);
+
+    await user.click(confirmButton());
+    expect(await screen.findByText("Restoring the draft…")).toBeDefined();
+    // The page's own restoration is no edit that it waits for.
+    expect(screen.queryByText(/still being saved/)).toBeNull();
+    await user.click(confirmButton());
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toHaveLength(1);
+    expect(sent[0][0]).toMatchObject({
+      type: "draft.restore",
+      payload: { snapshot_id: olderId, draft_hash: hashOf(1) },
+    });
+    await act(async () => answer(restoredAnswer()));
+    expect(
+      await screen.findByText(
+        "The draft was restored from 1.3.0. Undo takes it back.",
+      ),
+    ).toBeDefined();
+    // What was confirmed is done, and the focus is on what is left.
+    expect(screen.queryByText(/Greet, round 1/)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Restore the draft" }),
+    ).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Compare again" }),
+    );
+    expect(callsOf(calls, "diffSnapshots")).toHaveLength(1);
+  });
+
+  // What the page says of a restoration holds until it is undone, and the
+  // Undo that it names is then of the step before.
+  // Verifies: FR-SNAP-05/AC2
+  it("compares again once the restoration is undone, rather than say that Undo takes it back", async () => {
+    let round = 0;
+    const sent: string[] = [];
+    const calls = releasesPage({
+      diff: () => restoration(++round),
+      apply: ([command]) => {
+        sent.push(command.type);
+        return restoredAnswer(1 + sent.length);
+      },
+    });
+    const { user } = await openRestoration();
+    await screen.findByText(/Greet, round 1/);
+    await user.click(confirmButton());
+    await screen.findByText(/Undo takes it back/);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await screen.findByText(/Greet, round 2/);
+    expect(sent).toEqual(["draft.restore", "draft.revert"]);
+    expect(screen.queryByText(/The draft was restored/)).toBeNull();
+    expect(confirms()).toBe(true);
+    expect(callsOf(calls, "diffSnapshots")).toHaveLength(2);
+  });
+
+  // The app's general words of a slug that is taken are of a workspace's
+  // address, and the server's details, in English, name what keeps the undo
+  // by its ID.
+  it.each([
+    [
+      "slug_taken",
+      409,
+      "Couldn't undo: The slug that would come back belongs to another board by now, maybe one in the trash.",
+    ],
+    [
+      "key_taken",
+      409,
+      "Couldn't undo: The key that would come back belongs to something else by now.",
+    ],
+    [
+      "validation_failed",
+      422,
+      "Couldn't undo: A branch's outputs have changed since, or something was deleted for good, or the restoration was too long ago. The draft stays as it is. You can still restore it from a release.",
+    ],
+  ])(
+    "says why its undo is refused with %s in words of the undo's own",
+    async (code, status, told) => {
+      releasesPage({
+        diff: () => restoration(),
+        apply: ([command]) => {
+          if (command.type === "draft.restore") {
+            return restoredAnswer();
+          }
+          throw refused(status, {
+            code,
+            details: {
+              errors: [
+                {
+                  location: "body.commands[0].payload.command_id",
+                  message:
+                    "can no longer be undone: bd_a had the slug that bd_b has now",
+                },
+              ],
+            },
+          });
+        },
+      });
+      const { user } = await openRestoration();
+      await screen.findByText(/Greet, round 1/);
+      await user.click(confirmButton());
+      await screen.findByText(/Undo takes it back/);
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      expect(await screen.findByText(told)).toBeDefined();
+    },
+  );
+
+  // Whoever does not see the changes hears of them, as each comparison ends
+  // while the focus stays where it is.
+  it("tells a screen reader that it compares, and how much the restoration changes, or that it changes nothing", async () => {
+    let finish: (diff: Diff) => void = () => undefined;
+    releasesPage({
+      diff: () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    });
+    const told = () =>
+      within(screen.getByRole("main"))
+        .getAllByRole("status")
+        .map((region) => region.textContent)
+        .filter((text) => text !== "All changes saved")
+        .join("");
+    const { user } = await openRestoration();
+    await waitFor(() => expect(told()).toBe("Comparing…"));
+    await act(async () => finish(restoration()));
+    await waitFor(() =>
+      expect(told()).toBe("Restoring the draft makes 1 change."),
+    );
+    await user.click(screen.getByRole("button", { name: "Compare again" }));
+    await waitFor(() => expect(told()).toBe("Comparing…"));
+    await act(async () =>
+      finish(restoration(2, { summary: diffOf().summary, boards: [] })),
+    );
+    await waitFor(() =>
+      expect(told()).toMatch(/^The draft already holds what this release/),
+    );
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Compare again" }),
+    );
+  });
+
+  it("names no undo of a restoration whose answer brought none, as one that changed nothing", async () => {
+    releasesPage({
+      diff: () => restoration(),
+      apply: () => ({ ...restoredAnswer(), revisions: [], undo: [] }),
+    });
+    const { user } = await openRestoration();
+    await screen.findByText(/Greet, round 1/);
+    await user.click(confirmButton());
+    expect(
+      await screen.findByText("The draft was restored from 1.3.0."),
+    ).toBeDefined();
+  });
+
+  it("compares again, and asks again, where the draft has changed since it was compared", async () => {
+    let round = 0;
+    const hashes: unknown[] = [];
+    let finish: (diff: Diff) => void = () => undefined;
+    releasesPage({
+      diff: () => {
+        round++;
+        return round === 1
+          ? restoration(1)
+          : new Promise((resolve) => {
+              finish = resolve;
+            });
+      },
+      apply: ([command]) => {
+        hashes.push((command.payload as { draft_hash: string }).draft_hash);
+        if (hashes.length === 1) {
+          throw refused(409, {
+            code: "draft_changed",
+            message: "The draft has changed since you were shown it.",
+            details: {
+              errors: [
+                {
+                  location: "body.commands[0].payload.draft_hash",
+                  message: "is not the content hash of the draft",
+                },
+              ],
+            },
+          });
+        }
+        return restoredAnswer();
+      },
+    });
+    const { user } = await openRestoration();
+    await screen.findByText(/Greet, round 1/);
+    await user.click(confirmButton());
+    expect(
+      await screen.findByText("The draft has changed since you were shown it."),
+    ).toBeDefined();
+    // What was refused is not shown, nor confirmed, as the next is read.
+    await waitFor(() => expect(round).toBe(2));
+    expect(screen.queryByText(/Greet, round 1/)).toBeNull();
+    expect(confirms()).toBe(false);
+    expect(document.activeElement).toBe(confirmButton());
+    await user.click(confirmButton());
+    expect(hashes).toEqual([hashOf(1)]);
+    await act(async () => finish(restoration(2)));
+    await screen.findByText(/Greet, round 2/);
+    expect(
+      screen.getByText("The draft has changed since you were shown it."),
+    ).toBeDefined();
+    await user.click(confirmButton());
+    await screen.findByText(/The draft was restored from 1\.3\.0/);
+    expect(hashes).toEqual([hashOf(1), hashOf(2)]);
+    expect(
+      screen.queryByText("The draft has changed since you were shown it."),
+    ).toBeNull();
+  });
+
+  it("says that the draft may have been restored where no answer came, keeps nothing to send later, and compares again", async () => {
+    let round = 0;
+    const calls = releasesPage({
+      diff: () => {
+        round++;
+        return round === 1
+          ? restoration(1)
+          : restoration(2, { summary: diffOf().summary, boards: [] });
+      },
+      apply: () => {
+        throw new NetworkError(new TypeError("Failed to fetch"));
+      },
+    });
+    const { user, documents } = await openRestoration();
+    await screen.findByText(/Greet, round 1/);
+    await user.click(confirmButton());
+    expect(
+      await screen.findByText(
+        /The draft may have been restored all the same, which Undo would not take back/,
+      ),
+    ).toBeDefined();
+    expect(
+      await screen.findByText(
+        /^The draft already holds what this release holds, so there is nothing to restore, and the draft stays as it is\./,
+      ),
+    ).toBeDefined();
+    expect(confirms()).toBe(false);
+    expect(callsOf(calls, "applyCommands")).toHaveLength(1);
+    expect(documents.get(testProject.id).store.getState()).toMatchObject({
+      sending: 0,
+      queued: 0,
+    });
+  });
+
+  it("waits for the page's batches, and for what becomes of those that the server refused", async () => {
+    const calls = releasesPage({ diff: () => restoration() });
+    const { user, documents } = await openRestoration();
+    await screen.findByText(/Greet, round 1/);
+    const { store } = documents.get(testProject.id);
+    act(() => store.setState({ sending: 1 }));
+    expect(
+      screen.getByText(/latest edits are still being saved/),
+    ).toBeDefined();
+    await user.click(confirmButton());
+    act(() => store.setState({ review: 1 }));
+    expect(screen.getByText(/wait for your review/)).toBeDefined();
+    await user.click(confirmButton());
+    expect(callsOf(calls, "applyCommands")).toEqual([]);
+    act(() => store.setState({ sending: 0, review: 0 }));
+    expect(confirms()).toBe(true);
+    expect(screen.queryByText(/still being saved/)).toBeNull();
+  });
+
+  it("says that there is nothing to restore where the project's name and slug alone differ, which it keeps", async () => {
+    const diff = diffOf();
+    releasesPage({
+      diff: () =>
+        restoration(1, {
+          boards: [],
+          project: {
+            ...diff.project,
+            fields: [
+              { field: "name", before: "Harbour", after: "Port" },
+              { field: "slug", before: "harbour", after: "port" },
+            ],
+          },
+          summary: {
+            ...diff.summary,
+            modified: 1,
+            kinds: {
+              ...diff.summary.kinds,
+              project: { ...noCounts, modified: 1 },
+            },
+          },
+        }),
+    });
+    await openRestoration();
+    expect(await screen.findByText(/nothing to restore/)).toBeDefined();
+    expect(confirms()).toBe(false);
+    expect(screen.queryByText(/After: Port/)).toBeNull();
+  });
+
+  it("leaves the project's name and slug alone out of what a restoration changes", () => {
+    const diff = restoration(1);
+    expect(withoutKept(diff)).toBe(diff);
+    const entry = { field: "entry", after: { boardId: harbourId } };
+    const changed: Diff = {
+      ...diff,
+      project: {
+        ...diff.project,
+        fields: [entry, { field: "name", before: "Harbour", after: "Port" }],
+      },
+      summary: {
+        ...diff.summary,
+        modified: 2,
+        kinds: {
+          ...diff.summary.kinds,
+          project: { ...noCounts, modified: 1 },
+        },
+      },
+    };
+    const kept = withoutKept(changed);
+    expect(kept.project.fields).toEqual([entry]);
+    expect(kept.summary).toEqual(changed.summary);
+  });
+
+  it("restores from the release that the user chooses, the newest at first, and drops what it said of another", async () => {
+    const targets: unknown[] = [];
+    const calls = releasesPage({
+      diff: () => restoration(),
+      apply: () => {
+        throw refused(409, { code: "snapshot_not_ready", message: "Not yet." });
+      },
+    });
+    const { router } = renderApp(
+      `/projects/${testProject.id}/releases/restore`,
+      { session: testSession },
+    );
+    const select = (await screen.findByRole("combobox", {
+      name: "Release to restore from",
+    })) as HTMLSelectElement;
+    expect(select.value).toBe(newerId);
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({ release: newerId }),
+    );
+    await screen.findByText(/Greet, round 1/);
+    const user = userEvent.setup();
+    await user.click(confirmButton());
+    await screen.findByText("Not yet.");
+    // The server's own refusal of the release leaves the comparison.
+    expect(callsOf(calls, "diffSnapshots")).toHaveLength(1);
+    await user.selectOptions(select, olderId);
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({ release: olderId }),
+    );
+    expect(screen.queryByText("Not yet.")).toBeNull();
+    await screen.findByText(/Greet, round 1/);
+    for (const [, input] of callsOf(calls, "diffSnapshots")) {
+      targets.push((input as { body: unknown }).body);
+    }
+    expect(targets).toEqual([
+      { from: "draft", to: newerId },
+      { from: "draft", to: olderId },
+    ]);
+  });
+
+  // What the page read before the restoration is no longer what one changes.
+  it("shows no comparison from before the restoration once another release is chosen", async () => {
+    let round = 0;
+    const calls = releasesPage({
+      diff: () => restoration(++round),
+      apply: () => restoredAnswer(),
+    });
+    const { user } = await openRestoration();
+    await screen.findByText(/Greet, round 1/);
+    await user.click(confirmButton());
+    await screen.findByText(/Undo takes it back/);
+    const shown: string[] = [];
+    const watch = new MutationObserver(() => {
+      shown.push(document.body.textContent ?? "");
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Release to restore from" }),
+      newerId,
+    );
+    await waitFor(() =>
+      expect(callsOf(calls, "diffSnapshots").at(-1)?.[1]).toMatchObject({
+        body: { from: "draft", to: newerId },
+      }),
+    );
+    await screen.findByText(/Greet, round/);
+    watch.disconnect();
+    expect(shown.filter((text) => text.includes("Greet, round 1"))).toEqual([]);
+  });
+
+  it("is linked from each ready release for an owner or an admin of a project that is not archived alone", async () => {
+    releasesPage({ role: "admin" });
+    const { unmount } = await openReleases();
+    const link = screen.getByRole("link", {
+      name: "Restore the draft from 1.3.0",
+    });
+    expect(link.getAttribute("href")).toContain(
+      `/releases/restore?release=${olderId}`,
+    );
+    unmount();
+    for (const answers of [
+      { role: "editor" },
+      { role: "owner", archivedAt: "2026-11-12T10:00:00Z" },
+    ] as const) {
+      releasesPage({ ...answers, diff: () => restoration() });
+      const list = await openReleases();
+      expect(screen.queryByRole("link", { name: /^Restore/ })).toBeNull();
+      list.unmount();
+      const page = await openRestoration();
+      expect(
+        screen.getByText(
+          /Only an owner or an admin of the project can restore/,
+        ),
+      ).toBeDefined();
+      expect(
+        screen.queryByRole("button", { name: "Restore the draft" }),
+      ).toBeNull();
+      page.unmount();
+    }
+  });
+
+  it("says so where there is no release to restore from", async () => {
+    releasesPage({ list: () => [] });
+    renderApp(`/projects/${testProject.id}/releases/restore`, {
+      session: testSession,
+    });
+    expect(
+      await screen.findByText("There is no ready release to restore from yet."),
     ).toBeDefined();
   });
 });

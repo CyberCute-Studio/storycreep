@@ -331,6 +331,8 @@ export class Draft {
    * with it, which come back without a revision of their own.
    */
   readonly rereads = new Set<Part>();
+  /** Whether the store reads the project anew once the batch has applied (readAnew). */
+  anew = false;
   /**
    * The entities that went with another, without a revision of their own,
    * as a connection with its node to the trash (removeQuietly), each with
@@ -444,6 +446,15 @@ export class Draft {
         this.quiet.set(id, entity.rev);
       }
     }
+  }
+
+  /**
+   * Has the store read the project anew once the batch has applied, with
+   * every part that the document holds, as of a batch that may change all of
+   * it, as the restoration of the draft from a release.
+   */
+  readAnew(): void {
+    this.anew = true;
   }
 
   /** Has the store read part again once the batch has applied, if the document holds it. */

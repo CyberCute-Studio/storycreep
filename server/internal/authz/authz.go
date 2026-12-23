@@ -105,6 +105,10 @@ const (
 	// and no command's type has it as its capability (commands.Register
 	// refuses it), as the pipeline would check it so.
 	PublishSnapshot Operation = "project.publish"
+	// RestoreDraft is replacing a project's draft with the content of one of
+	// its snapshots, and undoing that (P, "Restore draft from snapshot",
+	// FR-SNAP-05), which an admin does.
+	RestoreDraft Operation = "project.restore_draft"
 	// ManageOwnProjectTokens is creating, listing, and revoking one's own API
 	// tokens narrowed to a project (P, "Manage own API tokens narrowed to
 	// this project", FR-AUTH-04).
@@ -224,6 +228,7 @@ var matrix = map[Operation]rule{
 	ManageVariablesAndComponents: {scope: Project, least: role.Editor, denied: ErrInsufficientRole},
 	Comment:                      {scope: Project, least: role.Commenter, denied: ErrInsufficientRole},
 	PublishSnapshot:              {scope: Project, least: role.Editor, denied: ErrInsufficientRole},
+	RestoreDraft:                 {scope: Project, least: role.Admin, denied: ErrInsufficientRole},
 	ManageOwnProjectTokens:       {scope: Project, least: role.Editor, denied: ErrInsufficientRole},
 	// The workspace's own tokens and the others' are rows of their own.
 	ManageOwnWorkspaceTokens: {scope: Workspace, least: role.Editor, denied: ErrInsufficientRole},

@@ -59,6 +59,7 @@ import { Route as ProjectsProjectIdBoardsBoardIdRouteImport } from './routes/pro
 import { Route as ProjectsProjectIdReleasesIndexRouteImport } from './routes/projects.$projectId.releases.index'
 import { Route as ProjectsProjectIdReleasesSnapshotIdRouteImport } from './routes/projects.$projectId.releases.$snapshotId'
 import { Route as ProjectsProjectIdReleasesCompareRouteImport } from './routes/projects.$projectId.releases.compare'
+import { Route as ProjectsProjectIdReleasesRestoreRouteImport } from './routes/projects.$projectId.releases.restore'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -327,6 +328,12 @@ const ProjectsProjectIdReleasesCompareRoute =
     path: '/releases/compare',
     getParentRoute: () => ProjectsProjectIdRoute,
   } as any)
+const ProjectsProjectIdReleasesRestoreRoute =
+  ProjectsProjectIdReleasesRestoreRouteImport.update({
+    id: '/releases/restore',
+    path: '/releases/restore',
+    getParentRoute: () => ProjectsProjectIdRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -378,6 +385,7 @@ export interface FileRoutesByFullPath {
   '/projects/$projectId/boards/$boardId': typeof ProjectsProjectIdBoardsBoardIdRoute
   '/projects/$projectId/releases/$snapshotId': typeof ProjectsProjectIdReleasesSnapshotIdRoute
   '/projects/$projectId/releases/compare': typeof ProjectsProjectIdReleasesCompareRoute
+  '/projects/$projectId/releases/restore': typeof ProjectsProjectIdReleasesRestoreRoute
   '/projects/$projectId/releases/': typeof ProjectsProjectIdReleasesIndexRoute
 }
 export interface FileRoutesByTo {
@@ -426,6 +434,7 @@ export interface FileRoutesByTo {
   '/projects/$projectId/boards/$boardId': typeof ProjectsProjectIdBoardsBoardIdRoute
   '/projects/$projectId/releases/$snapshotId': typeof ProjectsProjectIdReleasesSnapshotIdRoute
   '/projects/$projectId/releases/compare': typeof ProjectsProjectIdReleasesCompareRoute
+  '/projects/$projectId/releases/restore': typeof ProjectsProjectIdReleasesRestoreRoute
   '/projects/$projectId/releases': typeof ProjectsProjectIdReleasesIndexRoute
 }
 export interface FileRoutesById {
@@ -479,6 +488,7 @@ export interface FileRoutesById {
   '/projects/$projectId/boards/$boardId': typeof ProjectsProjectIdBoardsBoardIdRoute
   '/projects/$projectId/releases/$snapshotId': typeof ProjectsProjectIdReleasesSnapshotIdRoute
   '/projects/$projectId/releases/compare': typeof ProjectsProjectIdReleasesCompareRoute
+  '/projects/$projectId/releases/restore': typeof ProjectsProjectIdReleasesRestoreRoute
   '/projects/$projectId/releases/': typeof ProjectsProjectIdReleasesIndexRoute
 }
 export interface FileRouteTypes {
@@ -533,6 +543,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/boards/$boardId'
     | '/projects/$projectId/releases/$snapshotId'
     | '/projects/$projectId/releases/compare'
+    | '/projects/$projectId/releases/restore'
     | '/projects/$projectId/releases/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -581,6 +592,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/boards/$boardId'
     | '/projects/$projectId/releases/$snapshotId'
     | '/projects/$projectId/releases/compare'
+    | '/projects/$projectId/releases/restore'
     | '/projects/$projectId/releases'
   id:
     | '__root__'
@@ -633,6 +645,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/boards/$boardId'
     | '/projects/$projectId/releases/$snapshotId'
     | '/projects/$projectId/releases/compare'
+    | '/projects/$projectId/releases/restore'
     | '/projects/$projectId/releases/'
   fileRoutesById: FileRoutesById
 }
@@ -1008,6 +1021,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProjectsProjectIdReleasesCompareRouteImport
       parentRoute: typeof ProjectsProjectIdRoute
     }
+    '/projects/$projectId/releases/restore': {
+      id: '/projects/$projectId/releases/restore'
+      path: '/releases/restore'
+      fullPath: '/projects/$projectId/releases/restore'
+      preLoaderRoute: typeof ProjectsProjectIdReleasesRestoreRouteImport
+      parentRoute: typeof ProjectsProjectIdRoute
+    }
   }
 }
 
@@ -1068,6 +1088,7 @@ interface ProjectsProjectIdRouteChildren {
   ProjectsProjectIdBoardsBoardIdRoute: typeof ProjectsProjectIdBoardsBoardIdRoute
   ProjectsProjectIdReleasesSnapshotIdRoute: typeof ProjectsProjectIdReleasesSnapshotIdRoute
   ProjectsProjectIdReleasesCompareRoute: typeof ProjectsProjectIdReleasesCompareRoute
+  ProjectsProjectIdReleasesRestoreRoute: typeof ProjectsProjectIdReleasesRestoreRoute
   ProjectsProjectIdReleasesIndexRoute: typeof ProjectsProjectIdReleasesIndexRoute
 }
 
@@ -1088,6 +1109,7 @@ const ProjectsProjectIdRouteChildren: ProjectsProjectIdRouteChildren = {
   ProjectsProjectIdReleasesSnapshotIdRoute:
     ProjectsProjectIdReleasesSnapshotIdRoute,
   ProjectsProjectIdReleasesCompareRoute: ProjectsProjectIdReleasesCompareRoute,
+  ProjectsProjectIdReleasesRestoreRoute: ProjectsProjectIdReleasesRestoreRoute,
   ProjectsProjectIdReleasesIndexRoute: ProjectsProjectIdReleasesIndexRoute,
 }
 

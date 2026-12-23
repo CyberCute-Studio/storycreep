@@ -890,6 +890,35 @@ function outside(
     : command.type.startsWith(of);
 }
 
+/**
+ * Reports whether command replaces the draft's content whole, as its
+ * restoration from a release does, which the user confirms for the draft as
+ * it is, and which is never made later of a draft that others have changed
+ * since (PRD FR-SNAP-05 AC1).
+ */
+function replacesDraft(command: { readonly type: string }): boolean {
+  return command.type.startsWith("draft.");
+}
+
+/**
+ * Returns the revisions that the entities of revisions, which commands left
+ * them at, had before, by their IDs, where commands are one alone that
+ * replaces the draft whole, or none otherwise: such a command gives each
+ * entity that it changes its next revision, once, and expects none of them,
+ * though it changes what is in the trash too, which the document does not
+ * hold, and which a step of the history may bring back.
+ */
+function beforeReplacing(
+  commands: readonly { readonly type: string }[],
+  revisions: readonly { id: string; rev: number }[],
+): Map<string, number> {
+  return new Map(
+    commands.length === 1 && commands.every(replacesDraft)
+      ? revisions.map((r) => [canonical(r.id), r.rev - 1])
+      : [],
+  );
+}
+
 /** The fields of an entity that no command writes, which a conflict does not compare. */
 const meta = new Set(["rev", "created_at", "updated_at"]);
 
@@ -2624,8 +2653,12 @@ export class ProjectDocument {
       // applied. What they did not expect is as the document holds it, if it
       // holds it as of before the operation: one that it holds as of the
       // operation or later, as read from the server since, it does not know
-      // as it was before, and leaves out.
-      const expected = expectedOf(own?.commands ?? []);
+      // as it was before, and leaves out, unless the operation itself tells
+      // (beforeReplacing).
+      const expected = new Map([
+        ...beforeReplacing(op.commands, op.revisions),
+        ...expectedOf(own?.commands ?? []),
+      ]);
       for (const r of op.revisions) {
         const id = canonical(r.id);
         const rev = held.get(id)?.rev;
@@ -2672,6 +2705,13 @@ export class ProjectDocument {
     }
     if (this.history.wants(op.seq)) {
       this.history.capture(op.seq, captured);
+    }
+    if (reconciled.anew) {
+      // The operation may have changed all that the document holds, which is
+      // read once, with the project, rather than each part by itself, and
+      // which the reads that follow the project's changes come after (reload).
+      void this.resync(op.seq);
+      return;
     }
     for (const id of reconciled.toRead) {
       this.toRead.add(id);
@@ -2921,7 +2961,10 @@ export class ProjectDocument {
         // project read anew: what its commands expected is what the server
         // had before it, as it applied, which the step that undoes it moves
         // the other steps from (confirm).
-        entry.captured = Object.fromEntries(expectedOf(entry.commands));
+        entry.captured = Object.fromEntries([
+          ...beforeReplacing(entry.commands, answer.revisions ?? []),
+          ...expectedOf(entry.commands),
+        ]);
         if (this.history.wants(answer.seq)) {
           this.history.capture(answer.seq, entry.captured);
         }
@@ -5172,13 +5215,17 @@ export class ProjectDocument {
    * it once the page cannot send it (PRD FR-OFF-03): a batch of the draft,
    * where the page keeps a queue; not a step of the history, which the
    * history keeps until it is sent, nor a batch of what is no part of the
-   * draft, as a comment's, whose page says that it needs a connection.
+   * draft, as a comment's, whose page says that it needs a connection, nor
+   * one that replaces the draft whole (replacesDraft), whose page says so
+   * too.
    */
   private keepable(entry: Entry): boolean {
     return (
       this.queue !== undefined &&
       !entry.step &&
-      !entry.commands.some((command) => outside(command))
+      !entry.commands.some(
+        (command) => outside(command) || replacesDraft(command),
+      )
     );
   }
 
@@ -6733,18 +6780,30 @@ export class ProjectDocument {
     } else {
       // A batch that no answer came to may have applied all the same: one
       // sent again as it was has the IDs that its commands had, which the
-      // server answers as the batch that it applied, if it did.
-      this.unanswered.set(entry.key, {
-        ids: entry.commands.map((c) => c.command_id),
-        known,
-      });
+      // server answers as the batch that it applied, if it did. But a
+      // restoration of the draft from a release expects no revision, only
+      // the hash of the draft, which the draft has again once it is as it
+      // was, as after another restoration: the same one is then a new one,
+      // which the server would answer as the first, restoring nothing, and
+      // the hash itself keeps it from applying twice.
+      if (!entry.commands.some((c) => c.type === "draft.restore")) {
+        this.unanswered.set(entry.key, {
+          ids: entry.commands.map((c) => c.command_id),
+          known,
+        });
+      }
       if (!this.store.getState().live) {
         // The channel, while it is not live, would not bring it: the parts
         // that it changes are read again, so that the page shows it, as a
         // board that a dialog created, rather than offer to make it anew,
-        // with IDs of its own, which would make another.
+        // with IDs of its own, which would make another; and the whole
+        // project after a batch that replaces the draft, which may change
+        // every part.
         for (const part of entry.parts) {
           void this.reread(part);
+        }
+        if (entry.commands.some(replacesDraft)) {
+          void this.resync(this.confirmed.seq);
         }
       }
     }
@@ -7217,9 +7276,17 @@ export class ProjectDocument {
    * it expected to, from the one that it expected, which the server had as
    * it applied, so that nothing but entry changed the entity between the two
    * (ownMoves): what it changed without expecting it, as another session may
-   * have changed it before, is not recorded.
+   * have changed it before, is not recorded. Nor is what the undo of a
+   * restoration of the draft changed (replacesDraft), though it expects all
+   * of it: the page does not show what that brings back, which may be another
+   * member's, until it has read the project anew, so an edit made before that
+   * is refused for it, and compared with it, rather than written over it
+   * unasked.
    */
   private movedOwn(entry: Entry, answer: CommandResultBody): void {
+    if (entry.commands.some(replacesDraft)) {
+      return;
+    }
     const revisions = new Map(
       (answer.revisions ?? []).map((r) => [canonical(r.id), r.rev]),
     );

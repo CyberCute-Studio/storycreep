@@ -2773,6 +2773,7 @@ describe("the replay of the device's queue", () => {
     expect(of(false)).toEqual({
       "annotations.id": ["annotation.move"],
       attribute_id: ["component.set_attribute"],
+      command_id: ["draft.revert"],
       component_type_id: ["attribute.create", "component.create"],
       entity_id: ["validation.mute", "validation.unmute"],
       "entry.node_id": ["project.update_settings"],
@@ -2790,6 +2791,7 @@ describe("the replay of the device's queue", () => {
       node_id: ["board.set_entry_node", "branch_output.create"],
       "nodes.id": ["annotation.move", "node.move"],
       parent_id: ["comment.create", "folder.create", "folder.move"],
+      snapshot_id: ["draft.restore"],
       source_id: ["node.duplicate"],
       "sources.owner": [
         "attribute.set_key",
@@ -2859,7 +2861,7 @@ describe("the replay of the device's queue", () => {
     ]);
   });
 
-  it("reads into the entity set of a restore, and of a change of the project's archive or trash, what every other set has in common with it", () => {
+  it("reads into the entity set of a restore, of the draft's restoration and its undo, and of a change of the project's archive or trash, what every other set has in common with it", () => {
     const restoring = entitySetOf([
       { type: "board.restore", payload: { id: "bd_x" } },
     ]);
@@ -2867,6 +2869,12 @@ describe("the replay of the device's queue", () => {
     expect(
       entitySetOf([{ type: "project.archive", payload: {} }]).has(projectWide),
     ).toBe(true);
+    for (const [type, payload] of [
+      ["draft.restore", { snapshot_id: "snap_a", draft_hash: "sha256:0" }],
+      ["draft.revert", { command_id: "00000000-0000-7000-8000-000000000001" }],
+    ] as const) {
+      expect(entitySetOf([{ type, payload }]).has(projectWide)).toBe(true);
+    }
     expect(intersects(restoring, new Set(["nd_q"]))).toBe(true);
     expect(intersects(new Set([namesRead]), restoring)).toBe(true);
     expect(intersects(new Set(["nd_q"]), new Set(["nd_r"]))).toBe(false);

@@ -1,16 +1,18 @@
 // What the pages of a project's releases show of one (PRD FR-SNAP-01,
 // FR-SNAP-02, plan note N88): its status, in words, why its build failed,
-// who published it and when, its counts, and the button that downloads its
-// zip, which says why where the server refused it, as over the hourly limit
-// of exports.
+// who published it and when, its counts, the button that downloads its zip,
+// which says why where the server refused it, as over the hourly limit of
+// exports, and the link to the page that restores the draft from it (PRD
+// FR-SNAP-05).
 
 import type { Snapshot } from "@storycreep/shared/api";
 import { formatDateTime } from "@storycreep/shared/i18n";
 import { useMutation } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { refusalOf } from "../auth/refusal";
-import { Button } from "../ui/Button";
+import { Button, buttonClass } from "../ui/Button";
 import { RefusalAlert } from "../ui/Page";
 import { downloadRelease } from "./queries";
 
@@ -78,6 +80,28 @@ export function ReleaseFacts({ release }: { release: Snapshot }) {
         <p className="text-danger">{failureText(t, release.failure_code)}</p>
       )}
     </>
+  );
+}
+
+/** The link to the page that restores the draft from a ready release, once what that changes is confirmed. */
+export function RestoreLink({
+  projectId,
+  release,
+}: {
+  projectId: string;
+  release: Snapshot;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Link
+      to="/projects/$projectId/releases/restore"
+      params={{ projectId }}
+      search={{ release: release.id }}
+      aria-label={t("releases.restore_of", { version: release.version })}
+      className={buttonClass()}
+    >
+      {t("releases.restore_button")}
+    </Link>
   );
 }
 

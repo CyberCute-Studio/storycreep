@@ -309,11 +309,17 @@ SELECT id FROM "user" WHERE id = ANY(@ids::uuid[]) ORDER BY id FOR KEY SHARE SKI
 -- at once, the one that deletes an operation second, once the first has
 -- committed, finds it gone, and folds it no more. It never touches
 -- applied_command, which keeps the seq of every command of the batches that
--- it deletes (AC3).
+-- it deletes (AC3). It deletes what the restorations of the draft among the
+-- commands of those batches keep of what they replaced with them
+-- (draft_restoration), which nothing undoes any more.
 WITH deleted AS (
     DELETE FROM operation o
     WHERE o.workspace_id = @workspace_id AND o.project_id = @project_id AND o.id = ANY(@operation_ids::uuid[])
-    RETURNING o.seq, o.actor_user_id, o.created_at, o.entity_refs
+    RETURNING o.seq, o.command_ids, o.actor_user_id, o.created_at, o.entity_refs
+), replaced AS (
+    DELETE FROM draft_restoration r
+    WHERE r.workspace_id = @workspace_id AND r.project_id = @project_id
+        AND r.command_id IN (SELECT unnest(d.command_ids) FROM deleted d)
 ), changes AS (
     -- An entity once for each batch that changed it.
     SELECT r.value ->> 'kind' AS kind, (r.value ->> 'id')::uuid AS entity_id, d.seq,

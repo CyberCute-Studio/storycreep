@@ -65,17 +65,21 @@ export const atTop = "@top";
  * pin to members of their own: a restore, which the server applies or
  * refuses as what holds the restored entity is in the trash or not, and
  * which brings back the folders above it, none of which the document
- * holds; a change of whether the project is archived or in the trash,
- * which every change of the project reads; and a record of the device's
- * queue that was stored without its set. It has something in common with
- * every other set (intersects), so that such a change never travels in a
- * request with another, waits behind every change before it that waits for
- * the user, and holds every change after it while it waits itself.
+ * holds; the restoration of the draft from a release, and its undo, which
+ * may change all of the draft; a change of whether the project is archived
+ * or in the trash, which every change of the project reads; and a record of
+ * the device's queue that was stored without its set. It has something in
+ * common with every other set (intersects), so that such a change never
+ * travels in a request with another, waits behind every change before it
+ * that waits for the user, and holds every change after it while it waits
+ * itself.
  */
 export const projectWide = "@project";
 
 /** The types of command whose entity sets have projectWide. */
 const projectWideTypes: ReadonlySet<string> = new Set([
+  "draft.restore",
+  "draft.revert",
   "folder.restore",
   "board.restore",
   "node.restore",

@@ -367,3 +367,19 @@ SELECT id, key, type, is_runtime, enum_options FROM attribute_def
 WHERE workspace_id = @workspace_id AND project_id = @project_id AND component_type_id = @component_type_id
     AND deleted_at IS NULL
 ORDER BY "order", id;
+
+-- name: InsertExpressions :exec
+-- InsertExpressions adds the expressions of rows, a JSON array of objects,
+-- each of an owner's field, of its source, which the batch has yet to
+-- compile, as InsertExpression adds one.
+INSERT INTO expression (workspace_id, project_id, board_id, node_id, connection_id, branch_output_id, field, context,
+    source)
+SELECT @workspace_id, @project_id, (r.value->>'board')::uuid, (r.value->>'node')::uuid,
+    (r.value->>'connection')::uuid, (r.value->>'output')::uuid, r.value->>'field', r.value->>'context',
+    r.value->>'source'
+FROM jsonb_array_elements(@rows::jsonb) AS r;
+
+-- name: DeleteExpressions :exec
+-- DeleteExpressions deletes the expressions ids, which their owners' fields
+-- no longer have.
+DELETE FROM expression WHERE workspace_id = @workspace_id AND project_id = @project_id AND id = ANY(@ids::uuid[]);

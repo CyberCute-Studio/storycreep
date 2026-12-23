@@ -192,18 +192,22 @@ func TestDiffDraft(t *testing.T) {
 	}
 
 	// Every scope alone (FR-AUTH-04 AC7): project:read, and project:write,
-	// which implies it, diff into the draft, and every other is refused with
-	// 403 insufficient_scope, which names what it lacks, in its details and in
-	// the Bearer scheme's challenge: project:read of one that holds
-	// snapshot:read, itself or by snapshot:write, which the route takes, and
-	// snapshot:read of export:read, which the route does not. The audit log
-	// records each refusal, with its reason and the scope.
+	// which implies it, diff into the draft and from it, and every other is
+	// refused with 403 insufficient_scope, which names what it lacks, in its
+	// details and in the Bearer scheme's challenge: project:read of one that
+	// holds snapshot:read, itself or by snapshot:write, which the route takes,
+	// and snapshot:read of export:read, which the route does not. The audit
+	// log records the token's refusal once, with its reason and the scope.
 	admin := d.Admin(t)
 	body := diffBody(t, release.ID, "draft", 0)
 	for _, held := range scope.All() {
 		tok := makeToken(t, h, owner, workspaceTokensPath(ws), string(held))
 		res := call(h, http.MethodPost, diffPath(p), body, bearer(tok.Secret))
 		where := "the diff into the draft with a " + string(held) + " token"
+		if from := call(h, http.MethodPost, diffPath(p), diffBody(t, "draft", release.ID, 0),
+			bearer(tok.Secret)); from.status != res.status {
+			t.Errorf("%s: %d, but the diff from the draft: %d %s", where, res.status, from.status, from.body)
+		}
 		if scope.Grants([]scope.Scope{held}, scope.ProjectRead) {
 			if res.status != http.StatusOK {
 				t.Errorf("%s: %d %s", where, res.status, res.body)
@@ -312,6 +316,7 @@ func TestDiffRefusals(t *testing.T) {
 		"into a snapshot that no project has":   diffBody(t, ready, missing, 0),
 		"from another project's snapshot":       diffBody(t, elsewhere, ready, 0),
 		"into the draft from a missing release": diffBody(t, missing, "draft", 0),
+		"from the draft into a missing release": diffBody(t, "draft", missing, 0),
 		// The zero UUID is no snapshot's, and not the draft's.
 		"from the zero UUID": diffBody(t, none, ready, 0),
 		"into the zero UUID": diffBody(t, ready, none, 0),
@@ -322,7 +327,7 @@ func TestDiffRefusals(t *testing.T) {
 	for version, status := range map[string]snapshot.Status{"2.0.0": snapshot.Building, "2.1.0": snapshot.Failed} {
 		id := addSnapshot(t, admin, wsID, pid, version, string(status), ids.UUID{}, nil)
 		for what, body := range map[string][]byte{"from": diffBody(t, id, ready, 0), "into": diffBody(t, ready, id, 0),
-			"from it into the draft": diffBody(t, id, "draft", 0)} {
+			"from it into the draft": diffBody(t, id, "draft", 0), "from the draft into": diffBody(t, "draft", id, 0)} {
 			res := call(h, http.MethodPost, diffPath(p), body, owner.header(true))
 			wantCode(t, "a diff "+what+" a "+string(status)+" snapshot", res, http.StatusConflict,
 				api.CodeSnapshotNotReady)
@@ -332,10 +337,11 @@ func TestDiffRefusals(t *testing.T) {
 		}
 	}
 	for what, body := range map[string][]byte{
-		"from a node's ID":  diffBody(t, ids.Encode(ids.Node, ids.New()), ready, 0),
-		"into a node's ID":  diffBody(t, ready, ids.Encode(ids.Node, ids.New()), 0),
-		"from the draft":    diffBody(t, "draft", ready, 0),
-		"into no ID at all": diffBody(t, ready, "snp_", 0),
+		"from a node's ID":               diffBody(t, ids.Encode(ids.Node, ids.New()), ready, 0),
+		"into a node's ID":               diffBody(t, ready, ids.Encode(ids.Node, ids.New()), 0),
+		"from the draft into itself":     diffBody(t, "draft", "draft", 0),
+		"from the draft in another case": diffBody(t, "Draft", ready, 0),
+		"into no ID at all":              diffBody(t, ready, "snp_", 0),
 	} {
 		wantCode(t, "a diff "+what, call(h, http.MethodPost, diffPath(p), body, owner.header(true)),
 			http.StatusBadRequest, api.CodeInvalidID)

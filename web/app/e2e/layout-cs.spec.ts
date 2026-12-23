@@ -76,6 +76,7 @@ const screens = [
   "statistics",
   "comments",
   "releases",
+  "the draft's restoration",
   "publish dialog",
   "export dialog",
   "project trash",
@@ -689,6 +690,11 @@ test("a project's screens fit their Czech text", async ({ page }) => {
       ).toBeAttached();
     },
   );
+
+  await page.goto(`${at}/releases/restore`);
+  await titled(page, "releases.restore.title");
+  await expect(page.getByText(t("releases.compare.loading"))).toBeHidden();
+  await check(page, "the draft's restoration");
 
   await page.goto(`${at}/trash`);
   await titled(page, "trash.title");

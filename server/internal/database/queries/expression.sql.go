@@ -325,6 +325,23 @@ func (q *Queries) DeleteExpression(ctx context.Context, arg DeleteExpressionPara
 	return result.RowsAffected(), nil
 }
 
+const deleteExpressions = `-- name: DeleteExpressions :exec
+DELETE FROM expression WHERE workspace_id = $1 AND project_id = $2 AND id = ANY($3::uuid[])
+`
+
+type DeleteExpressionsParams struct {
+	WorkspaceID pgtype.UUID
+	ProjectID   pgtype.UUID
+	Ids         []pgtype.UUID
+}
+
+// DeleteExpressions deletes the expressions ids, which their owners' fields
+// no longer have.
+func (q *Queries) DeleteExpressions(ctx context.Context, arg DeleteExpressionsParams) error {
+	_, err := q.db.Exec(ctx, deleteExpressions, arg.WorkspaceID, arg.ProjectID, arg.Ids)
+	return err
+}
+
 const expressionAttributes = `-- name: ExpressionAttributes :many
 SELECT id, component_type_id, key, type, is_runtime, enum_options FROM live_attribute_def
 WHERE workspace_id = $1 AND project_id = $2
@@ -717,6 +734,29 @@ func (q *Queries) InsertExpression(ctx context.Context, arg InsertExpressionPara
 		arg.Context,
 		arg.Source,
 	)
+	return err
+}
+
+const insertExpressions = `-- name: InsertExpressions :exec
+INSERT INTO expression (workspace_id, project_id, board_id, node_id, connection_id, branch_output_id, field, context,
+    source)
+SELECT $1, $2, (r.value->>'board')::uuid, (r.value->>'node')::uuid,
+    (r.value->>'connection')::uuid, (r.value->>'output')::uuid, r.value->>'field', r.value->>'context',
+    r.value->>'source'
+FROM jsonb_array_elements($3::jsonb) AS r
+`
+
+type InsertExpressionsParams struct {
+	WorkspaceID pgtype.UUID
+	ProjectID   pgtype.UUID
+	Rows        []byte
+}
+
+// InsertExpressions adds the expressions of rows, a JSON array of objects,
+// each of an owner's field, of its source, which the batch has yet to
+// compile, as InsertExpression adds one.
+func (q *Queries) InsertExpressions(ctx context.Context, arg InsertExpressionsParams) error {
+	_, err := q.db.Exec(ctx, insertExpressions, arg.WorkspaceID, arg.ProjectID, arg.Rows)
 	return err
 }
 

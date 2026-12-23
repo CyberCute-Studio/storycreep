@@ -453,3 +453,121 @@ func ownerName(row queries.Expression) string {
 func nullUUID(id ids.UUID) pgtype.UUID {
 	return pgtype.UUID{Bytes: id, Valid: id != (ids.UUID{})}
 }
+
+// OwnerSources are the sources of an owner's expressions: that of each of
+// its fields, or nil, or none in Sources, for a field without one.
+type OwnerSources struct {
+	Owner   Owner
+	Sources map[Field]*string
+}
+
+// SetAll gives the owners, all of the kind and of the batch's project, each
+// once, the expressions of exactly the sources that each lists, as Set does
+// one field's, but many at once, whatever their number: a field whose source
+// it changes, or adds, is compiled once every command of the batch has
+// applied, and one that an owner lists no source of has its expression
+// removed. The caller reports the owners' changes. It returns an error as Set
+// does.
+func SetAll(ctx context.Context, tx *commands.Tx, kind ids.Kind, owners []OwnerSources) error {
+	if len(owners) == 0 {
+		return nil
+	}
+	q := queries.New(tx)
+	ws, project := nullUUID(tx.WorkspaceID()), nullUUID(tx.ProjectID())
+	list := make([]pgtype.UUID, len(owners))
+	for i, o := range owners {
+		list[i] = o.Owner.ID
+	}
+	rows, err := ownerExpressions(ctx, q, ws, project, kind, list)
+	if err != nil {
+		return err
+	}
+	type place struct {
+		owner ids.UUID
+		field Field
+	}
+	stored := make(map[place]queries.Expression, len(rows))
+	for _, row := range rows {
+		stored[place{ownerOf(row), Field(row.Field)}] = row
+	}
+	type added struct {
+		Board      string `json:"board"`
+		Node       string `json:"node,omitempty"`
+		Connection string `json:"connection,omitempty"`
+		Output     string `json:"output,omitempty"`
+		Field      Field  `json:"field"`
+		Context    string `json:"context"`
+		Source     string `json:"source"`
+	}
+	type set struct {
+		ID     string `json:"id"`
+		Source string `json:"source"`
+	}
+	var add []added
+	var change []set
+	removed := []pgtype.UUID{}
+	for _, o := range owners {
+		for f := range o.Sources {
+			if err := fieldOf(kind, f); err != nil {
+				return err
+			}
+		}
+		id := ids.UUID(o.Owner.ID.Bytes)
+		for _, f := range fields[kind] {
+			row, ok := stored[place{id, f}]
+			source := o.Sources[f]
+			switch {
+			case source == nil && ok:
+				removed = append(removed, row.ID)
+			case source == nil:
+			case !ok:
+				a := added{Board: ids.UUID(o.Owner.Board.Bytes).String(), Field: f, Context: string(f.Context()),
+					Source: *source}
+				switch kind {
+				case ids.Node:
+					a.Node = id.String()
+				case ids.Connection:
+					a.Connection = id.String()
+				default:
+					a.Output = id.String()
+				}
+				add = append(add, a)
+			case row.Source != *source:
+				change = append(change, set{ID: ids.UUID(row.ID.Bytes).String(), Source: *source})
+			}
+		}
+	}
+	if len(removed) > 0 {
+		if err := q.DeleteExpressions(ctx, queries.DeleteExpressionsParams{WorkspaceID: ws, ProjectID: project,
+			Ids: removed}); err != nil {
+			return fmt.Errorf("expression: delete the expressions of the %ss: %w", kind, err)
+		}
+	}
+	if len(add) == 0 && len(change) == 0 {
+		return nil
+	}
+	if err := leave(tx); err != nil {
+		return err
+	}
+	if len(add) > 0 {
+		data, err := json.Marshal(add)
+		if err != nil {
+			return fmt.Errorf("expression: encode the sources of the %ss: %w", kind, err)
+		}
+		if err := q.InsertExpressions(ctx, queries.InsertExpressionsParams{WorkspaceID: ws, ProjectID: project,
+			Rows: data}); err != nil {
+			return fmt.Errorf("expression: add the expressions of the %ss: %w", kind, err)
+		}
+	}
+	if len(change) > 0 {
+		data, err := json.Marshal(change)
+		if err != nil {
+			return fmt.Errorf("expression: encode the sources of the %ss: %w", kind, err)
+		}
+		if _, err := q.SetExpressionSources(ctx, queries.SetExpressionSourcesParams{WorkspaceID: ws,
+			ProjectID: project, Rows: data}); err != nil {
+			return fmt.Errorf("expression: write the sources of the %ss: %w", kind, err)
+		}
+	}
+	return nil
+}

@@ -85,6 +85,8 @@ Ve skoku se tok nikdy nezastaví: hned pokračuje v jeho cíli. Tok končí v ko
 
 Publikování promění koncept projektu ve **vydání**: snímek celého projektu s verzí, poznámkou a zprávou z kontroly, který se nikdy nemění. Soubory vydání jsou publikovaný formát pro hry, který popisují [schémata JSON](/docs/reference/schemas): manifest, soubory projektu s jeho nastavením, proměnnými, typy komponent a komponentami a soubor každé tabule. Hra dodává vydání, takže autoři mohou psát dál, zatímco hra zůstává u verze, se kterou byla otestována.
 
+Vlastník nebo správce projektu může koncept vrátit k některému vydání: **Obnovit** u připraveného vydání v části *Vydání* obě podoby porovná a vypíše, co by se v konceptu změnilo. Nic se nezmění, dokud to nepotvrdíte tlačítkem **Obnovit koncept**, a pokud mezitím koncept někdo změnil, Storycreep porovnání zopakuje a zeptá se znovu. Obnovený koncept obsahuje tabule, uzly, spojení, proměnné a komponenty vydání a to, co vydání nemá, se přesune do koše projektu. Co žádné vydání neobsahuje, zůstane, jak je: složky, barvy, velikosti a popisy tabulí a komponent, a také název projektu. Zůstanou i komentáře, rámce a poznámky, jen ty, které patří k něčemu, co se přesune do koše, se tam přesunou také. **Zpět** vrátí celé obnovení jedním krokem, dokud někdo jiný nezmění něco z toho, co obnovení změnilo.
+
 ## Jak velký projekt může být
 
 Storycreep je testován až do 10 000 uzlů a 100 tabulí na projekt a 2 000 uzlů na tabuli: referenční projekty, které generují jeho testy a benchmarky, mají tyto velikosti. Je to to, co se testuje, ne limity: větší projekt funguje, jen ho plátno tabule vykresluje pomaleji.

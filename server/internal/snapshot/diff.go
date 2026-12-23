@@ -75,34 +75,58 @@ func (s *Service) Diff(ctx context.Context, actor commands.Actor, projectID, fro
 // errors, of from.
 func (s *Service) DiffDraft(ctx context.Context, actor commands.Actor, projectID, from ids.UUID, limit int) (
 	*diff.Diff, error) {
+	f, draft, err := s.sideAndDraft(ctx, actor, projectID, from)
+	if err != nil {
+		return nil, err
+	}
+	return compareSides(f, draft, false, limit)
+}
+
+// DiffFromDraft returns the entity-level diff of the project's draft as it is
+// now into the snapshot to of the project projectID, which is what restoring
+// the draft from that snapshot changes (PRD FR-SNAP-05 AC1, package
+// restoration), whose confirmation names the draft that the diff is from by
+// its content hash. It is DiffDraft's diff the other way around, with its
+// needs and its errors, of to.
+func (s *Service) DiffFromDraft(ctx context.Context, actor commands.Actor, projectID, to ids.UUID, limit int) (
+	*diff.Diff, error) {
+	t, draft, err := s.sideAndDraft(ctx, actor, projectID, to)
+	if err != nil {
+		return nil, err
+	}
+	return compareSides(draft, t, false, limit)
+}
+
+// sideAndDraft returns the sides of a diff of the snapshot id of the project
+// projectID and of the project's draft, as DiffDraft says.
+func (s *Service) sideAndDraft(ctx context.Context, actor commands.Actor, projectID, id ids.UUID) (snap, draft diffSide,
+	err error) {
 	if !actor.Token.Allows(scope.ProjectRead) {
 		denied := &scope.InsufficientError{Scope: scope.ProjectRead}
 		// The refusal belongs to the token's workspace, and changes nothing
 		// else, so its transaction commits.
 		if err := s.db.InTx(ctx, database.Scope{WorkspaceID: actor.Token.WorkspaceID, UserID: actor.UserID},
 			func(tx pgx.Tx) error { return commands.DenyToken(ctx, tx, actor, denied) }); err != nil {
-			return nil, err
+			return snap, draft, err
 		}
-		return nil, denied
+		return snap, draft, denied
 	}
-	var f diffSide
-	var draft *serializer.Draft
-	err := s.projects.ReadSnapshot(ctx, s.db, actor, projectID, func(tx pgx.Tx, ws ids.UUID) error {
-		if err := f.read(ctx, tx, ws, projectID, from); err != nil {
+	var loaded *serializer.Draft
+	if err := s.projects.ReadSnapshot(ctx, s.db, actor, projectID, func(tx pgx.Tx, ws ids.UUID) error {
+		if err := snap.read(ctx, tx, ws, projectID, id); err != nil {
 			return err
 		}
 		var err error
-		draft, err = serializer.Load(ctx, tx, ws, projectID)
+		loaded, err = serializer.Load(ctx, tx, ws, projectID)
 		return err
-	})
-	if err != nil {
-		return nil, err
+	}); err != nil {
+		return snap, draft, err
 	}
-	built, err := serializeDraft(draft)
+	built, err := serializeDraft(loaded)
 	if err != nil {
-		return nil, err
+		return snap, draft, err
 	}
-	return compareSides(f, diffSide{files: built.Files, schema: int(built.Manifest.SchemaVersion)}, false, limit)
+	return snap, diffSide{files: built.Files, schema: int(built.Manifest.SchemaVersion)}, nil
 }
 
 // diffSide is a side of a diff: its files, at the version of the published

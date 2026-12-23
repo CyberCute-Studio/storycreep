@@ -16,6 +16,7 @@ import type {
 import { formatNumber } from "@storycreep/shared/i18n";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
+import { changesOf } from "./queries";
 
 /** The kinds of entity, in the order that the summary lists them. */
 const kinds = [
@@ -116,13 +117,7 @@ function valueText(t: TFunction, value: unknown): string {
 
 export function DiffView({ diff }: { diff: Diff }) {
   const { t } = useTranslation();
-  const { project, summary } = diff;
-  const total =
-    summary.added +
-    summary.removed +
-    summary.modified +
-    summary.moved +
-    summary.cosmetic;
+  const { project } = diff;
   const lists = [
     ["variables", t("releases.diff.variables"), project.variables],
     [
@@ -136,7 +131,7 @@ export function DiffView({ diff }: { diff: Diff }) {
   return (
     <div className="space-y-6">
       <Summary diff={diff} />
-      {total === 0 && <p>{t("releases.diff.none")}</p>}
+      {changesOf(diff) === 0 && <p>{t("releases.diff.none")}</p>}
       {diff.truncated && (
         <p className="rounded-md border border-border bg-surface px-4 py-3">
           {t("releases.diff.truncated")}

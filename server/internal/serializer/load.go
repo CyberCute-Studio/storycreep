@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
@@ -24,7 +23,7 @@ import (
 // returns an error that wraps pgx.ErrNoRows if the workspace has no such
 // project, or the project is in its workspace's trash, whose content nothing
 // that reads it finds.
-func Load(ctx context.Context, tx pgx.Tx, ws, projectID ids.UUID) (*Draft, error) {
+func Load(ctx context.Context, tx queries.DBTX, ws, projectID ids.UUID) (*Draft, error) {
 	q := queries.New(tx)
 	w, p := pgUUID(ws), pgUUID(projectID)
 	proj, err := q.SerializerProject(ctx, queries.SerializerProjectParams{WorkspaceID: w, ID: p})

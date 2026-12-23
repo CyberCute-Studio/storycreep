@@ -4484,6 +4484,12 @@
             "$ref": "#/components/schemas/ConnectionUpdateCommand"
           },
           {
+            "$ref": "#/components/schemas/DraftRestoreCommand"
+          },
+          {
+            "$ref": "#/components/schemas/DraftRevertCommand"
+          },
+          {
             "$ref": "#/components/schemas/FolderCreateCommand"
           },
           {
@@ -7455,7 +7461,7 @@
         "additionalProperties": false,
         "properties": {
           "from": {
-            "description": "The ID of the snapshot that the diff is from, a ready one of the project's, as the release that a game has pinned, whether or not it is the newest (PRD FR-SYNC-02 AC1)",
+            "description": "The ID of the snapshot that the diff is from, a ready one of the project's, as the release that a game has pinned, whether or not it is the newest (PRD FR-SYNC-02 AC1), or draft, as written, in lower case, for the project's draft as it is now, whose diff into a snapshot is what restoring the draft from the snapshot changes, which keeps the project's name and slug all the same (FR-SNAP-05 AC1), and which an API token needs project:read for",
             "type": "string"
           },
           "limit": {
@@ -7466,7 +7472,7 @@
             "type": "integer"
           },
           "to": {
-            "description": "The ID of the snapshot that the diff is into, a ready one of the project's, or draft, as written, in lower case, for the project's draft as it is now, which an API token needs project:read for",
+            "description": "The ID of the snapshot that the diff is into, a ready one of the project's, or draft, as written, in lower case, for the project's draft as it is now, which an API token needs project:read for. Only one of from and to is draft.",
             "type": "string"
           }
         },
@@ -7546,6 +7552,123 @@
           "modified",
           "moved",
           "removed"
+        ],
+        "type": "object"
+      },
+      "DraftRestoreCommand": {
+        "additionalProperties": false,
+        "description": "A command of the type draft.restore.",
+        "properties": {
+          "command_id": {
+            "description": "The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "expected_rev": {
+            "additionalProperties": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "description": "The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision.",
+            "type": "object"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/DraftRestorePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "type": {
+            "description": "The command's type.",
+            "enum": [
+              "draft.restore"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "type",
+          "payload"
+        ],
+        "type": "object"
+      },
+      "DraftRestorePayload": {
+        "additionalProperties": false,
+        "description": "The payload of a command of the type draft.restore.",
+        "properties": {
+          "draft_hash": {
+            "description": "The content hash of the draft that the confirmed diff was from, its from.contentHash, of POST /api/v1/projects/{project_id}/diff from draft into the snapshot: the command is answered with 409 draft_changed if the draft's content has another by now, so that nothing is replaced that the user was not shown (PRD FR-SNAP-05 AC1), but for what the draft's files stand in for, which the diff does not list: an expression that does not compile, and a reference to something in the trash",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "snapshot_id": {
+            "description": "The ID of the snapshot whose content replaces the draft's, but for the project's name and slug, which stay as they are: a ready one of the project's. One that is building or failed is answered with 409 snapshot_not_ready, one of a newer version of the published format that the server's cannot express with 409 schema_unrepresentable, and one that holds what the draft may not, as an imported one may, with 422 validation_failed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshot_id",
+          "draft_hash"
+        ],
+        "type": "object"
+      },
+      "DraftRevertCommand": {
+        "additionalProperties": false,
+        "description": "A command of the type draft.revert.",
+        "properties": {
+          "command_id": {
+            "description": "The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "expected_rev": {
+            "additionalProperties": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "description": "The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision.",
+            "type": "object"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/DraftRevertPayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "type": {
+            "description": "The command's type.",
+            "enum": [
+              "draft.revert"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "type",
+          "payload"
+        ],
+        "type": "object"
+      },
+      "DraftRevertPayload": {
+        "additionalProperties": false,
+        "description": "The payload of a command of the type draft.revert.",
+        "properties": {
+          "command_id": {
+            "description": "The command_id of the draft.restore, or of the draft.revert, to undo, as the undo of its batch gives it. It can be undone for as long as the operation log keeps it, unless the trash was purged of something that it changed, or another entity has a key or a slug that the undo would give back, or a branch would be left with two elses, or with an else and no conditional output: it is answered then with 409 slug_taken or key_taken for a slug or a key, and with 422 validation_failed for the others, unless a revision that it expects says so first.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id"
         ],
         "type": "object"
       },
@@ -27063,7 +27186,7 @@
     },
     "/api/v1/projects/{project_id}/diff": {
       "post": {
-        "description": "Returns the entity-level diff of the project's snapshot from into its snapshot to, or into its draft as it is now, read as of one moment, for to draft, as the draft's export writes it, with what it stands in for of what no release may hold (PRD §7.8), as a draft pull brings it in (PRD FR-SNAP-04, FR-SYNC-02, §7.4): the variables, component types, attribute definitions, components, boards, nodes, branch outputs, and connections that only to has, added, or only from has, removed; those that both have whose fields differ, modified, each changed field with its value on either side, a rich text's as its plain text with a word-level diff, and an expression's as its source with whether what it names changed, a node whose position alone changed being cosmetic; and the nodes and connections that the two have on different boards, moved, with both boards. The changes of what boards hold are grouped by board, and the summary counts every change of each kind. Both sides are compared at the version of the published game format that the server writes, as its schemaVersion says, and the Godot addon, which computes the same diff of the files that it holds, follows schema/diff-corpus. Either snapshot may be any of the project's that is ready, the newest or an older one, in either order (PRD FR-SYNC-02 AC1); one that is building or failed, which has no files, is answered with 409 snapshot_not_ready, whose details.status says which, of the first of from and to that is not ready. The answer is sized for display: it lists at most limit changes, 1,000 unless the request asks for up to 5,000, and at most 8 MiB of them, in its order, the project's variables, component types, attribute definitions, and components first and then each board's changes, and leaves out every change after the first that does not fit, which truncated, the project's omitted, and each board's omitted count, while the summary still counts every change (PRD FR-SYNC-02 AC2). The draft is not a release, so an API token needs project:read for a diff into it, and one that holds snapshot:read alone is answered with 403 insufficient_scope. A snapshot stored at a newer version of the format than the server writes, as only a server that reads both versions holds, whose content the server's version cannot express, is answered with 409 schema_unrepresentable, whose details.schema is the server's version and details.constructs lists each value that it cannot express (PRD §6.4). A from, or a to other than draft, that is not a snapshot's ID, as one that does not decode, the ID of another kind of entity, or draft in another case, is answered with 400 invalid_id. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). A snapshot that the project does not have is answered with 404 not_found. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope snapshot:read, or a scope that implies it, as Authorization: Bearer \u003ctoken\u003e; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. It is a POST, so a request made with the session cookie also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed; a request made with a token needs none. Requests that change something share a rate limit of 600 a minute for each IP address, 300 for each account, and 300 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.",
+        "description": "Returns the entity-level diff of the project's snapshot from into its snapshot to, either of which may be its draft as it is now instead, draft, read as of one moment, as the draft's export writes it, with what it stands in for of what no release may hold (PRD §7.8), as a draft pull brings it in (PRD FR-SNAP-04, FR-SYNC-02, §7.4): from a snapshot into the draft is what changed since the release, and from the draft into a snapshot what a draft.restore of the snapshot changes, whose draft_hash is the answer's from.contentHash (FR-SNAP-05 AC1), but that it keeps the project's name and slug, and leaves out an image that the project does not have, though the diff lists them. It lists the variables, component types, attribute definitions, components, boards, nodes, branch outputs, and connections that only to has, added, or only from has, removed; those that both have whose fields differ, modified, each changed field with its value on either side, a rich text's as its plain text with a word-level diff, and an expression's as its source with whether what it names changed, a node whose position alone changed being cosmetic; and the nodes and connections that the two have on different boards, moved, with both boards. The changes of what boards hold are grouped by board, and the summary counts every change of each kind. Both sides are compared at the version of the published game format that the server writes, as its schemaVersion says, and the Godot addon, which computes the same diff of the files that it holds, follows schema/diff-corpus. Either snapshot may be any of the project's that is ready, the newest or an older one, in either order (PRD FR-SYNC-02 AC1); one that is building or failed, which has no files, is answered with 409 snapshot_not_ready, whose details.status says which, of the first of from and to that is not ready. The answer is sized for display: it lists at most limit changes, 1,000 unless the request asks for up to 5,000, and at most 8 MiB of them, in its order, the project's variables, component types, attribute definitions, and components first and then each board's changes, and leaves out every change after the first that does not fit, which truncated, the project's omitted, and each board's omitted count, while the summary still counts every change (PRD FR-SYNC-02 AC2). The draft is not a release, so an API token needs project:read for a diff of it, and one that holds snapshot:read alone is answered with 403 insufficient_scope. A snapshot stored at a newer version of the format than the server writes, as only a server that reads both versions holds, whose content the server's version cannot express, is answered with 409 schema_unrepresentable, whose details.schema is the server's version and details.constructs lists each value that it cannot express (PRD §6.4). A from or a to other than draft that is not a snapshot's ID, as one that does not decode, the ID of another kind of entity, or draft in another case, is answered with 400 invalid_id, and so is draft as both. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). A snapshot that the project does not have is answered with 404 not_found. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope snapshot:read, or a scope that implies it, as Authorization: Bearer \u003ctoken\u003e; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. It is a POST, so a request made with the session cookie also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed; a request made with a token needs none. Requests that change something share a rate limit of 600 a minute for each IP address, 300 for each account, and 300 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.",
         "operationId": "diffSnapshots",
         "parameters": [
           {

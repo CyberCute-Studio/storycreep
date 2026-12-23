@@ -40,6 +40,9 @@ type Tx struct {
 	roles     map[authz.Scope]role.Role
 	project   ids.UUID
 	workspace ids.UUID
+	// command is the ID of the command whose inverse the pipeline computes,
+	// or that it applies (CommandID).
+	command ids.UUID
 	// current is the command that the pipeline applies, or nil outside a
 	// command's Apply, as while it reads the revisions or computes an
 	// inverse, which only read, so that only Apply reports changes.
@@ -163,6 +166,15 @@ func (t *Tx) Role(s authz.Scope) role.Role {
 // Actor returns who applies the batch.
 func (t *Tx) Actor() Actor {
 	return t.actor
+}
+
+// CommandID returns the ID of the command whose Inverse or Apply calls it, by
+// which the project's applied commands name it (Command.ID), so that a
+// command that keeps what it replaced in a table of its own, as a restoration
+// of the draft does, whose inverse could not hold it, keeps it under its ID,
+// and its inverse names it by that ID.
+func (t *Tx) CommandID() ids.UUID {
+	return t.command
 }
 
 // ProjectID returns the project that the batch is applied to.

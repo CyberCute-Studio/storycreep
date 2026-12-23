@@ -11,10 +11,12 @@ import {
   releaseContentQuery,
   releaseQuery,
   releaseReportQuery,
+  restoresDraft,
 } from "../releases/queries";
 import {
   DownloadButton,
   ReleaseFacts,
+  RestoreLink,
   StatusLabel,
 } from "../releases/ReleaseItem";
 import { ReleaseView } from "../releases/ReleaseView";
@@ -59,7 +61,8 @@ export const Route = createFileRoute(
 
 // A release, read-only (PRD FR-SNAP-02 AC2, plan note N88): its metadata, its
 // content, as its files hold it, its stored validation report (FR-DEP-04
-// AC2), and its zip. The page shows nothing that changes the project, and
+// AC2), its zip, and a link to the page that restores the draft from it
+// (FR-SNAP-05). The page shows nothing that changes the project, and
 // says that it owns the project's undo and redo, while showing none, so
 // that the layout shows no control and registers no key that would send a
 // command from it.
@@ -104,6 +107,9 @@ function Release() {
       {release.status === "ready" && (
         <div className="flex flex-wrap gap-2">
           <DownloadButton projectId={projectId} release={release} />
+          {restoresDraft(project) && (
+            <RestoreLink projectId={projectId} release={release} />
+          )}
         </div>
       )}
       {release.status === "ready" && content.isPending && (

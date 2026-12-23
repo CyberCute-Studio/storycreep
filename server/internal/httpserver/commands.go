@@ -20,8 +20,11 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/ident"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/node"
+	"github.com/CyberCute-Studio/storycreep/server/internal/restoration"
+	"github.com/CyberCute-Studio/storycreep/server/internal/schemaversion"
 	"github.com/CyberCute-Studio/storycreep/server/internal/scope"
 	"github.com/CyberCute-Studio/storycreep/server/internal/slug"
+	"github.com/CyberCute-Studio/storycreep/server/internal/snapshot"
 )
 
 // conflictBody is an entity of the details of an answer of
@@ -618,13 +621,21 @@ func pipelineError(err error) error {
 // details.counts, and the first of them as details.usages, for a variable or
 // a component to delete that sites use, which the command does not force,
 // 403 insufficient_role for a deletion that forces it, which the actor's
-// role may not, and 422 validation_failed
-// for any other value that the project's state does not take, as an ID of a
-// board that the project does not have, each with the field's problem in
-// details.errors, and with undo_too_large as details.reason for a command
-// whose inverse would take the batch's undo past the pipeline's bounds
-// (commands.ErrUndoTooLarge), so that a client tells an undo that it sends in
-// smaller batches from one that would be refused however it is sent.
+// role may not, 403 author_required for a change of another user's comment
+// that only its author may make, 422 mention_no_access for a mention of a
+// user who cannot read the project, 409 draft_changed for a restoration of a
+// draft that has changed since the diff that was confirmed, 409
+// snapshot_not_ready, with the snapshot's status as details.status, and 409
+// schema_unrepresentable, with the version and what it cannot express as
+// details.schema and details.constructs, for a snapshot to restore the draft
+// from that has no files, or that the server's version of the published
+// format cannot express, and 422 validation_failed for any other value that
+// the project's state does not take, as an ID of a board that the project
+// does not have, each with the field's problem in details.errors, and with
+// undo_too_large as details.reason for a command whose inverse would take the
+// batch's undo past the pipeline's bounds (commands.ErrUndoTooLarge), so that
+// a client tells an undo that it sends in smaller batches from one that would
+// be refused however it is sent.
 func refusalError(r *commands.RefusedError, loc string) *api.Error {
 	problems := []api.Problem{{Location: loc, Message: r.Message}}
 	var invalid *slug.Error
@@ -632,6 +643,8 @@ func refusalError(r *commands.RefusedError, loc string) *api.Error {
 	var referenced *board.ReferencedError
 	var connected *node.ConnectedError
 	var inUse *dependency.InUseError
+	var notReady *snapshot.NotReadyError
+	var unrepresentable *schemaversion.UnrepresentableError
 	switch {
 	case errors.Is(r.Reason, commands.ErrUndoTooLarge):
 		return &api.Error{Code: api.CodeValidationFailed, Details: map[string]any{"reason": undoTooLarge,
@@ -663,6 +676,14 @@ func refusalError(r *commands.RefusedError, loc string) *api.Error {
 		}
 		return &api.Error{Code: code, Details: map[string]any{"errors": problems, "usages": inUse.Usages,
 			"usage_count": inUse.Count, "counts": inUse.Counts}}
+	case errors.Is(r.Reason, restoration.ErrDraftChanged):
+		return &api.Error{Code: api.CodeDraftChanged, Details: map[string]any{"errors": problems}}
+	case errors.As(r.Reason, &notReady):
+		return &api.Error{Code: api.CodeSnapshotNotReady, Details: map[string]any{"status": notReady.Status,
+			"errors": problems}}
+	case errors.As(r.Reason, &unrepresentable):
+		return &api.Error{Code: api.CodeSchemaUnrepresentable, Details: map[string]any{"schema": unrepresentable.To,
+			"constructs": unrepresentableConstructs(unrepresentable), "errors": problems}}
 	case errors.Is(r.Reason, commands.ErrInsufficientRole):
 		return &api.Error{Code: api.CodeInsufficientRole, Details: map[string]any{"errors": problems}}
 	case errors.Is(r.Reason, comment.ErrNotAuthor):

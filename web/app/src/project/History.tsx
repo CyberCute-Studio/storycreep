@@ -15,6 +15,7 @@
 // change that the server already has waits for the connection, and for the
 // queue to be sent, which the controls say (plan note N98).
 
+import { ApiError } from "@storycreep/shared/api";
 import { useMutation } from "@tanstack/react-query";
 import {
   createContext,
@@ -217,7 +218,34 @@ export function HistoryButtons({ history }: { history: HistoryOf }) {
   );
 }
 
-/** What became of the last undo or redo, as a status, or why it was refused. */
+/**
+ * Reports whether error is the server's refusal of the undo, or the redo, of
+ * a restoration of the draft (draft.revert, PRD FR-SNAP-05) for what became
+ * of the draft since, or of what the restoration replaced: a refusal at the
+ * command that it names, which no other command does.
+ */
+function restorationStays(error: Error | null): boolean {
+  const errors =
+    error instanceof ApiError && error.error?.code === "validation_failed"
+      ? error.error.details?.errors
+      : undefined;
+  return (
+    Array.isArray(errors) &&
+    errors.some(
+      (problem) =>
+        typeof problem?.location === "string" &&
+        problem.location.endsWith(".payload.command_id"),
+    )
+  );
+}
+
+/**
+ * What became of the last undo or redo, as a status, or why it was refused:
+ * a slug or a key that it would give back, and that something else has by
+ * then, in words of its own, as the user chose neither, and the server names
+ * what has it by its ID; and so too what keeps a restoration of the draft
+ * from being undone (restorationStays).
+ */
 export function HistoryStatus({
   history,
   alertClassName,
@@ -228,7 +256,14 @@ export function HistoryStatus({
 }) {
   const { t } = useTranslation();
   const { done, step } = history;
-  const reason = refusalOf(step.error, t)?.message ?? "";
+  const reason =
+    refusalOf(step.error, t, undefined, {
+      slug_taken: t("history.slug_taken"),
+      key_taken: t("history.key_taken"),
+      ...(restorationStays(step.error) && {
+        validation_failed: t("history.restoration_stays"),
+      }),
+    })?.message ?? "";
   const waits = waitsFor(history, "undo") ?? waitsFor(history, "redo");
   return (
     <>

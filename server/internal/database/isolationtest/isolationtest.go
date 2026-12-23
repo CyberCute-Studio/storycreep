@@ -145,6 +145,13 @@ var Tables = []Table{
 			"VALUES ($1, $2, 'node', $3, 1, 1, now(), $4, 1, 1, now(), $4)",
 			[]any{w.ID, w.Rows["project"], id, w.UserID}}, nil
 	}},
+	{Name: "draft_restoration", ID: "entity_id", Insert: func(_ context.Context, _ Querier, w *Workspace) (Statement,
+		error) {
+		// What a restoration of the draft replaced, of an entity of its own.
+		id := ids.New()
+		return Statement{id, "INSERT INTO draft_restoration (workspace_id, project_id, command_id, entity_kind, " +
+			"entity_id, content) VALUES ($1, $2, $3, 'node', $4, '{}')", []any{w.ID, w.Rows["project"], ids.New(), id}}, nil
+	}},
 	{Name: "applied_command", ID: "command_id", Insert: func(_ context.Context, _ Querier, w *Workspace) (Statement,
 		error) {
 		id := ids.New()

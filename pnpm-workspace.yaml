@@ -7,3 +7,8 @@ overrides:
   # (GHSA-3g3m-2fjr-6pw4, GHSA-g3hv-75wg-m249). glob 14 keeps the globSync
   # that it calls, with the same options, and needs a minimatch without them.
   workbox-build>glob: 14.0.6
+  # svgo, which Astro brings for an optimizer of SVGs that the site does not
+  # turn on, asks for css-select 6, whose domutils has advisories
+  # (GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr). css-select 7 keeps the three
+  # functions that it calls, and needs a domutils without them.
+  svgo>css-select: 7.0.0
