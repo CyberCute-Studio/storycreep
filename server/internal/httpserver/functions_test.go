@@ -28,6 +28,20 @@ func (f *rolesFixture) declaring(t *testing.T) string {
 	return p
 }
 
+// functionsOf returns the host functions that the project of the ID declares,
+// as the API shows them to si.
+func functionsOf(t *testing.T, s *server, si signedIn, id string) []project.HostFunction {
+	t.Helper()
+	var body struct {
+		Functions []project.HostFunction `json:"functions"`
+	}
+	res := call(s.main, http.MethodGet, projectPath(id), nil, si.header(false))
+	if res.status != http.StatusOK || json.Unmarshal(res.body, &body) != nil {
+		t.Fatalf("read the project: %d %s", res.status, res.body)
+	}
+	return body.Functions
+}
+
 // TestHostFunctions checks how the API shows the host functions that a project
 // declares, in the project's own answer, sorted by name, and with none no
 // field of them; and how it answers a command that would declare one that no
@@ -43,14 +57,7 @@ func TestHostFunctions(t *testing.T) {
 	p := createProject(t, s.main, owner, ws, "Harbour")
 	functions := func() []project.HostFunction {
 		t.Helper()
-		var body struct {
-			Functions []project.HostFunction `json:"functions"`
-		}
-		res := call(s.main, http.MethodGet, projectPath(p.ID), nil, owner.header(false))
-		if res.status != http.StatusOK || json.Unmarshal(res.body, &body) != nil {
-			t.Fatalf("read the project: %d %s", res.status, res.body)
-		}
-		return body.Functions
+		return functionsOf(t, s, owner, p.ID)
 	}
 	same := func(got []project.HostFunction, want ...project.HostFunction) bool {
 		return project.SameFunctions(got, want)

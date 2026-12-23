@@ -469,7 +469,8 @@ func applyDraft(ctx context.Context, t *commands.Tx, c *archived) error {
 		}
 	}
 	for _, f := range c.project.Functions {
-		g := project.HostFunction{Name: f.Name, Returns: f.Returns, Pure: f.Pure, Description: f.Description}
+		g := project.HostFunction{Name: f.Name, Parameters: []project.HostFunctionParameter{}, Returns: f.Returns,
+			Pure: f.Pure, Description: f.Description}
 		for _, x := range f.Parameters {
 			g.Parameters = append(g.Parameters, project.HostFunctionParameter(x))
 		}

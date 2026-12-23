@@ -25,6 +25,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/maintenance"
 	"github.com/CyberCute-Studio/storycreep/server/internal/playstate"
+	"github.com/CyberCute-Studio/storycreep/server/internal/project"
 	"github.com/CyberCute-Studio/storycreep/server/internal/published"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ratelimit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/schemaversion"
@@ -764,8 +765,9 @@ func TestImportOfARelease(t *testing.T) {
 
 // TestImportCompilesHostCalls checks that an expression of an imported project
 // that calls a host function which the archive's project declares compiles, as
-// it did in the project that was exported; and that an archive of a project
-// that declares none holds no field of them, nor of a play state's values of
+// it did in the project that was exported, and that the imported project
+// declares the same functions, one without parameters among them; and that an
+// archive of a project that declares none holds no field of them, nor of a play state's values of
 // them, which a server of before a project declared any would refuse
 // (authoring.Project.Functions).
 //
@@ -774,8 +776,12 @@ func TestImportCompilesHostCalls(t *testing.T) {
 	t.Parallel()
 	f := newAuthoringFixture(t)
 	openMaintenance(t, f.s, f.d)
-	sendBatch(t, f.s.main, f.owner, f.project, wireCommand{Type: "node.update", Payload: map[string]any{"id": f.node,
-		"on_enter": `give_item("coin", 2)`}})
+	level := project.HostFunction{Name: "player_level", Parameters: []project.HostFunctionParameter{}, Returns: "int",
+		Pure: true}
+	sendBatch(t, f.s.main, f.owner, f.project,
+		wireCommand{Type: "project.add_function", Payload: map[string]any{"function": level}},
+		wireCommand{Type: "node.update", Payload: map[string]any{"id": f.node,
+			"on_enter": `give_item("coin", player_level())`}})
 	files := exportedArchive(t, f)
 	got := mustImport(t, f.s, f.owner, f.ws, zipOf(t, files), "")
 	var compiled, uncompiled int
@@ -789,8 +795,14 @@ func TestImportCompilesHostCalls(t *testing.T) {
 			"want 1 and none", compiled, uncompiled)
 	}
 
+	if fs := functionsOf(t, f.s, f.owner, got.ProjectID); !project.SameFunctions(fs,
+		[]project.HostFunction{giveItem, hasItem, level}) {
+		t.Errorf("the imported project declares %+v, want give_item, has_item, and player_level", fs)
+	}
+
 	sendBatch(t, f.s.main, f.owner, f.project,
 		wireCommand{Type: "node.update", Payload: map[string]any{"id": f.node, "on_enter": ""}},
+		wireCommand{Type: "project.delete_function", Payload: map[string]any{"name": "player_level"}},
 		wireCommand{Type: "project.delete_function", Payload: map[string]any{"name": "has_item"}},
 		wireCommand{Type: "project.delete_function", Payload: map[string]any{"name": "give_item"}},
 		wireCommand{Type: "play_state.set_state", Payload: map[string]any{"id": f.playState,
