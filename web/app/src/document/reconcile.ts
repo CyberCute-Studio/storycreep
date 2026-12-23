@@ -27,7 +27,13 @@ import type {
   Node,
 } from "@storycreep/shared/api";
 import { compareChildren } from "../project/orderkey";
-import { type AnyCommand, applyCommands, canonical, inOrder } from "./apply";
+import {
+  type AnyCommand,
+  applyCommands,
+  canonical,
+  expectedOf,
+  inOrder,
+} from "./apply";
 import {
   type Doc,
   Draft,
@@ -361,16 +367,41 @@ function passedOver(
 }
 
 /**
+ * Returns the revision that the server had of the entity of id as a batch
+ * applied, which left it at left: the one that the batch expected of it, as
+ * expected gives those, or, of one that it changed without expecting it, the
+ * one before left. A batch may have changed such an entity more than once,
+ * from an earlier revision, which its answer does not tell from another
+ * session's change before it.
+ */
+function appliedOver(
+  id: string,
+  left: number,
+  expected: ReadonlyMap<string, number>,
+): number {
+  return expected.get(id) ?? left - 1;
+}
+
+/**
  * Applies op to doc, which must be as of the seq before op's, and returns the
  * document as of op's seq, with what it leaves to read from the server. held
  * is what doc holds of each entity that op's revisions name, as entitiesOf
  * finds it, which a caller that has found it already passes, rather than it
- * be found again.
+ * be found again. unread holds the entities that operations before op
+ * changed and that have yet to be read for it: one that doc has as of before
+ * the revision that op applied over (appliedOver) stays as doc has it until
+ * it is read, op's change of it too, as doc does not have what changed in
+ * between, which would else show as it was at op's revision, and the next
+ * batch write over it unasked. own says that op is of a batch of the page's
+ * own, whose change of such an entity shows all the same, at the revision
+ * that doc has, as it did before op came (applyPending).
  */
 export function applyOperation(
   doc: Doc,
   op: Operation,
   held?: ReadonlyMap<string, Revised | undefined>,
+  unread: Changed = new Set(),
+  own = false,
 ): Reconciled {
   const revs = new Map<string, number>();
   for (const r of op.revisions) {
@@ -385,6 +416,7 @@ export function applyOperation(
   const out = new Writer(applied, op.time);
   const toRead = new Set<string>();
   const reread = new Set(draft.rereads);
+  const expected = expectedOf(op.commands);
   for (const id of ownersFirst(draft.changes.keys())) {
     const change = draft.changes.get(id) as { sure: boolean };
     const rev = revs.get(id);
@@ -404,6 +436,16 @@ export function applyOperation(
       } else {
         toRead.add(id);
       }
+      continue;
+    }
+    const was = held.get(id);
+    if (
+      was !== undefined &&
+      unread.has(id) &&
+      was.rev < appliedOver(id, rev, expected)
+    ) {
+      out.set(id, own ? { ...now, rev: was.rev } : was);
+      toRead.add(id);
       continue;
     }
     // What the appliers were not sure of is the server's at the operation's
@@ -451,14 +493,20 @@ export function applyOperation(
  * page's user, where the page knows it, and, once the server has answered
  * that it applied it, gives what the appliers changed the revisions of the
  * answer, so that the next command expects them, as the operation's do once
- * it applies (applyOperation). What doc has as of the answer already, or
- * later, as a refusal of a later batch gave it, stays as doc has it, as the
- * operation leaves it too: the batch's change over it would show, at that
- * revision, or at the answer's, what another session has changed since, and
- * have the next change written over that unasked. An answer of
- * already_applied gives the revisions that the entities have now, which
- * tells the same of what doc has as of them, but not what the batch left,
- * whose revisions it then does not give. A document of before a database
+ * it applies (applyOperation). The answer may come before the operations
+ * before the batch's, so what the batch changed of an entity that doc has as
+ * of before the revision that the batch applied over (appliedOver) shows at
+ * the revision that doc has: what another session changed in between, which
+ * doc does not show, is then what the next command is refused for, and
+ * compared with, or sent again past, rather than written over unasked, as no
+ * queued batch is moved past it either (moveQueued). What doc has as of the
+ * answer already, or later, as a refusal of a later batch gave it, stays as
+ * doc has it, as the operation leaves it too: the batch's change over it
+ * would show, at that revision, or at the answer's, what another session has
+ * changed since, and have the next change written over that unasked. An
+ * answer of already_applied gives the revisions that the entities have now,
+ * which tells the same of what doc has as of them, but not what the batch
+ * left, whose revisions it then does not give. A document of before a database
  * restored from a backup has nothing as of an answer that came since,
  * whatever its revisions (Doc.outdated).
  */
@@ -480,6 +528,7 @@ export function applyPending(
   applyCommands(draft, commands);
   const applied = draft.finish(doc.seq);
   const out = new Writer(applied, time);
+  const expected = expectedOf(commands);
   const entities = entitiesOf(applied, revs.keys());
   for (const id of ownersFirst(revs.keys())) {
     if (!draft.changes.has(id)) {
@@ -491,7 +540,13 @@ export function applyPending(
     if (passed.has(id)) {
       out.set(id, held.get(id));
     } else if (entity !== undefined && answer?.status === "applied") {
-      out.set(id, { ...entity, rev: revs.get(id) as number });
+      const left = revs.get(id) as number;
+      const was = held.get(id)?.rev;
+      const behind =
+        was !== undefined &&
+        doc.outdated !== true &&
+        was < appliedOver(id, left, expected);
+      out.set(id, { ...entity, rev: behind ? was : left });
     } else {
       out.set(id, entity);
     }
