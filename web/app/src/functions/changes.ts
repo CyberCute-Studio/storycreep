@@ -27,23 +27,31 @@ export interface Merged {
   overlaps: Overlap["fields"];
 }
 
-/** Returns mine, what the user made of the function that was, over the function as it is now. */
+/**
+ * Returns mine, what the user made of the function that was, over the
+ * function as it is now. tried are what the user saved of it before, each
+ * without an answer, so that it may have applied: a field that they have since
+ * put back is one that they changed all the same, and one that the project
+ * has as they once saved it was changed by nobody else.
+ */
 export function mergeFunction(
   was: HostFunction,
   mine: HostFunction,
   now: HostFunction,
+  tried: readonly HostFunction[] = [],
 ): Merged {
+  const own = [was, ...tried];
   const merged: Partial<Record<keyof HostFunction, unknown>> = {};
   const overlaps: Merged["overlaps"] = [];
   for (const field of fields) {
-    const changed = !equal(mine[field], was[field]);
+    const changed = own.some((f) => !equal(f[field], mine[field]));
     const value = changed ? mine[field] : now[field];
     if (value !== undefined) {
       merged[field] = value;
     }
     if (
       changed &&
-      !equal(now[field], was[field]) &&
+      !own.some((f) => equal(f[field], now[field])) &&
       !equal(now[field], mine[field])
     ) {
       overlaps.push({ field, mine: mine[field], theirs: now[field] });
@@ -53,18 +61,35 @@ export function mergeFunction(
 }
 
 /**
- * Reports whether the server refused, with error, a command that names the
- * function of name, of which project, as it is now, has none, as once another
- * member deleted or renamed it, which the dialog then says rather than what
- * the server does, that the name is no function's.
+ * Returns the function of project that has the first of names that one of its
+ * functions has, or undefined for none: that of was, and then those of tried
+ * (mergeFunction), as the function has the name of one that applied.
+ */
+export function functionOf(
+  project: Pick<Project, "functions"> | undefined,
+  ...names: readonly string[]
+): HostFunction | undefined {
+  for (const name of names) {
+    const f = project?.functions?.find((f) => f.name === name);
+    if (f !== undefined) {
+      return f;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Reports whether the server refused, with error, a command that names a
+ * function of which project, as it is now, has none, by any of the names that
+ * it may have, as once another member deleted or renamed it, which the dialog
+ * then says rather than what the server does, that the name is no function's.
  */
 export function goneElsewhere(
   project: Pick<Project, "functions">,
-  name: string,
   error: unknown,
+  ...names: readonly string[]
 ): boolean {
   return (
-    error instanceof ApiError &&
-    !(project.functions ?? []).some((f) => f.name === name)
+    error instanceof ApiError && functionOf(project, ...names) === undefined
   );
 }

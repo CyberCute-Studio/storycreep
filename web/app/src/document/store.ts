@@ -356,7 +356,7 @@ export function undoTooLarge(error: unknown): boolean {
 }
 
 /** Reports whether error is the server's own answer, with the error envelope, rather than none. */
-function answered(error: unknown): boolean {
+export function answered(error: unknown): boolean {
   return error instanceof ApiError && error.error !== undefined;
 }
 
@@ -7516,6 +7516,7 @@ export class ProjectDocument {
         ...(moves(entry.commands, id, true) ? ["order"] : []),
         ...(retypes(entry.commands, id) ? ["default"] : []),
       ];
+      const functions = functionsWritten(entry.commands);
       const fields = [];
       for (const field of new Set([
         ...Object.keys(base),
@@ -7562,6 +7563,7 @@ export class ProjectDocument {
                     ? values.was[key]
                     : defaultOf(this.confirmed, key),
                   values.now[key],
+                  declaresFunctions(id, field) && functions.has(key),
                 ),
               );
         if (overlapping) {
@@ -7732,6 +7734,25 @@ function defaultOf(doc: Doc, id: string): unknown {
  */
 function declaresFunctions(id: string, field: string): boolean {
   return field === "functions" && placeOf(id)?.of === "project";
+}
+
+/**
+ * Returns the names of the host functions that commands change, as they leave
+ * them. Such a command writes the function whole, even where it leaves it as
+ * the page showed it, and would then take a change of it made elsewhere back
+ * unasked, as a change of a type does its default (ProjectDocument.overlaps).
+ */
+function functionsWritten(commands: readonly CommandBody[]): Set<string> {
+  return new Set(
+    commands.flatMap((command) => {
+      const { function: f } = command.payload as {
+        function?: { name: string };
+      };
+      return command.type === "project.change_function" && f !== undefined
+        ? [f.name]
+        : [];
+    }),
+  );
 }
 
 /** Returns the host functions of a project's list, each by its name, or none of a project that declares none, whose list is left out: an object without a prototype, as a function may have the name of what one has, as constructor. */

@@ -1,6 +1,12 @@
-import type { HostFunction, ProjectBody } from "@storycreep/shared/api";
+import "fake-indexeddb/auto";
+import {
+  type HostFunction,
+  NetworkError,
+  type ProjectBody,
+} from "@storycreep/shared/api";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderApp, testSession } from "./test/app";
 import { fakeApi, refused, startPage, testProject } from "./test/fake";
@@ -308,6 +314,8 @@ describe("the page of a project's host functions", () => {
     await user.click(button("Change give_item"));
     const form = within(await screen.findByRole("dialog"));
     const save = form.getByRole("button", { name: "Save the function" });
+    await user.clear(form.getByLabelText("Name"));
+    await user.type(form.getByLabelText("Name"), "has_item");
     await user.click(save);
     expect(
       await form.findByText(
@@ -544,6 +552,116 @@ describe("the page of a project's host functions", () => {
     ]);
   });
 
+  it("sends nothing where the user leaves the function as it was, which would take back what another member changed of it that the page has yet to hear of", async () => {
+    const user = userEvent.setup();
+    const calls = functionsPage(undefined, () => {
+      throw changedSince([giveItem, { ...hasItem, returns: "int" }]);
+    });
+    await open();
+    await user.click(button("Change has_item"));
+    const form = within(await screen.findByRole("dialog"));
+    // A field that the user changes, and puts back, is as it was.
+    await user.selectOptions(form.getByLabelText("Returns"), "float");
+    await user.selectOptions(form.getByLabelText("Returns"), "bool");
+    await user.click(form.getByRole("button", { name: "Save the function" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("Function has_item was saved.")).toBeDefined();
+    expect(sent(calls)).toEqual([]);
+  });
+
+  it("saves what the user makes of a function whose first save applied though no answer came to it, what they put back of it too", async () => {
+    const user = userEvent.setup();
+    const saved: HostFunction = { ...hasItem, name: "holds", returns: "int" };
+    const calls = functionsPage(undefined, (batch) => {
+      if (batch === 0) {
+        throw new NetworkError(new TypeError("Failed to fetch"));
+      }
+      if (batch === 1) {
+        // The function as the first save left it, and as another member
+        // changed another field of it since.
+        throw changedSince([giveItem, { ...saved, pure: false }]);
+      }
+      return {
+        status: "applied",
+        seq: 4,
+        revisions: [{ id: testProject.id, rev: 3 }],
+        not_reconnected: [],
+        undo: [],
+      };
+    });
+    await open();
+    await user.click(button("Change has_item"));
+    const form = within(await screen.findByRole("dialog"));
+    const save = () =>
+      user.click(form.getByRole("button", { name: "Save the function" }));
+    await user.selectOptions(form.getByLabelText("Returns"), "int");
+    await user.clear(form.getByLabelText("Name"));
+    await user.type(form.getByLabelText("Name"), "holds");
+    await save();
+    await waitFor(() =>
+      expect(form.getAllByRole("alert").map((a) => a.textContent)).toContain(
+        "The server could not be reached. Check your connection, and try again.",
+      ),
+    );
+    await user.selectOptions(form.getByLabelText("Returns"), "bool");
+    await save();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent(calls).map(([c]) => c)).toEqual([
+      {
+        type: "project.change_function",
+        payload: { name: "has_item", function: saved },
+        expected_rev: { [testProject.id]: 1 },
+      },
+      {
+        type: "project.change_function",
+        payload: { name: "has_item", function: { ...hasItem, name: "holds" } },
+        expected_rev: { [testProject.id]: 1 },
+      },
+      {
+        type: "project.change_function",
+        payload: {
+          name: "holds",
+          function: { ...hasItem, name: "holds", pure: false },
+        },
+        expected_rev: { [testProject.id]: 2 },
+      },
+    ]);
+  });
+
+  it("says that the device keeps what is saved and deleted offline, which the server has yet to do", async () => {
+    globalThis.indexedDB = new IDBFactory();
+    const user = userEvent.setup();
+    const calls = functionsPage();
+    const setOnline = (online: boolean) => {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
+      act(() => {
+        window.dispatchEvent(new Event(online ? "online" : "offline"));
+      });
+    };
+    await open({ offline: { online: () => navigator.onLine } });
+    setOnline(false);
+    await user.click(button("Change has_item"));
+    const form = within(await screen.findByRole("dialog"));
+    await user.selectOptions(form.getByLabelText("Returns"), "int");
+    await user.click(form.getByRole("button", { name: "Save the function" }));
+    expect(
+      await screen.findByText(
+        "Function has_item is kept on this device, and saved once it reaches the server.",
+      ),
+    ).toBeDefined();
+    await user.click(button("Delete give_item"));
+    const dialog = within(await screen.findByRole("alertdialog"));
+    await user.click(dialog.getByRole("button", { name: "Delete" }));
+    expect(
+      await screen.findByText(
+        "The deletion of function give_item is kept on this device, and made once it reaches the server.",
+      ),
+    ).toBeDefined();
+    expect(sent(calls)).toEqual([]);
+    setOnline(true);
+    await waitFor(() => expect(sent(calls)).toHaveLength(2));
+  });
+
   it.each([
     ["Change has_item", "dialog", "Save the function"],
     ["Delete has_item", "alertdialog", "Delete"],
@@ -569,6 +687,9 @@ describe("the page of a project's host functions", () => {
       await open();
       await user.click(button(opens));
       const dialog = within(await screen.findByRole(role));
+      if (role === "dialog") {
+        await user.selectOptions(dialog.getByLabelText("Returns"), "int");
+      }
       await user.click(dialog.getByRole("button", { name: confirms }));
       expect(
         await dialog.findByText(

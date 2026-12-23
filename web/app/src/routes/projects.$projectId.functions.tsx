@@ -174,7 +174,13 @@ function FunctionsPage() {
           changed={open.dialog === "change" ? open.function : undefined}
           opener={open.opener}
           onClose={() => setOpen(undefined)}
-          onSaved={(name) => setSaid(t("functions.saved", { name }))}
+          onSaved={(name, queued) =>
+            setSaid(
+              queued
+                ? t("functions.saved_kept", { name })
+                : t("functions.saved", { name }),
+            )
+          }
         />
       )}
       {open?.dialog === "delete" && (
@@ -183,9 +189,14 @@ function FunctionsPage() {
           name={open.function.name}
           opener={open.opener}
           onClose={() => setOpen(undefined)}
-          onDeleted={() =>
-            setSaid(t("functions.deleted", { name: open.function.name }))
-          }
+          onDeleted={(queued) => {
+            const { name } = open.function;
+            setSaid(
+              queued
+                ? t("functions.deleted_kept", { name })
+                : t("functions.deleted", { name }),
+            );
+          }}
         />
       )}
     </Page>

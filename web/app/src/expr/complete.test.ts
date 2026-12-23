@@ -162,6 +162,18 @@ describe("what the editor offers", () => {
     expect(offered("ha")).toEqual([]);
   });
 
+  it("offers a function that the project declares by a later built-in's name alone, and not the built-in", () => {
+    // len stands for such a built-in, as the language has it.
+    const { view, boardId } = harbourScope(ids.harbour, {
+      functions: [{ name: "len", parameters: [], returns: "bool", pure: true }],
+    });
+    expect(
+      offersAt(spotOf("le", 2), "condition", view, boardId, words).offers.map(
+        (o) => o.id,
+      ),
+    ).toEqual(["host:len"]);
+  });
+
   it("writes the call of a host function without parameters whole at the end of its line, and its name alone before what follows", () => {
     const { view, boardId } = harbourScope(ids.harbour, { functions });
     const written = (source: string) => {

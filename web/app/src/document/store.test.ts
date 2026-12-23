@@ -1393,6 +1393,13 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
         [f(a.name, "int"), f(b.name, "int")],
       ],
       [
+        "a change of one is sent again where it was changed to the same elsewhere",
+        change(a.name, f(a.name, "int")),
+        [a, b],
+        [f(a.name, "int"), b],
+        [f(a.name, "int"), b],
+      ],
+      [
         "a deletion of one is sent again where another was deleted elsewhere",
         remove(a.name),
         [a, b],
@@ -1426,6 +1433,11 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
         "a change of one is refused where it was deleted elsewhere",
         change(a.name, f(a.name, "int")),
         [b],
+      ],
+      [
+        "a change of one that leaves it as it was is refused where it was changed elsewhere, which it would take back",
+        change(a.name, a),
+        [f(a.name, "int"), b],
       ],
       [
         "a new name of one is refused where it was changed elsewhere",

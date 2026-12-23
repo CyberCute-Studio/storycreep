@@ -116,6 +116,12 @@ function valueType(n: Node, known: Known): VariableType | undefined {
       }
       return "bool";
     case "call": {
+      // The project's function comes before a built-in of its name, as in the
+      // language (HostFunction).
+      const host = known.host(n.function);
+      if (host !== undefined) {
+        return host.returns;
+      }
       const b = BUILTINS.get(n.function);
       switch (b?.result) {
         case TY_BOOL:
@@ -131,7 +137,6 @@ function valueType(n: Node, known: Known): VariableType | undefined {
           // no value.
           return b?.effect === false ? numberOf(n.args, known) : undefined;
       }
-      return known.host(n.function)?.returns;
     }
   }
   return undefined;
@@ -268,7 +273,11 @@ function placeType(
       }
       return widenedWith([other]);
     }
-    case "call":
+    case "call": {
+      const host = known.host(parent.function);
+      if (host !== undefined) {
+        return host.parameters[parent.args.indexOf(n)]?.type ?? "int";
+      }
       switch (parent.function) {
         case "visited":
         case "visits":
@@ -291,10 +300,7 @@ function placeType(
         case "clamp":
           return widenedWith(parent.args.filter((a) => a !== n));
       }
-      return (
-        known.host(parent.function)?.parameters[parent.args.indexOf(n)]?.type ??
-        "int"
-      );
+    }
   }
   return "int";
 }

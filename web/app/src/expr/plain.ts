@@ -388,7 +388,10 @@ class Renderer {
   /** Returns the phrase of a call of a function, each argument grouped but a name, a literal, a negative number, and a node (grouped). */
   private call(n: Call): string {
     const { t } = this.w;
-    const [a, b, c] = n.args.map((arg) => this.grouped(arg));
+    // Each argument is phrased once, as one phrased twice would be phrased
+    // twice as often at each level that calls are nested at.
+    const args = this.args(n);
+    const [a, b, c] = args;
     switch (this.builtin(n.function) ? n.function : undefined) {
       case "min":
         return t("expr.plain.call.min", { a, b });
@@ -436,12 +439,12 @@ class Renderer {
     const name = this.code(n.function);
     return n.args.length === 0
       ? t("expr.plain.call.host", { name })
-      : t("expr.plain.call.host_of", { name, args: this.args(n) });
+      : t("expr.plain.call.host_of", { name, args: args.join(", ") });
   }
 
-  /** Returns the arguments of a call of a host function, in order, each grouped as a built-in's is (call). */
-  private args(n: Call): string {
-    return n.args.map((arg) => this.grouped(arg)).join(", ");
+  /** Returns the phrases of a call's arguments, in order, each grouped (call). */
+  private args(n: Call): string[] {
+    return n.args.map((arg) => this.grouped(arg));
   }
 
   /** Returns the sentence of a script's statement. */
@@ -454,7 +457,7 @@ class Renderer {
       const name = this.code(n.function);
       return n.args.length === 0
         ? t("expr.plain.run", { name })
-        : t("expr.plain.run_with", { name, args: this.args(n) });
+        : t("expr.plain.run_with", { name, args: this.args(n).join(", ") });
     }
     if (n.kind !== "assign") {
       return this.value(n);

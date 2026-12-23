@@ -75,6 +75,25 @@ describe("an unknown name's variable", () => {
     expect(type('given = has_item("rope")', "script")).toBe("bool");
   });
 
+  it("is of the type of a function that the project declares by a later built-in's name, rather than of the built-in's", () => {
+    // len stands for such a built-in: the language has it, and the project
+    // declares a function of its name, which its expressions call.
+    const own = harbourScope(ids.harbour, {
+      functions: [
+        {
+          name: "len",
+          parameters: [{ name: "sail", type: "bool" }],
+          returns: "string",
+          pure: true,
+        },
+      ],
+    });
+    const type = (source: string, context: Context = "condition") =>
+      unknownOf(analyze(source, context, own), own)?.type;
+    expect(type('len(hoisted) == "full"')).toBe("bool");
+    expect(type("size = len(true)", "script")).toBe("string");
+  });
+
   it("is of the type of a name of the board that it is assigned to, compared with, or added to, as the checker resolves the name", () => {
     // keeper is a string; trust, a bare key, the board's whole number, and
     // global.trust a float; elara.trust a whole number of the component.

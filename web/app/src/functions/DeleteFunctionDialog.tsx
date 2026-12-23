@@ -31,8 +31,8 @@ export function DeleteFunctionDialog({
   name: string;
   opener: Opener;
   onClose: () => void;
-  /** Called once the project declares the function no more. */
-  onDeleted: () => void;
+  /** Called once the project declares the function no more, or, with queued, once the device keeps the deletion, which the server is yet to make. */
+  onDeleted: (queued: boolean) => void;
 }) {
   const { t } = useTranslation();
   const commands = useCommands(project.id);
@@ -47,7 +47,7 @@ export function DeleteFunctionDialog({
       >
         <Alert
           message={
-            goneElsewhere(project, name, commands.error)
+            goneElsewhere(project, commands.error, name)
               ? t("functions.error.gone", { name })
               : refusal?.message
           }
@@ -66,8 +66,8 @@ export function DeleteFunctionDialog({
                 },
               ],
               {
-                onSuccess: () => {
-                  onDeleted();
+                onSuccess: ({ status }) => {
+                  onDeleted(status === "queued");
                   onClose();
                 },
               },

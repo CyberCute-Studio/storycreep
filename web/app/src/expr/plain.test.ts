@@ -86,6 +86,27 @@ describe("the plain-language rendering of an expression", () => {
     );
   });
 
+  it("phrases each argument of nested calls of a host function once, however deep they are", () => {
+    // Phrased twice at each level, forty levels would never end.
+    const next = harbourScope(ids.harbour, {
+      functions: [
+        {
+          name: "next",
+          parameters: [{ name: "n", type: "int" }],
+          returns: "int",
+          pure: true,
+        },
+      ],
+    });
+    const phrase = said(
+      `${"next(".repeat(40)}1${")".repeat(40)} > 1`,
+      "condition",
+      englishWords(),
+      next,
+    );
+    expect(phrase.split("`next`")).toHaveLength(41);
+  });
+
   it("says a call of a function that the project declares by a later built-in's name as one of the game's", () => {
     // len stands for such a built-in: the language has it, and the project
     // declares a function of its name, which its expressions call.

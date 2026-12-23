@@ -286,7 +286,13 @@ export function offersAt(
       }
       for (const f of builtins()) {
         const b = BUILTINS.get(f);
-        if (b === undefined || (b.effect && context === "condition")) {
+        // One of a name that the project declares a function by is called by
+        // no expression of it (HostFunction).
+        if (
+          b === undefined ||
+          (b.effect && context === "condition") ||
+          view.functions?.some((h) => h.name === f)
+        ) {
           continue;
         }
         if (startsAs(f, q)) {

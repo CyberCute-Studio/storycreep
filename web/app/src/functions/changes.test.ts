@@ -76,6 +76,29 @@ describe("a change of a function made over another member's", () => {
     });
   });
 
+  it("is as the user left a field that they saved before without an answer, whether that save applied or not, and names one that another changed since", () => {
+    const [x, y] = others.returns;
+    for (const mine of [was.returns, x, y]) {
+      for (const theirs of [was.returns, x, y]) {
+        const { function: merged, overlaps } = mergeFunction(
+          was,
+          changed({ returns: mine }),
+          changed({ returns: theirs, pure: true }),
+          [changed({ returns: x })],
+        );
+        // What another member alone changed is theirs, though the save
+        // without an answer had it as it was.
+        expect(merged).toEqual(changed({ returns: mine, pure: true }));
+        // Only y is neither what the function was nor what the user saved.
+        expect(overlaps).toEqual(
+          theirs === y && mine !== y
+            ? [{ field: "returns", mine, theirs }]
+            : [],
+        );
+      }
+    }
+  });
+
   it("takes parameters of another order for other parameters", () => {
     const [, two] = others.parameters;
     const from = changed({ parameters: two });

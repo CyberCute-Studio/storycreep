@@ -22,6 +22,7 @@ import { typeName } from "../content/ValueField";
 import type { Project } from "../document/doc";
 import { useProjectDocument } from "../document/react";
 import { equal } from "../document/reconcile";
+import { answered } from "../document/store";
 import { conflictOf } from "../project/queries";
 import { Button } from "../ui/Button";
 import {
@@ -39,7 +40,12 @@ import {
   useFocusRefusal,
 } from "../ui/Field";
 import { Alert } from "../ui/Page";
-import { goneElsewhere, type Merged, mergeFunction } from "./changes";
+import {
+  functionOf,
+  goneElsewhere,
+  type Merged,
+  mergeFunction,
+} from "./changes";
 
 /** The types of a host function's parameters, and of what it gives. */
 const functionTypes: readonly HostFunction["returns"][] = [
@@ -81,6 +87,9 @@ interface Base {
   rev: number;
 }
 
+/** What came of a save: whether the device keeps it, as the server is yet to answer it, or, of one that another member's change kept back, what the dialog shows of both. */
+type Saved = { queued: boolean } | { kept: Merged & { now: Base } };
+
 /** Returns parameters as the notice of a conflict shows them, each with its type, in which alone two lists may differ. */
 function parametersText(parameters: readonly HostFunctionParameter[]): string {
   return `(${parameters.map((p) => `${p.name}: ${p.type}`).join(", ")})`;
@@ -112,8 +121,8 @@ export function FunctionDialog({
   changed: HostFunction | undefined;
   opener: Opener;
   onClose: () => void;
-  /** Called once the function has been saved, with its name. */
-  onSaved: (name: string) => void;
+  /** Called once the function has been saved, with its name, or, with queued, once the device keeps it, which the server is yet to save. */
+  onSaved: (name: string, queued: boolean) => void;
 }) {
   const { t } = useTranslation();
   const form = useRef<HTMLFormElement>(null);
@@ -127,6 +136,13 @@ export function FunctionDialog({
   const [base, setBase] = useState<Base | undefined>(
     was && { function: was, rev: project.rev },
   );
+  // What the user saved of base without an answer, as it was on the form,
+  // each of which may have applied all the same.
+  const [tried, setTried] = useState<readonly HostFunction[]>([]);
+  const names = [
+    ...(base === undefined ? [] : [base.function.name]),
+    ...tried.map((f) => f.name),
+  ];
   // What both changed, which the last save was kept back for.
   const [overlaps, setOverlaps] = useState<Merged["overlaps"]>([]);
   const [shown, setShown] = useState(() => shownOf(was));
@@ -160,62 +176,72 @@ export function FunctionDialog({
     setRows(f.parameters.map((p) => ({ ...p, row: nextRow.current++ })));
   };
   /**
-   * Saves declared, and returns undefined, or, where another member changed
-   * a field that the user changed too, saves nothing, and returns the change
-   * made over what the project has, and that. One that the server refuses
-   * for a change made while it was under way is made over that in turn. A
-   * function that nobody changed is saved as the dialog opened with it,
-   * expecting the project as it was then, so that a save sent again, as once
-   * no answer came to it, is the same batch (ProjectDocument.send); and one
-   * that the project has no more is refused by the server (goneElsewhere).
+   * Saves declared, or, where another member changed a field that the user
+   * changed too, saves nothing, and returns the change made over what the
+   * project has, and that. One that the server refuses for a change made
+   * while it was under way is made over that in turn. A function that nobody
+   * changed is saved as the dialog opened with it, expecting the project as
+   * it was then, so that a save sent again, as once no answer came to it, is
+   * the same batch (ProjectDocument.send); one that the user left as it was
+   * is not sent, as the command, which gives every field, would take back a
+   * change of it that the page has yet to hear of; and one that the project
+   * has no more is refused by the server (goneElsewhere).
    */
-  const save = async (
-    declared: HostFunction,
-  ): Promise<(Merged & { now: Base }) | undefined> => {
+  const save = async (declared: HostFunction): Promise<Saved> => {
     if (base === undefined) {
-      await doc.send([
+      const { status } = await doc.send([
         { type: "project.add_function", payload: { function: declared } },
       ]);
-      return undefined;
+      return { queued: status === "queued" };
     }
-    const { name } = base.function;
+    const shownNow = () => doc.store.getState().view.project;
+    if (
+      tried.length === 0 &&
+      equal(declared, base.function) &&
+      functionOf(shownNow(), ...names) !== undefined
+    ) {
+      return { queued: false };
+    }
     let from = base;
     let mine = declared;
     for (let tries = 1; ; tries++) {
-      const project = doc.store.getState().view.project;
-      const held = project?.functions?.find((f) => f.name === name);
+      const project = shownNow();
+      const held = functionOf(project, ...names);
       if (
         project !== undefined &&
         held !== undefined &&
         !equal(held, from.function)
       ) {
         const now = { function: held, rev: project.rev };
-        const merged = mergeFunction(from.function, mine, held);
+        const merged = mergeFunction(base.function, declared, held, tried);
         if (merged.overlaps.length > 0) {
-          return { ...merged, now };
+          return { kept: { ...merged, now } };
         }
         if (equal(merged.function, held)) {
-          return undefined;
+          return { queued: false };
         }
         from = now;
         mine = merged.function;
       }
       try {
-        await doc.send([
+        const { status } = await doc.send([
           {
             type: "project.change_function",
-            payload: { name, function: mine },
+            payload: { name: from.function.name, function: mine },
             expected_rev: { [doc.projectId]: from.rev },
           },
         ]);
-        return undefined;
+        return { queued: status === "queued" };
       } catch (error) {
+        if (!answered(error)) {
+          setTried((all) => [...all, declared]);
+        }
         if (tries === saveTries || !conflictOf(error)) {
           throw error;
         }
         // Compared with the function as the refusal told of it, the next try
         // expects the project of that.
-        const { rev } = doc.store.getState().view.project ?? from;
+        const { rev } = shownNow() ?? from;
         from = { ...from, rev };
       }
     }
@@ -247,14 +273,16 @@ export function FunctionDialog({
     };
     setOverlaps([]);
     saving.mutate(declared, {
-      onSuccess: (kept) => {
-        if (kept !== undefined) {
+      onSuccess: (saved) => {
+        if ("kept" in saved) {
+          const { kept } = saved;
           setBase(kept.now);
+          setTried([]);
           setOverlaps(kept.overlaps);
           showAll(kept.function);
           return;
         }
-        onSaved(declared.name);
+        onSaved(declared.name, saved.queued);
         onClose();
       },
     });
@@ -278,7 +306,7 @@ export function FunctionDialog({
           <Alert
             message={
               was !== undefined &&
-              goneElsewhere(project, was.name, saving.error)
+              goneElsewhere(project, saving.error, ...names)
                 ? t("functions.error.gone", { name: was.name })
                 : refusal?.message
             }
