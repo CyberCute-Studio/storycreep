@@ -1,7 +1,7 @@
 import type { Context } from "@storycreep/shared/expr/compile";
 import { describe, expect, it } from "vitest";
 import { analyze } from "./analyze";
-import { harbourScope, ids } from "./testdata";
+import { functions, harbourScope, ids } from "./testdata";
 import { unknownOf } from "./unknown";
 
 // The variable that an unknown name of a source would be (PRD FR-EXPR-01,
@@ -63,6 +63,35 @@ describe("an unknown name's variable", () => {
     expect(unknown(`drift == node("${ids.quay}")`)).toBeUndefined();
     // An enum compared, which a string may be.
     expect(unknown("elara.mood == tone")?.type).toBe("string");
+  });
+
+  it("is of the type of what a host function of the project takes or gives", () => {
+    const hosts = harbourScope(ids.harbour, { functions });
+    const type = (source: string, context: Context = "condition") =>
+      unknownOf(analyze(source, context, hosts), hosts)?.type;
+    expect(type("has_item(wanted)")).toBe("string");
+    expect(type('gold = give_item("coin", many)', "script")).toBe("int");
+    expect(type("late < hour()")).toBe("float");
+    expect(type('given = has_item("rope")', "script")).toBe("bool");
+  });
+
+  it("is of the type of a function that the project declares by a later built-in's name, rather than of the built-in's", () => {
+    // len stands for such a built-in: the language has it, and the project
+    // declares a function of its name, which its expressions call.
+    const own = harbourScope(ids.harbour, {
+      functions: [
+        {
+          name: "len",
+          parameters: [{ name: "sail", type: "bool" }],
+          returns: "string",
+          pure: true,
+        },
+      ],
+    });
+    const type = (source: string, context: Context = "condition") =>
+      unknownOf(analyze(source, context, own), own)?.type;
+    expect(type('len(hoisted) == "full"')).toBe("bool");
+    expect(type("size = len(true)", "script")).toBe("string");
   });
 
   it("is of the type of a name of the board that it is assigned to, compared with, or added to, as the checker resolves the name", () => {

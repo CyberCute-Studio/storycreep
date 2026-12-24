@@ -44,6 +44,7 @@ import { Route as ProjectsProjectIdCommentsRouteImport } from './routes/projects
 import { Route as ProjectsProjectIdComponentTypesRouteImport } from './routes/projects.$projectId.component-types'
 import { Route as ProjectsProjectIdComponentsRouteImport } from './routes/projects.$projectId.components'
 import { Route as ProjectsProjectIdDependenciesRouteImport } from './routes/projects.$projectId.dependencies'
+import { Route as ProjectsProjectIdFunctionsRouteImport } from './routes/projects.$projectId.functions'
 import { Route as ProjectsProjectIdSearchRouteImport } from './routes/projects.$projectId.search'
 import { Route as ProjectsProjectIdSettingsRouteImport } from './routes/projects.$projectId.settings'
 import { Route as ProjectsProjectIdStatisticsRouteImport } from './routes/projects.$projectId.statistics'
@@ -240,6 +241,12 @@ const ProjectsProjectIdDependenciesRoute =
     path: '/dependencies',
     getParentRoute: () => ProjectsProjectIdRoute,
   } as any)
+const ProjectsProjectIdFunctionsRoute =
+  ProjectsProjectIdFunctionsRouteImport.update({
+    id: '/functions',
+    path: '/functions',
+    getParentRoute: () => ProjectsProjectIdRoute,
+  } as any)
 const ProjectsProjectIdSearchRoute = ProjectsProjectIdSearchRouteImport.update({
   id: '/search',
   path: '/search',
@@ -370,6 +377,7 @@ export interface FileRoutesByFullPath {
   '/projects/$projectId/component-types': typeof ProjectsProjectIdComponentTypesRoute
   '/projects/$projectId/components': typeof ProjectsProjectIdComponentsRoute
   '/projects/$projectId/dependencies': typeof ProjectsProjectIdDependenciesRoute
+  '/projects/$projectId/functions': typeof ProjectsProjectIdFunctionsRoute
   '/projects/$projectId/search': typeof ProjectsProjectIdSearchRoute
   '/projects/$projectId/settings': typeof ProjectsProjectIdSettingsRoute
   '/projects/$projectId/statistics': typeof ProjectsProjectIdStatisticsRoute
@@ -419,6 +427,7 @@ export interface FileRoutesByTo {
   '/projects/$projectId/component-types': typeof ProjectsProjectIdComponentTypesRoute
   '/projects/$projectId/components': typeof ProjectsProjectIdComponentsRoute
   '/projects/$projectId/dependencies': typeof ProjectsProjectIdDependenciesRoute
+  '/projects/$projectId/functions': typeof ProjectsProjectIdFunctionsRoute
   '/projects/$projectId/search': typeof ProjectsProjectIdSearchRoute
   '/projects/$projectId/settings': typeof ProjectsProjectIdSettingsRoute
   '/projects/$projectId/statistics': typeof ProjectsProjectIdStatisticsRoute
@@ -473,6 +482,7 @@ export interface FileRoutesById {
   '/projects/$projectId/component-types': typeof ProjectsProjectIdComponentTypesRoute
   '/projects/$projectId/components': typeof ProjectsProjectIdComponentsRoute
   '/projects/$projectId/dependencies': typeof ProjectsProjectIdDependenciesRoute
+  '/projects/$projectId/functions': typeof ProjectsProjectIdFunctionsRoute
   '/projects/$projectId/search': typeof ProjectsProjectIdSearchRoute
   '/projects/$projectId/settings': typeof ProjectsProjectIdSettingsRoute
   '/projects/$projectId/statistics': typeof ProjectsProjectIdStatisticsRoute
@@ -528,6 +538,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/component-types'
     | '/projects/$projectId/components'
     | '/projects/$projectId/dependencies'
+    | '/projects/$projectId/functions'
     | '/projects/$projectId/search'
     | '/projects/$projectId/settings'
     | '/projects/$projectId/statistics'
@@ -577,6 +588,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/component-types'
     | '/projects/$projectId/components'
     | '/projects/$projectId/dependencies'
+    | '/projects/$projectId/functions'
     | '/projects/$projectId/search'
     | '/projects/$projectId/settings'
     | '/projects/$projectId/statistics'
@@ -630,6 +642,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/component-types'
     | '/projects/$projectId/components'
     | '/projects/$projectId/dependencies'
+    | '/projects/$projectId/functions'
     | '/projects/$projectId/search'
     | '/projects/$projectId/settings'
     | '/projects/$projectId/statistics'
@@ -916,6 +929,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProjectsProjectIdDependenciesRouteImport
       parentRoute: typeof ProjectsProjectIdRoute
     }
+    '/projects/$projectId/functions': {
+      id: '/projects/$projectId/functions'
+      path: '/functions'
+      fullPath: '/projects/$projectId/functions'
+      preLoaderRoute: typeof ProjectsProjectIdFunctionsRouteImport
+      parentRoute: typeof ProjectsProjectIdRoute
+    }
     '/projects/$projectId/search': {
       id: '/projects/$projectId/search'
       path: '/search'
@@ -1078,6 +1098,7 @@ interface ProjectsProjectIdRouteChildren {
   ProjectsProjectIdComponentTypesRoute: typeof ProjectsProjectIdComponentTypesRoute
   ProjectsProjectIdComponentsRoute: typeof ProjectsProjectIdComponentsRoute
   ProjectsProjectIdDependenciesRoute: typeof ProjectsProjectIdDependenciesRoute
+  ProjectsProjectIdFunctionsRoute: typeof ProjectsProjectIdFunctionsRoute
   ProjectsProjectIdSearchRoute: typeof ProjectsProjectIdSearchRoute
   ProjectsProjectIdSettingsRoute: typeof ProjectsProjectIdSettingsRoute
   ProjectsProjectIdStatisticsRoute: typeof ProjectsProjectIdStatisticsRoute
@@ -1098,6 +1119,7 @@ const ProjectsProjectIdRouteChildren: ProjectsProjectIdRouteChildren = {
   ProjectsProjectIdComponentTypesRoute: ProjectsProjectIdComponentTypesRoute,
   ProjectsProjectIdComponentsRoute: ProjectsProjectIdComponentsRoute,
   ProjectsProjectIdDependenciesRoute: ProjectsProjectIdDependenciesRoute,
+  ProjectsProjectIdFunctionsRoute: ProjectsProjectIdFunctionsRoute,
   ProjectsProjectIdSearchRoute: ProjectsProjectIdSearchRoute,
   ProjectsProjectIdSettingsRoute: ProjectsProjectIdSettingsRoute,
   ProjectsProjectIdStatisticsRoute: ProjectsProjectIdStatisticsRoute,

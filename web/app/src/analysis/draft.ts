@@ -15,6 +15,7 @@ import type {
   BranchOutput,
   Connection,
   Expression,
+  HostFunction,
   Node,
   RichTextDoc,
   Variable,
@@ -149,6 +150,8 @@ export interface Draft {
   readonly components: ReadonlyMap<string, ComponentEntry>;
   /** The attribute definitions, by their IDs. */
   readonly attributes: ReadonlyMap<string, DraftAttribute>;
+  /** The host functions that the project declares (FR-EXPR-05), by their names. */
+  readonly functions: ReadonlyMap<string, HostFunction>;
 }
 
 /** Returns the UUID of a public ID as a string that sorts as its bytes do: its body, without its prefix. */
@@ -291,6 +294,7 @@ export function readDraft(view: AnalysisSources): Draft {
         id: n.id,
         jumper: n.type === "jumper",
       })),
+      project.functions,
     );
   } catch (e) {
     if (e instanceof UsageError) {
@@ -414,6 +418,7 @@ export function readDraft(view: AnalysisSources): Draft {
     variables,
     components,
     attributes,
+    functions: new Map((project.functions ?? []).map((f) => [f.name, f])),
   };
 }
 

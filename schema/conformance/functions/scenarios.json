@@ -1,0 +1,1536 @@
+{
+  "scenarios": [
+    {
+      "note": "PRD FR-EXPR-05: a condition calls the function that the game registered, whose value it reads, where the evaluation reaches it, as and and or stop before it",
+      "steps": [
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "has_item",
+            "result": {
+              "type": "bool",
+              "value": true
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "text": ""
+          }
+        },
+        {
+          "calls": [
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "lantern"
+                }
+              ],
+              "function": "has_item"
+            }
+          ],
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000000QAY"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000000QAY"
+            }
+          ],
+          "input": {
+            "call": "start"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_00000000000000000000000BRN",
+                "text": "Light the lantern"
+              },
+              {
+                "id": "cn_00000000000000000000000GTE",
+                "text": "Try the gate"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000000QAY",
+            "phase": "awaiting_choice",
+            "text": "gold=2"
+          }
+        },
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "has_item",
+            "result": {
+              "type": "bool",
+              "value": false
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_00000000000000000000000BRN",
+                "text": "Light the lantern"
+              },
+              {
+                "id": "cn_00000000000000000000000GTE",
+                "text": "Try the gate"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000000QAY",
+            "phase": "awaiting_choice",
+            "text": "gold=2"
+          }
+        },
+        {
+          "calls": [
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "lantern"
+                }
+              ],
+              "function": "has_item"
+            }
+          ],
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000000QAY"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000000QAY"
+            }
+          ],
+          "input": {
+            "call": "start"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_00000000000000000000000GTE",
+                "text": "Try the gate"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000000QAY",
+            "phase": "awaiting_choice",
+            "text": "gold=2"
+          }
+        },
+        {
+          "events": [],
+          "input": {
+            "call": "set_variable",
+            "value": 6,
+            "variable": "var_000000000000000000000000G1"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_00000000000000000000000GTE",
+                "text": "Try the gate"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000000QAY",
+            "phase": "awaiting_choice",
+            "text": "gold=6"
+          }
+        },
+        {
+          "calls": [
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "lantern"
+                }
+              ],
+              "function": "has_item"
+            },
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "rope"
+                }
+              ],
+              "function": "has_item"
+            }
+          ],
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000000QAY"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000000QAY"
+            }
+          ],
+          "input": {
+            "call": "start"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_00000000000000000000000GTE",
+                "text": "Try the gate"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000000QAY",
+            "phase": "awaiting_choice",
+            "text": "gold=6"
+          }
+        },
+        {
+          "calls": [
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "key"
+                }
+              ],
+              "function": "has_item"
+            },
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "pick"
+                }
+              ],
+              "function": "has_item"
+            }
+          ],
+          "events": [
+            {
+              "event": "exit",
+              "node": "nd_00000000000000000000000QAY"
+            },
+            {
+              "event": "enter",
+              "node": "nd_0000000000000000000000GATE"
+            },
+            {
+              "event": "exit",
+              "node": "nd_0000000000000000000000GATE"
+            },
+            {
+              "event": "enter",
+              "node": "nd_0000000000000000000000SHVT"
+            },
+            {
+              "event": "ready",
+              "node": "nd_0000000000000000000000SHVT"
+            },
+            {
+              "event": "exit",
+              "node": "nd_0000000000000000000000SHVT"
+            },
+            {
+              "event": "end",
+              "reason": "ending"
+            }
+          ],
+          "input": {
+            "call": "choose",
+            "choice": "cn_00000000000000000000000GTE"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "node": "nd_0000000000000000000000SHVT",
+            "phase": "ended",
+            "text": "Shut."
+          }
+        }
+      ]
+    },
+    {
+      "note": "PRD FR-EXPR-05 AC1: a condition's call of a function that the game did not register is function_unregistered, and gives false, which the flow goes on with",
+      "steps": [
+        {
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000000QAY"
+            },
+            {
+              "at": "cn_00000000000000000000000BRN",
+              "code": "function_unregistered",
+              "event": "error",
+              "expression": "condition"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000000QAY"
+            }
+          ],
+          "input": {
+            "call": "start"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_00000000000000000000000GTE",
+                "text": "Try the gate"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000000QAY",
+            "phase": "awaiting_choice",
+            "text": "gold=2"
+          }
+        },
+        {
+          "events": [
+            {
+              "event": "exit",
+              "node": "nd_00000000000000000000000QAY"
+            },
+            {
+              "event": "enter",
+              "node": "nd_0000000000000000000000GATE"
+            },
+            {
+              "at": "bo_00000000000000000000000KEY",
+              "code": "function_unregistered",
+              "event": "error",
+              "expression": "condition"
+            },
+            {
+              "event": "exit",
+              "node": "nd_0000000000000000000000GATE"
+            },
+            {
+              "event": "enter",
+              "node": "nd_0000000000000000000000SHVT"
+            },
+            {
+              "event": "ready",
+              "node": "nd_0000000000000000000000SHVT"
+            },
+            {
+              "event": "exit",
+              "node": "nd_0000000000000000000000SHVT"
+            },
+            {
+              "event": "end",
+              "reason": "ending"
+            }
+          ],
+          "input": {
+            "call": "choose",
+            "choice": "cn_00000000000000000000000GTE"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "node": "nd_0000000000000000000000SHVT",
+            "phase": "ended",
+            "text": "Shut."
+          }
+        }
+      ]
+    },
+    {
+      "note": "PRD FR-EXPR-05: a script calls the functions in the order of its statements, each with its arguments' values, an int widened for a float, and reads what they give, but for a statement's, which it drops, though it gives nothing",
+      "steps": [
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "open_chest",
+            "result": {
+              "type": "int",
+              "value": 3
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "text": ""
+          }
+        },
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "play_sound"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "text": ""
+          }
+        },
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "player_name",
+            "result": {
+              "type": "string",
+              "value": "Zoë 😀"
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "text": ""
+          }
+        },
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "faction_standing",
+            "result": {
+              "type": "int",
+              "value": 2
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "text": ""
+          }
+        },
+        {
+          "calls": [
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "cellar"
+                }
+              ],
+              "function": "open_chest"
+            },
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "chest"
+                },
+                {
+                  "type": "bool",
+                  "value": true
+                }
+              ],
+              "function": "play_sound"
+            },
+            {
+              "args": [],
+              "function": "player_name"
+            },
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "guild"
+                },
+                {
+                  "type": "float",
+                  "value": 5
+                }
+              ],
+              "function": "faction_standing"
+            }
+          ],
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "event": "exit",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "event": "end",
+              "reason": "ending"
+            }
+          ],
+          "input": {
+            "call": "start",
+            "node": "nd_00000000000000000000000HAK"
+          },
+          "state": {
+            "attributes": {},
+            "cursor": {
+              "boardId": "bd_0000000000000000000000HARB",
+              "nodeId": "nd_00000000000000000000000HAK",
+              "phase": "ended"
+            },
+            "projectId": "prj_000000000000000000000000C7",
+            "schemaVersion": 1,
+            "snapshotId": "snp_000000000000000000000000C7",
+            "snapshotVersion": "1.0.0",
+            "stateVersion": 1,
+            "variables": {
+              "var_000000000000000000000000G1": 5,
+              "var_000000000000000000000000H1": 3,
+              "var_000000000000000000000000W1": "Zoë 😀"
+            },
+            "visits": {
+              "nd_00000000000000000000000HAK": 1
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "node": "nd_00000000000000000000000HAK",
+            "phase": "ended",
+            "text": "gold=5 standing=3.0 who=Zoë 😀"
+          }
+        }
+      ]
+    },
+    {
+      "note": "PRD FR-EXPR-05 AC1: a script's call of a function that the game did not register is function_unregistered, a statement's too, and gives its declared type's zero value",
+      "steps": [
+        {
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "at": "nd_00000000000000000000000HAK",
+              "code": "function_unregistered",
+              "event": "error",
+              "expression": "onEnter"
+            },
+            {
+              "at": "nd_00000000000000000000000HAK",
+              "code": "function_unregistered",
+              "event": "error",
+              "expression": "onEnter"
+            },
+            {
+              "at": "nd_00000000000000000000000HAK",
+              "code": "function_unregistered",
+              "event": "error",
+              "expression": "onEnter"
+            },
+            {
+              "at": "nd_00000000000000000000000HAK",
+              "code": "function_unregistered",
+              "event": "error",
+              "expression": "onEnter"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "event": "exit",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "event": "end",
+              "reason": "ending"
+            }
+          ],
+          "input": {
+            "call": "start",
+            "node": "nd_00000000000000000000000HAK"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "node": "nd_00000000000000000000000HAK",
+            "phase": "ended",
+            "text": "gold=2 standing=1.0 who="
+          }
+        }
+      ]
+    },
+    {
+      "note": "PRD FR-EXPR-05: a function that gives no value of its declared type is function_result_invalid, and gives the type's zero value, but for a statement's, whose value is dropped",
+      "steps": [
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "open_chest",
+            "result": {
+              "type": "string",
+              "value": "3"
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "text": ""
+          }
+        },
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "play_sound",
+            "result": {
+              "type": "string",
+              "value": "loud"
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "text": ""
+          }
+        },
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "player_name"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "text": ""
+          }
+        },
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "faction_standing",
+            "result": {
+              "type": "bool",
+              "value": true
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "text": ""
+          }
+        },
+        {
+          "calls": [
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "cellar"
+                }
+              ],
+              "function": "open_chest"
+            },
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "chest"
+                },
+                {
+                  "type": "bool",
+                  "value": false
+                }
+              ],
+              "function": "play_sound"
+            },
+            {
+              "args": [],
+              "function": "player_name"
+            },
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "guild"
+                },
+                {
+                  "type": "float",
+                  "value": 2
+                }
+              ],
+              "function": "faction_standing"
+            }
+          ],
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "at": "nd_00000000000000000000000HAK",
+              "code": "function_result_invalid",
+              "event": "error",
+              "expression": "onEnter"
+            },
+            {
+              "at": "nd_00000000000000000000000HAK",
+              "code": "function_result_invalid",
+              "event": "error",
+              "expression": "onEnter"
+            },
+            {
+              "at": "nd_00000000000000000000000HAK",
+              "code": "function_result_invalid",
+              "event": "error",
+              "expression": "onEnter"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "event": "exit",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "event": "end",
+              "reason": "ending"
+            }
+          ],
+          "input": {
+            "call": "start",
+            "node": "nd_00000000000000000000000HAK"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "node": "nd_00000000000000000000000HAK",
+            "phase": "ended",
+            "text": "gold=2 standing=1.0 who="
+          }
+        }
+      ]
+    },
+    {
+      "note": "PRD §8.4.2: a whole float is an int function's value, and one that is not whole, or is beyond ±(2^53 − 1), is function_result_invalid",
+      "steps": [
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "play_sound"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "text": ""
+          }
+        },
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "player_name",
+            "result": {
+              "type": "string",
+              "value": ""
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "text": ""
+          }
+        },
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "faction_standing",
+            "result": {
+              "type": "float",
+              "value": 0.25
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "text": ""
+          }
+        },
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "open_chest",
+            "result": {
+              "type": "float",
+              "value": 40
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "text": ""
+          }
+        },
+        {
+          "calls": [
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "cellar"
+                }
+              ],
+              "function": "open_chest"
+            },
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "chest"
+                },
+                {
+                  "type": "bool",
+                  "value": true
+                }
+              ],
+              "function": "play_sound"
+            },
+            {
+              "args": [],
+              "function": "player_name"
+            },
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "guild"
+                },
+                {
+                  "type": "float",
+                  "value": 42
+                }
+              ],
+              "function": "faction_standing"
+            }
+          ],
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "event": "exit",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "event": "end",
+              "reason": "ending"
+            }
+          ],
+          "input": {
+            "call": "start",
+            "node": "nd_00000000000000000000000HAK"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "node": "nd_00000000000000000000000HAK",
+            "phase": "ended",
+            "text": "gold=42 standing=1.25 who="
+          }
+        },
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "open_chest",
+            "result": {
+              "type": "float",
+              "value": 2.5
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "node": "nd_00000000000000000000000HAK",
+            "phase": "ended",
+            "text": "gold=42 standing=1.25 who="
+          }
+        },
+        {
+          "calls": [
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "cellar"
+                }
+              ],
+              "function": "open_chest"
+            },
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "chest"
+                },
+                {
+                  "type": "bool",
+                  "value": true
+                }
+              ],
+              "function": "play_sound"
+            },
+            {
+              "args": [],
+              "function": "player_name"
+            },
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "guild"
+                },
+                {
+                  "type": "float",
+                  "value": 42
+                }
+              ],
+              "function": "faction_standing"
+            }
+          ],
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "at": "nd_00000000000000000000000HAK",
+              "code": "function_result_invalid",
+              "event": "error",
+              "expression": "onEnter"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "event": "exit",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "event": "end",
+              "reason": "ending"
+            }
+          ],
+          "input": {
+            "call": "goto",
+            "node": "nd_00000000000000000000000HAK"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "node": "nd_00000000000000000000000HAK",
+            "phase": "ended",
+            "text": "gold=42 standing=1.25 who="
+          }
+        },
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "open_chest",
+            "result": {
+              "type": "float",
+              "value": 1e+300
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "node": "nd_00000000000000000000000HAK",
+            "phase": "ended",
+            "text": "gold=42 standing=1.25 who="
+          }
+        },
+        {
+          "calls": [
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "cellar"
+                }
+              ],
+              "function": "open_chest"
+            },
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "chest"
+                },
+                {
+                  "type": "bool",
+                  "value": true
+                }
+              ],
+              "function": "play_sound"
+            },
+            {
+              "args": [],
+              "function": "player_name"
+            },
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "guild"
+                },
+                {
+                  "type": "float",
+                  "value": 42
+                }
+              ],
+              "function": "faction_standing"
+            }
+          ],
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "at": "nd_00000000000000000000000HAK",
+              "code": "function_result_invalid",
+              "event": "error",
+              "expression": "onEnter"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "event": "exit",
+              "node": "nd_00000000000000000000000HAK"
+            },
+            {
+              "event": "end",
+              "reason": "ending"
+            }
+          ],
+          "input": {
+            "call": "goto",
+            "node": "nd_00000000000000000000000HAK"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "node": "nd_00000000000000000000000HAK",
+            "phase": "ended",
+            "text": "gold=42 standing=1.25 who="
+          }
+        }
+      ]
+    },
+    {
+      "note": "PRD FR-EXPR-05, §5.8.7: a function's argument is evaluated before it is called, its runtime error reported first, and may be another function's value",
+      "steps": [
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "player_name",
+            "result": {
+              "type": "string",
+              "value": "Ann"
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "text": ""
+          }
+        },
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "open_chest",
+            "result": {
+              "type": "int",
+              "value": 4
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "text": ""
+          }
+        },
+        {
+          "calls": [
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "0"
+                }
+              ],
+              "function": "open_chest"
+            },
+            {
+              "args": [],
+              "function": "player_name"
+            },
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "Ann"
+                }
+              ],
+              "function": "open_chest"
+            },
+            {
+              "args": [],
+              "function": "player_name"
+            }
+          ],
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_0000000000000000000000NEST"
+            },
+            {
+              "at": "nd_0000000000000000000000NEST",
+              "code": "division_by_zero",
+              "event": "error",
+              "expression": "onEnter"
+            },
+            {
+              "event": "ready",
+              "node": "nd_0000000000000000000000NEST"
+            },
+            {
+              "event": "exit",
+              "node": "nd_0000000000000000000000NEST"
+            },
+            {
+              "event": "end",
+              "reason": "ending"
+            }
+          ],
+          "input": {
+            "call": "start",
+            "node": "nd_0000000000000000000000NEST"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "node": "nd_0000000000000000000000NEST",
+            "phase": "ended",
+            "text": "gold=8 who=Ann!"
+          }
+        }
+      ]
+    },
+    {
+      "note": "PRD FR-EXPR-05: what the game registered stays registered as the flow is reset and a state is loaded, which holds none of it, and a load reads the current node's conditions with it",
+      "steps": [
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "has_item",
+            "result": {
+              "type": "bool",
+              "value": true
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "text": ""
+          }
+        },
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "nowhere_declared",
+            "result": {
+              "type": "int",
+              "value": 1
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "text": ""
+          }
+        },
+        {
+          "calls": [
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "lantern"
+                }
+              ],
+              "function": "has_item"
+            }
+          ],
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000000QAY"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000000QAY"
+            }
+          ],
+          "input": {
+            "call": "start"
+          },
+          "state": {
+            "attributes": {},
+            "cursor": {
+              "boardId": "bd_0000000000000000000000HARB",
+              "nodeId": "nd_00000000000000000000000QAY",
+              "phase": "awaiting_choice"
+            },
+            "projectId": "prj_000000000000000000000000C7",
+            "schemaVersion": 1,
+            "snapshotId": "snp_000000000000000000000000C7",
+            "snapshotVersion": "1.0.0",
+            "stateVersion": 1,
+            "variables": {
+              "var_000000000000000000000000G1": 2,
+              "var_000000000000000000000000H1": 0.5,
+              "var_000000000000000000000000W1": "nobody"
+            },
+            "visits": {
+              "nd_00000000000000000000000QAY": 1
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_00000000000000000000000BRN",
+                "text": "Light the lantern"
+              },
+              {
+                "id": "cn_00000000000000000000000GTE",
+                "text": "Try the gate"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000000QAY",
+            "phase": "awaiting_choice",
+            "text": "gold=2"
+          }
+        },
+        {
+          "calls": [
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "lantern"
+                }
+              ],
+              "function": "has_item"
+            }
+          ],
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000000QAY"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000000QAY"
+            }
+          ],
+          "input": {
+            "call": "reset"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_00000000000000000000000BRN",
+                "text": "Light the lantern"
+              },
+              {
+                "id": "cn_00000000000000000000000GTE",
+                "text": "Try the gate"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000000QAY",
+            "phase": "awaiting_choice",
+            "text": "gold=2"
+          }
+        },
+        {
+          "calls": [
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "lantern"
+                }
+              ],
+              "function": "has_item"
+            },
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "rope"
+                }
+              ],
+              "function": "has_item"
+            }
+          ],
+          "events": [],
+          "input": {
+            "call": "load_state",
+            "state": {
+              "attributes": {},
+              "cursor": {
+                "boardId": "bd_0000000000000000000000HARB",
+                "nodeId": "nd_00000000000000000000000QAY",
+                "phase": "awaiting_choice"
+              },
+              "projectId": "prj_000000000000000000000000C7",
+              "schemaVersion": 1,
+              "snapshotId": "snp_000000000000000000000000C7",
+              "snapshotVersion": "1.0.0",
+              "stateVersion": 1,
+              "variables": {
+                "var_000000000000000000000000G1": 9,
+                "var_000000000000000000000000H1": 0.5,
+                "var_000000000000000000000000W1": "nobody"
+              },
+              "visits": {
+                "nd_00000000000000000000000QAY": 4
+              }
+            }
+          },
+          "loaded": {
+            "defaulted": [],
+            "dropped": [],
+            "retyped": []
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_00000000000000000000000BRN",
+                "text": "Light the lantern"
+              },
+              {
+                "id": "cn_00000000000000000000000RPE",
+                "text": "Throw the rope"
+              },
+              {
+                "id": "cn_00000000000000000000000GTE",
+                "text": "Try the gate"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000000QAY",
+            "phase": "awaiting_choice",
+            "text": "gold=9"
+          }
+        }
+      ]
+    },
+    {
+      "note": "FR-GODOT-08 AC2, PRD FR-EXPR-05: in strict mode, a call of a function that the game did not register halts the flow once its call has run as in non-strict mode",
+      "steps": [
+        {
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000000QAY"
+            },
+            {
+              "at": "cn_00000000000000000000000BRN",
+              "code": "function_unregistered",
+              "event": "error",
+              "expression": "condition"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000000QAY"
+            }
+          ],
+          "input": {
+            "call": "start"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_00000000000000000000000GTE",
+                "text": "Try the gate"
+              }
+            ],
+            "halted": true,
+            "node": "nd_00000000000000000000000QAY",
+            "phase": "awaiting_choice",
+            "text": "gold=2"
+          }
+        },
+        {
+          "events": [
+            {
+              "code": "flow_halted",
+              "event": "error"
+            }
+          ],
+          "input": {
+            "call": "choose",
+            "choice": "cn_00000000000000000000000GTE"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_00000000000000000000000GTE",
+                "text": "Try the gate"
+              }
+            ],
+            "halted": true,
+            "node": "nd_00000000000000000000000QAY",
+            "phase": "awaiting_choice",
+            "text": "gold=2"
+          }
+        },
+        {
+          "events": [],
+          "input": {
+            "call": "register_function",
+            "function": "has_item",
+            "result": {
+              "type": "bool",
+              "value": true
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_00000000000000000000000GTE",
+                "text": "Try the gate"
+              }
+            ],
+            "halted": true,
+            "node": "nd_00000000000000000000000QAY",
+            "phase": "awaiting_choice",
+            "text": "gold=2"
+          }
+        },
+        {
+          "calls": [
+            {
+              "args": [
+                {
+                  "type": "string",
+                  "value": "lantern"
+                }
+              ],
+              "function": "has_item"
+            }
+          ],
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000000QAY"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000000QAY"
+            }
+          ],
+          "input": {
+            "call": "reset"
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_00000000000000000000000BRN",
+                "text": "Light the lantern"
+              },
+              {
+                "id": "cn_00000000000000000000000GTE",
+                "text": "Try the gate"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000000QAY",
+            "phase": "awaiting_choice",
+            "text": "gold=2"
+          }
+        }
+      ],
+      "strict": true
+    }
+  ]
+}

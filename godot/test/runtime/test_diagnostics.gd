@@ -309,6 +309,11 @@ func _all_cases() -> Array:
 			[_assign(GOLD, "gold", _int(5)), _assign(GOLD, "gold", _int(0)),
 				_assign(NAME, "name", _string("after"))]),
 			_with_a_long_evaluation, reset, _rests_with.bind({GOLD: 5, NAME: "Ann"}), EXPRESSION),
+		_case(StorycreepRuntime.FUNCTION_UNREGISTERED, _with_a_host_function("unregistered"), none, reset,
+			_rests_with.bind({GOLD: 5}), EXPRESSION + ["function"]),
+		_case(StorycreepRuntime.FUNCTION_RESULT_INVALID, _with_a_host_function("invalid"),
+			func(r): r.register_function("coins", func(): return "seven"), reset,
+			_rests_with.bind({GOLD: 5}), EXPRESSION + ["function", "value"]),
 		_case(StorycreepRuntime.JUMPER_BROKEN, Conformance.snapshot("jumpers"), reset, _goto_at.bind(BROKEN),
 			_moved_nowhere, ["at"]),
 		_case(StorycreepRuntime.FLOW_LOOP, Conformance.snapshot("branches"), reset,
@@ -398,6 +403,18 @@ func _copy(dir: String, suite: String, edits: Dictionary) -> String:
 # START runs, as it is entered, the script of source and statements.
 func _with_start_script(dir: String, source: String, statements: Array) -> String:
 	return _copy(dir, "choices", {"boards/main.json": _with_on_enter.bind(source, statements)})
+
+
+# _with_a_host_function returns a copy of the choices suite's snapshot that
+# declares the host function coins, which its START adds to 5 as it is
+# entered.
+func _with_a_host_function(dir: String) -> String:
+	return _copy(dir, "choices", {
+		"boards/main.json": _with_on_enter.bind("gold = coins() + 5",
+			[_assign(GOLD, "gold", _bin("add", _call("coins", []), _int(5)))]),
+		"project/settings.json": _with_key.bind("functions",
+			[{"name": "coins", "parameters": [], "pure": true, "returns": "int"}]),
+	})
 
 
 static func _with_on_enter(board: Dictionary, source: String, statements: Array) -> void:

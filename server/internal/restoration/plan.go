@@ -106,6 +106,7 @@ func (d *draft) plan(r *release) error {
 	d.restoreFolders()
 	d.settleValues(func(id string) bool { _, ok := r.components[id]; return ok })
 	d.planEntry(r)
+	d.is.Functions = r.functions
 	return nil
 }
 
@@ -342,9 +343,9 @@ func (d *draft) planEntry(r *release) {
 	if boardID == r.entryBoard && nodeID == r.entryNode {
 		return
 	}
-	d.entryIs = project.ProjectEntry{}
+	d.is.Entry = project.ProjectEntry{}
 	if r.entryNode != "" {
-		d.entryIs = project.ProjectEntry{BoardID: encode(ids.Board, r.entryBoard),
+		d.is.Entry = project.ProjectEntry{BoardID: encode(ids.Board, r.entryBoard),
 			NodeID: encode(ids.Node, r.entryNode)}
 	}
 }
@@ -353,7 +354,7 @@ func (d *draft) planEntry(r *release) {
 // it is, starts the flow at once the restoration has left the boards as it
 // does, as the serializer reads it (§6.5), or neither.
 func (d *draft) resolvedEntry() (boardID, nodeID string) {
-	e := d.entryIs
+	e := d.is.Entry
 	if e.NodeID != "" {
 		n, err := uuidOf(e.NodeID)
 		if err != nil || !d.nodeLive(n) {

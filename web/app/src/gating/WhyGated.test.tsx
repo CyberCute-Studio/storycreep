@@ -78,7 +78,13 @@ function answer(
     };
     switch (operation) {
       case "getProject":
-        return { ...testProject, id: testProjectId, role, entry: w.entry };
+        return {
+          ...testProject,
+          id: testProjectId,
+          role,
+          entry: w.entry,
+          functions: w.functions,
+        };
       case "listVariables":
         return page(w.variables);
       case "listComponentTypes":
@@ -270,6 +276,28 @@ describe("why a node is gated", () => {
     expect(document.activeElement).toBe(hide);
     await user.click(hide);
     expect(within(why).queryByRole("status")).toBeNull();
+  });
+
+  it("says what a function of the game's must give, and does not say that it never does", async () => {
+    const user = userEvent.setup();
+    const { w, goal, choice } = gatedWorld();
+    w.functions = [
+      {
+        name: "has_item",
+        parameters: [{ name: "item", type: "string" }],
+        returns: "bool",
+        pure: true,
+      },
+    ];
+    w.connectionOf(choice).condition = expression('not has_item("lamp")');
+    answer(w);
+    const why = await openNode(w, goal);
+    expect(await explain(user, why)).toBe(
+      "The flow can reach this node once each of the 2 conditions below holds as it comes to it.",
+    );
+    expect(listed(why, "Conditions along the path")[0]).toBe(
+      "Start → Middle · choice “Ask her”This must hold: it is not so that (the result of the game's function has_item for “lamp” is true)",
+    );
   });
 
   // Verifies: FR-DEP-05/AC2

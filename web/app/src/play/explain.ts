@@ -8,6 +8,7 @@
 import {
   type Env,
   evaluate,
+  type HostFunction,
   type Node,
   type Range,
   type Value,
@@ -15,16 +16,19 @@ import {
 } from "@storycreep/shared/expr";
 import { shownValue } from "./values";
 
-/** What explaining a condition reads of the runtime: its values and its visit counts. */
+/** What explaining a condition reads of the runtime: its values and its visit counts, and the project's host functions, with what play mode answers a call of each with. */
 export interface Reader {
   variable(id: string): Value;
   attribute(component: string, attribute: string): Value;
   visits(node: string): number;
+  function(name: string): HostFunction | undefined;
+  /** Returns the value of a call of the host function of the name. */
+  call(name: string): Value;
 }
 
 /** A value that a failed part of a condition reads, as the author view names it. */
 export interface PartRead {
-  /** The variable or the attribute as the condition's source writes it, as global.gold or elara.trust. */
+  /** The variable, the attribute, or the call of a host function as the condition's source writes it, as global.gold, elara.trust, or has_item("lamp"). */
   readonly name: string;
   /** Its value, as shownValue writes it. */
   readonly value: string;
@@ -70,15 +74,22 @@ export function failedParts(
     const reads: PartRead[] = [];
     const seen = new Set<string>();
     walk(m, (x) => {
-      if (x.kind !== "var" && x.kind !== "attr") {
+      const host = x.kind === "call" && env.function(x.function) !== undefined;
+      if (x.kind !== "var" && x.kind !== "attr" && !host) {
         return;
       }
-      const key = x.kind === "var" ? x.ref : `${x.ref}/${x.attribute}`;
+      const name = text(x.src);
+      const key =
+        x.kind === "var"
+          ? x.ref
+          : x.kind === "attr"
+            ? `${x.ref}/${x.attribute}`
+            : name;
       if (seen.has(key)) {
         return;
       }
       seen.add(key);
-      reads.push({ name: text(x.src), value: shownValue(evaluate(x, env)) });
+      reads.push({ name, value: shownValue(evaluate(x, env)) });
     });
     parts.push({ source: text(m.src), reads });
   };
@@ -97,6 +108,8 @@ function readOnly(r: Reader): Env {
     setVariable: () => {},
     setAttribute: () => {},
     signal: () => {},
+    function: (name) => r.function(name),
+    call: (f) => r.call(f.name),
     error: () => {},
   };
 }

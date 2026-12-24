@@ -66,6 +66,8 @@ const screens = [
   "variables",
   "a variable's panel",
   "new variable dialog",
+  "functions",
+  "new function dialog",
   "components",
   "a component's panel",
   "component types",
@@ -572,6 +574,21 @@ test("a project's screens fit their Czech text", async ({ page }) => {
     }),
     { type: "board.create", payload: { id: sketch, name: "Náčrt" } },
     { type: "board.delete", payload: { id: sketch, confirm: true } },
+    {
+      type: "project.add_function",
+      payload: {
+        function: {
+          name: "has_item",
+          parameters: [
+            { name: "item", type: "string" },
+            { name: "count", type: "int" },
+          ],
+          returns: "bool",
+          pure: true,
+          description: "Zda má hráč u sebe alespoň tolik kusů předmětu.",
+        },
+      },
+    },
   ]);
   await publish(page.request, session, projectId, "1.0.0", "První vydání");
   const variable = (
@@ -632,6 +649,17 @@ test("a project's screens fit their Czech text", async ({ page }) => {
   const variablePanel = panelOf(page, variable.key);
   await expect(variablePanel).toBeVisible();
   await check(page, "a variable's panel");
+
+  await page.goto(`${at}/functions`);
+  await titled(page, "functions.title");
+  await expect(page.getByText("has_item(")).toBeVisible();
+  await check(page, "functions");
+  await checkDialog(
+    page,
+    "functions.new",
+    page.getByRole("dialog", { name: t("functions.create_title") }),
+    "new function dialog",
+  );
 
   await page.goto(`${at}/components`);
   await titled(page, "components.title");

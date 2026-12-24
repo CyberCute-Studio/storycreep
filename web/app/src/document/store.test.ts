@@ -6,6 +6,7 @@ import {
   type CommandResultBody,
   type Connection,
   type Folder,
+  type HostFunction,
   NetworkError,
   type Node,
   type RichTextDoc,
@@ -1725,6 +1726,170 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
       name: "Harbour at night",
       color: "blue",
       rev: 5,
+    });
+  });
+
+  describe("of the project's host functions, which are compared one by one", () => {
+    const f = (name: string, returns: HostFunction["returns"] = "bool") => ({
+      name,
+      parameters: [],
+      returns,
+      pure: true,
+    });
+    /**
+     * Serves the project with the functions had, whose first batch is
+     * refused, as another session's left it with theirs since, and whose
+     * next one applies, and leaves it with left.
+     */
+    const declares = async (
+      had: HostFunction[],
+      theirs: HostFunction[],
+      left: HostFunction[] = [],
+    ) => {
+      const at = (rev: number, functions: HostFunction[]) => ({
+        ...testProject,
+        rev,
+        seq: rev,
+        ...(functions.length === 0 ? {} : { functions }),
+      });
+      let project = at(1, had);
+      const server = serve({
+        ...tree([]),
+        getProject: () => project,
+        applyCommands: () => {
+          if (project.rev > 1) {
+            project = at(3, left);
+            return applied(3, [{ id: project.id, rev: 3 }]);
+          }
+          project = at(2, theirs);
+          throw refused(409, {
+            code: "revision_conflict",
+            details: {
+              conflicts: [
+                {
+                  command: 0,
+                  command_id: "00000000-0000-7000-8000-000000000001",
+                  type: "project.change_function",
+                  id: project.id,
+                  expected_rev: 1,
+                  exists: true,
+                  current_rev: 2,
+                },
+              ],
+              states: { [project.id]: project },
+            },
+          });
+        },
+      });
+      return { server, doc: (await open()).doc };
+    };
+    const expected_rev = { [testProject.id]: 1 };
+    const change = (name: string, to: HostFunction): Command => ({
+      type: "project.change_function",
+      payload: { name, function: to },
+      expected_rev,
+    });
+    const remove = (name: string): Command => ({
+      type: "project.delete_function",
+      payload: { name },
+      expected_rev,
+    });
+    const add = (to: HostFunction): Command => ({
+      type: "project.add_function",
+      payload: { function: to },
+      expected_rev,
+    });
+    // Functions of the names that every object has are functions as any.
+    const a = f("constructor");
+    const b = f("toString");
+    const other = f("roll");
+
+    it.each<[string, Command, HostFunction[], HostFunction[], HostFunction[]]>([
+      [
+        "a change of one is sent again where another was declared elsewhere",
+        change(a.name, f(a.name, "int")),
+        [a, b],
+        [a, other, b],
+        [f(a.name, "int"), other, b],
+      ],
+      [
+        "a change of one is sent again where another was changed elsewhere",
+        change(a.name, f(a.name, "int")),
+        [a, b],
+        [a, f(b.name, "int")],
+        [f(a.name, "int"), f(b.name, "int")],
+      ],
+      [
+        "a change of one is sent again where it was changed to the same elsewhere",
+        change(a.name, f(a.name, "int")),
+        [a, b],
+        [f(a.name, "int"), b],
+        [f(a.name, "int"), b],
+      ],
+      [
+        "a deletion of one is sent again where another was deleted elsewhere",
+        remove(a.name),
+        [a, b],
+        [a],
+        [],
+      ],
+      [
+        "a new one is sent again where the first of the project was declared elsewhere",
+        add(a),
+        [],
+        [b],
+        [a, b],
+      ],
+    ])("%s", async (_, command, had, theirs, left) => {
+      const { server, doc } = await declares(had, theirs, left);
+      await doc.send([command]);
+      expect(server.batches.map(([c]) => c.expected_rev)).toEqual([
+        { [testProject.id]: 1 },
+        { [testProject.id]: 2 },
+      ]);
+      expect(doc.store.getState().view.project?.functions ?? []).toEqual(left);
+    });
+
+    it.each<[string, Command, HostFunction[]]>([
+      [
+        "a change of one is refused where it was changed elsewhere",
+        change(a.name, f(a.name, "int")),
+        [f(a.name, "float"), b],
+      ],
+      [
+        "a change of one is refused where it was deleted elsewhere",
+        change(a.name, f(a.name, "int")),
+        [b],
+      ],
+      [
+        "a change of one that leaves it as it was is refused where it was changed elsewhere, which it would take back",
+        change(a.name, a),
+        [f(a.name, "int"), b],
+      ],
+      [
+        "a new name of one is refused where it was changed elsewhere",
+        change(a.name, other),
+        [f(a.name, "int"), b],
+      ],
+      [
+        "a new name of one is refused where another of that name was declared elsewhere",
+        change(a.name, other),
+        [a, f(other.name, "int"), b],
+      ],
+      [
+        "a deletion of one is refused where it was changed elsewhere",
+        remove(a.name),
+        [f(a.name, "int"), b],
+      ],
+    ])("%s", async (_, command, theirs) => {
+      const { server, doc } = await declares([a, b], theirs);
+      const error = await doc.send([command]).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ConflictError);
+      expect(
+        (error as ConflictError).overlaps[0].fields.map((o) => o.field),
+      ).toEqual(["functions"]);
+      expect(server.batches).toHaveLength(1);
+      expect(doc.store.getState().view.project?.functions).toEqual(theirs);
     });
   });
 

@@ -5,8 +5,9 @@ extends RefCounted
 # runs them (PRD §8.6, FR-GODOT-06 AC1, plan note N110), as the Go reference
 # runtime's TestConformance and play mode's web/shared/src/flow/testing.ts
 # run them: each scenario a new runtime of its suite's snapshot, each step's
-# call emitting the events of the step, in order, and leaving the view of the
-# step, and the state, where the step has one; every number read as the
+# call emitting the events of the step, in order, calling the host functions
+# that the step's calls say, and leaving the view of the step, and the state,
+# where the step has one; every number read as the
 # double nearest it, correctly rounded, as the suite's README asks, which
 # Godot's JSON alone does not read it as (runtime/loader.gd, exact_numbers);
 # and each value typed by its declaration, never by its JSON form.
@@ -192,12 +193,15 @@ static func same_value(a, b) -> bool:
 static func run_scenario(suite: String, sc: Dictionary, r: StorycreepRuntime, recorder: Recorder) -> Array:
 	var failures := []
 	var steps: Array = sc.steps
+	# The registered functions keep the array, and append to it.
+	var calls := []
 	for i in steps.size():
 		var st: Dictionary = steps[i]
 		var where := "%s: %s: step %d (%s)" % [suite, sc.note, i + 1, st.input.call]
 		recorder.take()
 		var loaded := {}
-		var problem := call_of(r, st.input, loaded)
+		calls.clear()
+		var problem := call_of(r, st.input, loaded, calls)
 		if problem != "":
 			failures.append("%s: %s" % [where, problem])
 			break
@@ -209,6 +213,8 @@ static func run_scenario(suite: String, sc: Dictionary, r: StorycreepRuntime, re
 		var events := recorder.take()
 		if not same_events(events, st.events):
 			failures.append("%s: events %s; want %s" % [where, JSON.stringify(events), JSON.stringify(st.events)])
+		if not same_calls(calls, st.get("calls", [])):
+			failures.append("%s: calls %s; want %s" % [where, JSON.stringify(calls), JSON.stringify(st.get("calls", []))])
 		var view := view_of(r)
 		if JSON.stringify(view, "", true) != JSON.stringify(st.view, "", true):
 			failures.append("%s: view %s; want %s" % [where, JSON.stringify(view, "", true),
@@ -223,7 +229,8 @@ static func run_scenario(suite: String, sc: Dictionary, r: StorycreepRuntime, re
 # call_of makes the input's call of r, its values typed by their
 # declarations, and returns why it could not, or "", setting loaded, of a
 # load_state, to what it could not keep of its state, as a step writes it.
-static func call_of(r: StorycreepRuntime, input: Dictionary, loaded: Dictionary = {}) -> String:
+# What a register_function registers appends each of its calls to calls.
+static func call_of(r: StorycreepRuntime, input: Dictionary, loaded: Dictionary = {}, calls: Array = []) -> String:
 	var board := String(input.get("board", ""))
 	var node := String(input.get("node", ""))
 	match input.call:
@@ -247,6 +254,8 @@ static func call_of(r: StorycreepRuntime, input: Dictionary, loaded: Dictionary 
 			if def.is_empty():
 				return "set_attribute of %s of %s, which is no attribute" % [input.attribute, input.component]
 			r.set_attribute(input.component, input.attribute, typed(input.value, def.type))
+		"register_function":
+			r.register_function(input.function, callable_of(input, calls))
 		"load_state":
 			var result := r.load_state(input.state)
 			if not result.ok:
@@ -258,6 +267,37 @@ static func call_of(r: StorycreepRuntime, input: Dictionary, loaded: Dictionary 
 		_:
 			return "%s is no call" % input.call
 	return ""
+
+
+# callable_of returns the function that input, a register_function's,
+# registers: one that appends its call to calls, as {"function", "args": its
+# arguments' values}, and returns the input's result, typed by its type, or
+# nothing where it has none.
+static func callable_of(input: Dictionary, calls: Array) -> Callable:
+	var name: String = input.function
+	var result = typed(input.result.value, input.result.type) if input.has("result") else null
+	# As many arguments as a function of the suite's has, null for one that
+	# the call does not give, which no value of the language is.
+	return func(a = null, b = null):
+		calls.append({"function": name, "args": [a, b].filter(func(v): return v != null)})
+		return result
+
+
+# same_calls reports whether got, as callable_of records them, are want, a
+# step's: calls of the same functions in the same order, each with arguments
+# of the same types and values.
+static func same_calls(got: Array, want: Array) -> bool:
+	if got.size() != want.size():
+		return false
+	for i in got.size():
+		var args: Array = got[i].args
+		if got[i].function != want[i].function or args.size() != want[i].args.size():
+			return false
+		for k in args.size():
+			var w: Dictionary = want[i].args[k]
+			if TYPES.get(typeof(args[k]), "") != w.type or not same_value(args[k], typed(w.value, w.type)):
+				return false
+	return true
 
 
 # definition returns the attribute definition of the attribute of the

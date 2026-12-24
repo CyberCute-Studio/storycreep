@@ -189,6 +189,8 @@ test.each([
             setVariable: () => {},
             setAttribute: () => {},
             signal: () => {},
+            function: () => undefined,
+            call: () => NONE,
             error: () => {},
           };
           expect(holds(negated(n), env)).toBe(!holds(n, env));

@@ -1,0 +1,501 @@
+{
+  "board": {
+    "entryNodeId": "nd_00000000000000000000000QAY",
+    "id": "bd_0000000000000000000000HARB",
+    "name": "Harbour",
+    "slug": "harbour"
+  },
+  "connections": [
+    {
+      "condition": {
+        "ast": {
+          "args": [
+            {
+              "kind": "lit",
+              "type": "string",
+              "value": "lantern"
+            }
+          ],
+          "function": "has_item",
+          "kind": "call"
+        },
+        "source": "has_item(\"lantern\")"
+      },
+      "from": "nd_00000000000000000000000QAY",
+      "fromPort": "out",
+      "id": "cn_00000000000000000000000BRN",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Light the lantern"
+          }
+        ]
+      },
+      "order": 0,
+      "to": "nd_00000000000000000000000HAK"
+    },
+    {
+      "from": "nd_00000000000000000000000QAY",
+      "fromPort": "out",
+      "id": "cn_00000000000000000000000GTE",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Try the gate"
+          }
+        ]
+      },
+      "order": 2,
+      "to": "nd_0000000000000000000000GATE"
+    },
+    {
+      "from": "nd_0000000000000000000000GATE",
+      "fromPort": "bo_00000000000000000000000ESE",
+      "id": "cn_00000000000000000000000NAY",
+      "order": 0,
+      "to": "nd_0000000000000000000000SHVT"
+    },
+    {
+      "condition": {
+        "ast": {
+          "kind": "binary",
+          "left": {
+            "kind": "binary",
+            "left": {
+              "kind": "var",
+              "name": "gold",
+              "ref": "var_000000000000000000000000G1"
+            },
+            "op": "gt",
+            "right": {
+              "kind": "lit",
+              "type": "int",
+              "value": 5
+            }
+          },
+          "op": "and",
+          "right": {
+            "args": [
+              {
+                "kind": "lit",
+                "type": "string",
+                "value": "rope"
+              }
+            ],
+            "function": "has_item",
+            "kind": "call"
+          }
+        },
+        "source": "gold > 5 and has_item(\"rope\")"
+      },
+      "from": "nd_00000000000000000000000QAY",
+      "fromPort": "out",
+      "id": "cn_00000000000000000000000RPE",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Throw the rope"
+          }
+        ]
+      },
+      "order": 1,
+      "to": "nd_0000000000000000000000NEST"
+    },
+    {
+      "from": "nd_0000000000000000000000GATE",
+      "fromPort": "bo_00000000000000000000000KEY",
+      "id": "cn_00000000000000000000000YES",
+      "order": 0,
+      "to": "nd_00000000000000000000000HAK"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "nd_00000000000000000000000HAK",
+      "isEnding": true,
+      "kind": "narration",
+      "onEnter": {
+        "ast": {
+          "kind": "script",
+          "statements": [
+            {
+              "kind": "assign",
+              "op": "+=",
+              "target": {
+                "kind": "var",
+                "name": "gold",
+                "ref": "var_000000000000000000000000G1"
+              },
+              "value": {
+                "args": [
+                  {
+                    "kind": "lit",
+                    "type": "string",
+                    "value": "cellar"
+                  }
+                ],
+                "function": "open_chest",
+                "kind": "call"
+              }
+            },
+            {
+              "args": [
+                {
+                  "kind": "lit",
+                  "type": "string",
+                  "value": "chest"
+                },
+                {
+                  "kind": "binary",
+                  "left": {
+                    "kind": "var",
+                    "name": "gold",
+                    "ref": "var_000000000000000000000000G1"
+                  },
+                  "op": "gt",
+                  "right": {
+                    "kind": "lit",
+                    "type": "int",
+                    "value": 2
+                  }
+                }
+              ],
+              "function": "play_sound",
+              "kind": "call"
+            },
+            {
+              "kind": "assign",
+              "op": "=",
+              "target": {
+                "kind": "var",
+                "name": "who",
+                "ref": "var_000000000000000000000000W1"
+              },
+              "value": {
+                "args": [],
+                "function": "player_name",
+                "kind": "call"
+              }
+            },
+            {
+              "kind": "assign",
+              "op": "=",
+              "target": {
+                "kind": "var",
+                "name": "standing",
+                "ref": "var_000000000000000000000000H1"
+              },
+              "value": {
+                "kind": "binary",
+                "left": {
+                  "args": [
+                    {
+                      "kind": "lit",
+                      "type": "string",
+                      "value": "guild"
+                    },
+                    {
+                      "kind": "var",
+                      "name": "gold",
+                      "ref": "var_000000000000000000000000G1"
+                    }
+                  ],
+                  "function": "faction_standing",
+                  "kind": "call"
+                },
+                "op": "add",
+                "right": {
+                  "kind": "lit",
+                  "type": "int",
+                  "value": 1
+                }
+              }
+            }
+          ]
+        },
+        "source": "gold += open_chest(\"cellar\")\nplay_sound(\"chest\", gold > 2)\nwho = player_name()\nstanding = faction_standing(\"guild\", gold) + 1"
+      },
+      "position": {
+        "x": 400,
+        "y": 0
+      },
+      "text": {
+        "preview": "gold={gold} standing={standing} who={who}",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "gold="
+          },
+          {
+            "kind": "value",
+            "marks": [],
+            "name": "gold",
+            "ref": "var_000000000000000000000000G1"
+          },
+          {
+            "kind": "text",
+            "marks": [],
+            "value": " standing="
+          },
+          {
+            "kind": "value",
+            "marks": [],
+            "name": "standing",
+            "ref": "var_000000000000000000000000H1"
+          },
+          {
+            "kind": "text",
+            "marks": [],
+            "value": " who="
+          },
+          {
+            "kind": "value",
+            "marks": [],
+            "name": "who",
+            "ref": "var_000000000000000000000000W1"
+          }
+        ]
+      },
+      "type": "element"
+    },
+    {
+      "id": "nd_00000000000000000000000QAY",
+      "isEnding": false,
+      "kind": "narration",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "text": {
+        "preview": "gold={gold}",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "gold="
+          },
+          {
+            "kind": "value",
+            "marks": [],
+            "name": "gold",
+            "ref": "var_000000000000000000000000G1"
+          }
+        ]
+      },
+      "type": "element"
+    },
+    {
+      "id": "nd_0000000000000000000000GATE",
+      "outputs": [
+        {
+          "condition": {
+            "ast": {
+              "kind": "binary",
+              "left": {
+                "kind": "binary",
+                "left": {
+                  "kind": "binary",
+                  "left": {
+                    "kind": "var",
+                    "name": "gold",
+                    "ref": "var_000000000000000000000000G1"
+                  },
+                  "op": "gt",
+                  "right": {
+                    "kind": "lit",
+                    "type": "int",
+                    "value": 5
+                  }
+                },
+                "op": "and",
+                "right": {
+                  "args": [
+                    {
+                      "kind": "lit",
+                      "type": "string",
+                      "value": "key"
+                    }
+                  ],
+                  "function": "has_item",
+                  "kind": "call"
+                }
+              },
+              "op": "or",
+              "right": {
+                "args": [
+                  {
+                    "kind": "lit",
+                    "type": "string",
+                    "value": "pick"
+                  }
+                ],
+                "function": "has_item",
+                "kind": "call"
+              }
+            },
+            "source": "gold > 5 and has_item(\"key\") or has_item(\"pick\")"
+          },
+          "id": "bo_00000000000000000000000KEY",
+          "kind": "if",
+          "order": 0
+        },
+        {
+          "id": "bo_00000000000000000000000ESE",
+          "kind": "else",
+          "order": 1
+        }
+      ],
+      "position": {
+        "x": 200,
+        "y": 0
+      },
+      "type": "branch"
+    },
+    {
+      "id": "nd_0000000000000000000000NEST",
+      "isEnding": true,
+      "kind": "narration",
+      "onEnter": {
+        "ast": {
+          "kind": "script",
+          "statements": [
+            {
+              "kind": "assign",
+              "op": "=",
+              "target": {
+                "kind": "var",
+                "name": "gold",
+                "ref": "var_000000000000000000000000G1"
+              },
+              "value": {
+                "kind": "binary",
+                "left": {
+                  "args": [
+                    {
+                      "args": [
+                        {
+                          "kind": "binary",
+                          "left": {
+                            "kind": "lit",
+                            "type": "int",
+                            "value": 1
+                          },
+                          "op": "div",
+                          "right": {
+                            "kind": "lit",
+                            "type": "int",
+                            "value": 0
+                          }
+                        }
+                      ],
+                      "function": "to_string",
+                      "kind": "call"
+                    }
+                  ],
+                  "function": "open_chest",
+                  "kind": "call"
+                },
+                "op": "add",
+                "right": {
+                  "args": [
+                    {
+                      "args": [],
+                      "function": "player_name",
+                      "kind": "call"
+                    }
+                  ],
+                  "function": "open_chest",
+                  "kind": "call"
+                }
+              }
+            },
+            {
+              "kind": "assign",
+              "op": "=",
+              "target": {
+                "kind": "var",
+                "name": "who",
+                "ref": "var_000000000000000000000000W1"
+              },
+              "value": {
+                "kind": "binary",
+                "left": {
+                  "args": [],
+                  "function": "player_name",
+                  "kind": "call"
+                },
+                "op": "add",
+                "right": {
+                  "kind": "lit",
+                  "type": "string",
+                  "value": "!"
+                }
+              }
+            }
+          ]
+        },
+        "source": "gold = open_chest(to_string(1 / 0)) + open_chest(player_name())\nwho = player_name() + \"!\""
+      },
+      "position": {
+        "x": 600,
+        "y": 0
+      },
+      "text": {
+        "preview": "gold={gold} who={who}",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "gold="
+          },
+          {
+            "kind": "value",
+            "marks": [],
+            "name": "gold",
+            "ref": "var_000000000000000000000000G1"
+          },
+          {
+            "kind": "text",
+            "marks": [],
+            "value": " who="
+          },
+          {
+            "kind": "value",
+            "marks": [],
+            "name": "who",
+            "ref": "var_000000000000000000000000W1"
+          }
+        ]
+      },
+      "type": "element"
+    },
+    {
+      "id": "nd_0000000000000000000000SHVT",
+      "isEnding": true,
+      "kind": "narration",
+      "position": {
+        "x": 800,
+        "y": 0
+      },
+      "text": {
+        "preview": "Shut.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Shut."
+          }
+        ]
+      },
+      "type": "element"
+    }
+  ],
+  "schemaVersion": 1
+}

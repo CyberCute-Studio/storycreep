@@ -5,7 +5,8 @@ extends RefCounted
 ## FR-EXPR-04): its ast_version, the newest whose constructs a runtime of the
 ## addon must evaluate, which a snapshot's astVersion above is refused for as
 ## ast_unsupported, and the names of its built-in functions, which an AST's
-## call of another name is refused for as unknown_construct. Validate
+## call of another name is refused for as unknown_construct, unless the
+## snapshot declares a host function of it (FR-EXPR-05). Validate
 ## (editor/validate/validate.gd, plan item 100) and the runtime's loader
 ## (loader.gd, item 102) check a snapshot against them, and so will its
 ## evaluator (item 103). A test of the server holds both to the Go language's
@@ -15,7 +16,7 @@ extends RefCounted
 ## (plugin.gd).
 
 ## The ast_version of the language that the addon evaluates.
-const AST_VERSION := 1
+const AST_VERSION := 2
 
 ## The names of the built-in functions, sorted.
 const FUNCTIONS := [

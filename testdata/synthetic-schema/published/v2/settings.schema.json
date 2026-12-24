@@ -51,20 +51,105 @@
       ],
       "type": "object"
     },
+    "Function": {
+      "additionalProperties": {
+        "$ref": "#/$defs/AnyValue"
+      },
+      "description": "A host function's declaration: a function that the game registers, and the project's expressions call (FR-EXPR-05).",
+      "properties": {
+        "description": {
+          "description": "What the function does. Without it, the function has no description.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "description": "The name by which expressions call the function and the game registers it, unique among the project's functions. A call of the name is the function's, though a later version of the language may have a built-in of it.",
+          "maxLength": 64,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "type": "string"
+        },
+        "parameters": {
+          "description": "The function's parameters, in order, [] for none, each of which every call gives a value.",
+          "items": {
+            "$ref": "#/$defs/Parameter"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "pure": {
+          "description": "Whether the function has no effect, so that a condition may call it, and a script may not call it as a statement. One that is not pure is called in scripts alone, as a value or as a statement, which drops what it gives.",
+          "type": "boolean"
+        },
+        "returns": {
+          "description": "The type of what the function gives. A call of a function that the game did not register, or that gives a value of another type, gives the type's zero value, with a runtime error (PRD §5.8.7).",
+          "enum": [
+            "bool",
+            "int",
+            "float",
+            "string"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "parameters",
+        "pure",
+        "returns"
+      ],
+      "type": "object"
+    },
     "NodeId": {
       "description": "A node's ID, in its canonical spelling (PRD §5.2).",
       "pattern": "^nd_[01234567][0123456789ABCDEFGHJKMNPQRSTVWXYZ]{25}$",
       "type": "string"
     },
+    "Parameter": {
+      "additionalProperties": {
+        "$ref": "#/$defs/AnyValue"
+      },
+      "description": "A parameter of a host function (FR-EXPR-05).",
+      "properties": {
+        "name": {
+          "description": "The parameter's name, for readers alone, unique among its function's: a call gives its arguments in order.",
+          "maxLength": 64,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "type": "string"
+        },
+        "type": {
+          "description": "The type of the value that a call gives the parameter, an int widened for a float.",
+          "enum": [
+            "bool",
+            "int",
+            "float",
+            "string"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "type": "object"
+    },
     "Settings": {
       "additionalProperties": {
         "$ref": "#/$defs/AnyValue"
       },
-      "description": "A snapshot's project/settings.json: the project's entry and the signals that its scripts emit (PRD §6.3).",
+      "description": "A snapshot's project/settings.json: the project's entry, the host functions that it declares, and the signals that its scripts emit (PRD §6.3).",
       "properties": {
         "entry": {
           "$ref": "#/$defs/Entry",
           "description": "Where the flow starts, as the manifest's entry. Without it, the project has none."
+        },
+        "functions": {
+          "description": "The host functions that the project declares, which its expressions call by their names and the game registers, sorted by name, whether or not an expression calls them (FR-EXPR-05). Without it, the project declares none.",
+          "items": {
+            "$ref": "#/$defs/Function"
+          },
+          "minItems": 1,
+          "type": "array"
         },
         "schemaVersion": {
           "const": 2,

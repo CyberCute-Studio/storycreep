@@ -359,7 +359,7 @@ export function undoTooLarge(error: unknown): boolean {
 }
 
 /** Reports whether error is the server's own answer, with the error envelope, rather than none. */
-function answered(error: unknown): boolean {
+export function answered(error: unknown): boolean {
   return error instanceof ApiError && error.error !== undefined;
 }
 
@@ -7617,6 +7617,7 @@ export class ProjectDocument {
         ...(moves(entry.commands, id, true) ? ["order"] : []),
         ...(retypes(entry.commands, id) ? ["default"] : []),
       ];
+      const functions = functionsWritten(entry.commands);
       const fields = [];
       for (const field of new Set([
         ...Object.keys(base),
@@ -7629,7 +7630,13 @@ export class ProjectDocument {
         const value = mine?.[field];
         const values = byValue.has(field)
           ? namedValues(value, base[field], state[field])
-          : undefined;
+          : declaresFunctions(id, field)
+            ? {
+                mine: functionsByName(value),
+                was: functionsByName(base[field]),
+                now: functionsByName(state[field]),
+              }
+            : undefined;
         const overlapping =
           values === undefined
             ? overlapsAt(
@@ -7657,6 +7664,7 @@ export class ProjectDocument {
                     ? values.was[key]
                     : defaultOf(this.confirmed, key),
                   values.now[key],
+                  declaresFunctions(id, field) && functions.has(key),
                 ),
               );
         if (overlapping) {
@@ -7816,6 +7824,45 @@ function defaultOf(doc: Doc, id: string): unknown {
   return typeOfAttribute(doc.componentTypes, id)?.attributes.find(
     (attribute) => attribute.id === id,
   )?.default;
+}
+
+/**
+ * Reports whether field, of the entity of id, is the project's host
+ * functions, a list of which each is declared, changed, and deleted by a
+ * command of its own (FR-EXPR-05): a conflict compares them one by one, by
+ * their names, so that a change of one made elsewhere does not overlap the
+ * batch's change of another, as of a component's values (fieldsOfValues).
+ */
+function declaresFunctions(id: string, field: string): boolean {
+  return field === "functions" && placeOf(id)?.of === "project";
+}
+
+/**
+ * Returns the names of the host functions that commands change, as they leave
+ * them. Such a command writes the function whole, even where it leaves it as
+ * the page showed it, and would then take a change of it made elsewhere back
+ * unasked, as a change of a type does its default (ProjectDocument.overlaps).
+ */
+function functionsWritten(commands: readonly CommandBody[]): Set<string> {
+  return new Set(
+    commands.flatMap((command) => {
+      const { function: f } = command.payload as {
+        function?: { name: string };
+      };
+      return command.type === "project.change_function" && f !== undefined
+        ? [f.name]
+        : [];
+    }),
+  );
+}
+
+/** Returns the host functions of a project's list, each by its name, or none of a project that declares none, whose list is left out: an object without a prototype, as a function may have the name of what one has, as constructor. */
+function functionsByName(list: unknown): Record<string, unknown> {
+  const functions: Record<string, unknown> = Object.create(null);
+  for (const f of (list ?? []) as readonly { name: string }[]) {
+    functions[f.name] = f;
+  }
+  return functions;
 }
 
 /** Returns a field of values as a batch leaves it, as the page showed it, and as it is now, or undefined unless each holds values by their names. */

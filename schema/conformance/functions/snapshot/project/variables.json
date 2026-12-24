@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "variables": [
+    {
+      "default": 2,
+      "id": "var_000000000000000000000000G1",
+      "key": "gold",
+      "scope": "global",
+      "type": "int"
+    },
+    {
+      "default": 0.5,
+      "id": "var_000000000000000000000000H1",
+      "key": "standing",
+      "scope": "global",
+      "type": "float"
+    },
+    {
+      "default": "nobody",
+      "id": "var_000000000000000000000000W1",
+      "key": "who",
+      "scope": "global",
+      "type": "string"
+    }
+  ]
+}

@@ -464,6 +464,48 @@
       ],
       "type": "object"
     },
+    "Function": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "description": "What it does. Without it, it has no description.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The function's name, by which expressions call it and the game registers it.",
+          "type": "string"
+        },
+        "parameters": {
+          "description": "Its parameters, in order.",
+          "items": {
+            "$ref": "#/$defs/Parameter"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "pure": {
+          "description": "Whether it has no effect, so that conditions may call it.",
+          "type": "boolean"
+        },
+        "returns": {
+          "description": "The type of what it gives.",
+          "enum": [
+            "bool",
+            "int",
+            "float",
+            "string"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "parameters",
+        "returns",
+        "pure"
+      ],
+      "type": "object"
+    },
     "GeneratorInfo": {
       "additionalProperties": false,
       "properties": {
@@ -1030,6 +1072,30 @@
       ],
       "type": "object"
     },
+    "Parameter": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The parameter's name.",
+          "type": "string"
+        },
+        "type": {
+          "description": "The type of its value.",
+          "enum": [
+            "bool",
+            "int",
+            "float",
+            "string"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "type": "object"
+    },
     "Person": {
       "additionalProperties": false,
       "properties": {
@@ -1073,6 +1139,9 @@
         },
         "state": {
           "description": "The save state, as schema/save-state defines it."
+        },
+        "stubs": {
+          "description": "The values that play mode answered the calls of the project's host functions with when it saved the state, by the functions' names. Without it, none."
         }
       },
       "required": [
@@ -1091,12 +1160,23 @@
           "description": "The project's description.",
           "type": "string"
         },
+        "functions": {
+          "description": "The host functions that the project declares, which its expressions call and the game registers (PRD FR-EXPR-05), sorted by name. Without it, none.",
+          "items": {
+            "$ref": "#/$defs/Function"
+          },
+          "maxItems": 200,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "name": {
           "description": "The project's name.",
           "type": "string"
         },
         "settings": {
-          "description": "The project's settings."
+          "description": "The project's settings, but for the host functions that it declares, which functions holds."
         },
         "slug": {
           "description": "The project's slug.",

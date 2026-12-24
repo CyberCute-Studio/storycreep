@@ -393,6 +393,20 @@ export interface Entry {
   nodeId: NodeId;
 }
 
+/** A host function's declaration: a function that the game registers, and the project's expressions call (FR-EXPR-05). */
+export interface Function {
+  /** What the function does. Without it, the function has no description. */
+  description?: string;
+  /** The name by which expressions call the function and the game registers it, unique among the project's functions. A call of the name is the function's, though a later version of the language may have a built-in of it. */
+  name: string;
+  /** The function's parameters, in order, [] for none, each of which every call gives a value. */
+  parameters: Array<Parameter>;
+  /** Whether the function has no effect, so that a condition may call it, and a script may not call it as a statement. One that is not pure is called in scripts alone, as a value or as a statement, which drops what it gives. */
+  pure: boolean;
+  /** The type of what the function gives. A call of a function that the game did not register, or that gives a value of another type, gives the type's zero value, with a runtime error (PRD §5.8.7). */
+  returns: "bool" | "int" | "float" | "string";
+}
+
 /** What wrote the snapshot. */
 export interface GeneratorInfo {
   /** What wrote the snapshot, storycreep for the server. */
@@ -472,6 +486,14 @@ export type Node = Element | Branch | Jumper;
 
 /** A node's ID, in its canonical spelling (PRD §5.2). */
 export type NodeId = string;
+
+/** A parameter of a host function (FR-EXPR-05). */
+export interface Parameter {
+  /** The parameter's name, for readers alone, unique among its function's: a call gives its arguments in order. */
+  name: string;
+  /** The type of the value that a call gives the parameter, an int widened for a float. */
+  type: "bool" | "int" | "float" | "string";
+}
 
 /** Where the node is on its board's canvas, to 2 decimal places (PRD §6.2). */
 export interface Position {
@@ -598,10 +620,12 @@ export interface SegmentVariable {
   ref: VariableId;
 }
 
-/** A snapshot's project/settings.json: the project's entry and the signals that its scripts emit (PRD §6.3). */
+/** A snapshot's project/settings.json: the project's entry, the host functions that it declares, and the signals that its scripts emit (PRD §6.3). */
 export interface Settings {
   /** Where the flow starts, as the manifest's entry. Without it, the project has none. */
   entry?: Entry;
+  /** The host functions that the project declares, which its expressions call by their names and the game registers, sorted by name, whether or not an expression calls them (FR-EXPR-05). Without it, the project declares none. */
+  functions?: Array<Function>;
   /** The version of the published format, 1. */
   schemaVersion: 1;
   /** The names of the signals that the project's scripts emit with signal(), each once, sorted by their code points, [] for none (FR-EXPR-04). */

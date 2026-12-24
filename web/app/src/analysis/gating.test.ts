@@ -1,3 +1,5 @@
+import type { HostFunction } from "@storycreep/shared/api";
+import { boolValue, intValue } from "@storycreep/shared/expr";
 import { load, Runtime } from "@storycreep/shared/flow";
 import { describe, expect, test } from "vitest";
 import { projectDraft } from "../play/projection";
@@ -280,6 +282,77 @@ describe("a path that may be open", () => {
     const e = explain(w, choice);
     expect(e).toMatchObject({ kind: "open", own: true, start });
     expect(nodesOf(e)).toEqual([second, w.end]);
+  });
+});
+
+// Functions that the game answers (FR-EXPR-05), as none tells but the game.
+const lucky: HostFunction = {
+  name: "lucky",
+  parameters: [],
+  returns: "bool",
+  pure: true,
+};
+const coins: HostFunction = { ...lucky, name: "coins", returns: "int" };
+
+describe("a condition that calls a function of the game's", () => {
+  /** Returns the kind of the explanation of the start's end, whose one way has the condition, and its gates. */
+  function explained(condition: string): [string | undefined, string[]] {
+    const w = new World();
+    w.functions = [
+      coins,
+      {
+        ...lucky,
+        name: "has_item",
+        parameters: [{ name: "item", type: "string" }],
+      },
+      lucky,
+    ];
+    w.variable(false, false, { key: "gold" });
+    w.connections = [];
+    w.connect(w.start, w.end, { condition: expression(condition) });
+    const e = explain(w, w.end);
+    return [
+      e?.kind,
+      e === undefined || e.kind === "none" ? [] : gatesOf(e.steps),
+    ];
+  }
+
+  test.each([
+    "lucky()",
+    "!lucky()",
+    'has_item("lamp")',
+    'not has_item("lamp") and gold == 0',
+    "coins() >= 3",
+    "coins() == 0",
+    "max(coins(), 2) > gold",
+    "gold > 0 or lucky()",
+  ])("may hold, whatever the function's zero value makes of it: %s", (c) => {
+    expect(explained(c)).toEqual(["open", [`[${c}]`]]);
+  });
+
+  test.each([
+    "lucky() and gold > 0",
+    "coins() > 5 and coins() < 3",
+    "lucky() and !lucky()",
+  ])("never holds where none of the function's values has it hold: %s", (c) => {
+    expect(explained(c)).toEqual(["blocked", [`[${c}] (never)`]]);
+  });
+
+  test("closes no later output of a branch, nor its else", () => {
+    const w = new World();
+    w.functions = [lucky];
+    const branch = w.branch(w.main);
+    w.connect(w.start, branch);
+    const goals = ["lucky()", "true", "else"].map((c) => {
+      const goal = w.element(w.main);
+      w.connectOutput(branch, w.output(branch, c), goal);
+      return goal;
+    });
+    expect(goals.map((g) => explain(w, g)?.kind)).toEqual([
+      "open",
+      "open",
+      "blocked",
+    ]);
   });
 });
 
@@ -601,6 +674,7 @@ function anyWorld(next: () => number): World {
   w.variable(false, false, { key: "seen", type: "bool" });
   w.variables[2].default = next() < 0.5;
   w.variables[3].default = next() < 0.5;
+  w.functions = [coins, lucky];
   const boards = [w.main, w.board("A"), w.board("B")];
   const nodes = [w.start];
   for (let i = 0; i < 9; i++) {
@@ -623,9 +697,9 @@ function anyWorld(next: () => number): World {
       return `!(${condition(depth + 1)})`;
     }
     return at < 0.8
-      ? `${pick(["gold", "silver"])} ${pick(["<", "<=", ">", ">=", "==", "!="])} ${int(4)}`
+      ? `${pick(["gold", "silver", "coins()"])} ${pick(["<", "<=", ">", ">=", "==", "!="])} ${int(4)}`
       : at < 0.9
-        ? pick(["met", "seen", "false", "met == seen"])
+        ? pick(["met", "seen", "false", "met == seen", "lucky()"])
         : `visited(node("${pick(w.nodes.filter((n) => n.type !== "jumper")).id}"))`;
   };
   const scripts = next() < 0.8;
@@ -813,6 +887,10 @@ describe("of any draft", () => {
         for (let run = 0; run < 6; run++) {
           const taken: string[] = [];
           const r = new Runtime(snapshot, false);
+          // What the game answers, the same for as long as it plays.
+          const [met, held] = [next() < 0.5, Math.floor(next() * 5)];
+          r.registerFunction("lucky", () => boolValue(met));
+          r.registerFunction("coins", () => intValue(held));
           const see = (events: ReturnType<Runtime["start"]>) => {
             for (const e of events) {
               if ("node" in e && typeof e.node === "string" && e.node !== "") {

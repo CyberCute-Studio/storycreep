@@ -1106,7 +1106,8 @@ func _show_fields(fields: Array) -> void:
 	for f in fields:
 		_details.newline()
 		_details.newline()
-		_bold(String(f.field) + (" · " + String(f.attribute) if f.has("attribute") else ""))
+		var of := String(f.get("attribute", f.get("function", "")))
+		_bold(String(f.field) + (" · " + of if of != "" else ""))
 		_details.newline()
 		var runs: Array = f.get("words", [])
 		if not runs.is_empty():

@@ -494,6 +494,26 @@ func TestCompareRefusesABoardTwice(t *testing.T) {
 	}
 }
 
+// TestCompareRefusesAFunctionTwice checks that Compare fails on settings that
+// declare a host function twice, as on any entity's ID that a file has twice.
+func TestCompareRefusesAFunctionTwice(t *testing.T) {
+	files := corpusSetFiles(t, "functions")
+	twice, err := schemaversion.Edit(files, func(p string, file map[string]any) error {
+		if p == published.SettingsPath {
+			functions := file["functions"].([]any)
+			file["functions"] = append(functions, functions[0])
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Compare(corpusSetFiles(t, "base"), twice); err == nil ||
+		!strings.Contains(err.Error(), "the function give_item twice") {
+		t.Errorf("Compare of settings that declare a function twice: %v, want an error", err)
+	}
+}
+
 // TestCompareSized checks that CompareSized gives the diff that Compare's
 // Truncate does, of every case of the corpus and every limit, and that it
 // computes no word-level diff of a change that it leaves out.

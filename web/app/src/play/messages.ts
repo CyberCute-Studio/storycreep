@@ -48,6 +48,10 @@ export function errorMessage(t: TFunction, code: RuntimeError): string {
       return t("play.error.cannot_advance");
     case "flow_halted":
       return t("play.error.flow_halted");
+    case "function_unregistered":
+      return t("play.error.function_unregistered");
+    case "function_result_invalid":
+      return t("play.error.function_result_invalid");
   }
 }
 

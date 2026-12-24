@@ -11,6 +11,7 @@ import type {
   BranchOutput,
   ComponentType,
   Connection,
+  HostFunction,
   Node,
   RichTextDoc,
   RichTextInline,
@@ -43,6 +44,8 @@ export class World {
   variables: Variable[] = [];
   componentTypes: ComponentType[] = [];
   components: ComponentEntry[] = [];
+  /** The host functions that the project declares, or undefined for none. */
+  functions: HostFunction[] | undefined;
   entry: { board_id?: string; node_id?: string } = {};
   /** The boards whose content the document has not read, of which it holds no part; it holds every other board's. */
   readonly unread = new Set<string>();
@@ -288,6 +291,7 @@ export class World {
         componentTypes: this.componentTypes,
         components: this.components,
         entry: this.entry,
+        functions: this.functions,
       }),
       parts: new Set(
         this.boards

@@ -147,7 +147,10 @@ func Serialize(d *Draft, s Stamp) (*Snapshot, error) {
 		snapshot = &published.ReleaseSnapshot{ContentHash: contentHash, ID: r.ID, Note: r.Note,
 			PublishedAt: published.TimestampOf(s.At), Version: r.Version}
 	}
-	m := published.Manifest{ASTVersion: published.Int(expr.VersionOf(w.asts...)), Boards: w.index,
+	declares := func(name string) bool {
+		return slices.ContainsFunc(d.Project.Functions, func(f published.Function) bool { return f.Name == name })
+	}
+	m := published.Manifest{ASTVersion: published.Int(expr.VersionOf(declares, w.asts...)), Boards: w.index,
 		Counts: w.counts, Entry: w.entry, Files: hashes, Generator: s.Generator,
 		Project:       published.ProjectInfo{ID: d.Project.ID, Name: d.Project.Name, Slug: d.Project.Slug},
 		SchemaVersion: published.SchemaVersion, Snapshot: snapshot}
@@ -340,8 +343,11 @@ func (w *writer) content() (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	settings := published.Settings{Entry: w.entry, SchemaVersion: published.SchemaVersion,
-		Signals: slices.Sorted(maps.Keys(w.signals))}
+	functions := slices.SortedFunc(slices.Values(w.d.Project.Functions), func(a, b published.Function) int {
+		return strings.Compare(a.Name, b.Name)
+	})
+	settings := published.Settings{Entry: w.entry, Functions: functions,
+		SchemaVersion: published.SchemaVersion, Signals: slices.Sorted(maps.Keys(w.signals))}
 	for _, f := range []struct {
 		path string
 		v    any

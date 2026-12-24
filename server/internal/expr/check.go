@@ -387,6 +387,9 @@ func comparedWith(t typeSet) typeSet {
 // function's purity at its place, and its number of arguments, and then each
 // argument in order.
 func (c *checker) call(n *Call, statement bool) (typeSet, error) {
+	if f := c.p.Function(n.Function); f != nil {
+		return c.host(n, f, statement)
+	}
 	b, ok := builtins[n.Function]
 	if !ok {
 		name := Range{n.Src.Start, n.Src.Start + utf8.RuneCountInString(n.Function)}
@@ -428,13 +431,43 @@ func (c *checker) call(n *Call, statement bool) (typeSet, error) {
 	return b.result, nil
 }
 
-// functions returns the names of the built-ins that a call can be of at its
-// place, which an UnknownFunction suggests: one that has an effect as a
-// script's statement, and one that has none anywhere else.
+// host checks the call n of the host function f (FR-EXPR-05), as call checks
+// one of a built-in, and returns its type, f's: a pure function is called
+// where a value is read, in a condition or in a script, and one that is not
+// in a script alone, as a value or as a statement. A parameter takes a value
+// of its type, or an int for a float.
+func (c *checker) host(n *Call, f *Function, statement bool) (typeSet, error) {
+	switch {
+	case !f.Pure && c.ctx == ContextCondition:
+		return 0, &Error{Code: ConditionMustBePure, Range: n.Src}
+	case f.Pure && statement:
+		return 0, &Error{Code: InvalidStatement, Range: n.Src}
+	}
+	if len(n.Args) != len(f.Parameters) {
+		return 0, &Error{Code: WrongArgumentCount, Range: n.Src}
+	}
+	for i, a := range n.Args {
+		if _, err := c.operand(a, accepts(typeOf(f.Parameters[i].Type))); err != nil {
+			return 0, err
+		}
+	}
+	return typeOf(f.Returns), nil
+}
+
+// functions returns the names of the built-ins and of the project's host
+// functions that a call can be of at its place, which an UnknownFunction
+// suggests: one that has an effect as a script's statement, and one that has
+// none anywhere else, where a script calls a host function that has one too,
+// as a value.
 func (c *checker) functions(statement bool) []string {
 	var names []string
 	for name, b := range builtins {
-		if b.effect == (statement && c.ctx == ContextScript) {
+		if c.p.Function(name) == nil && b.effect == (statement && c.ctx == ContextScript) {
+			names = append(names, name)
+		}
+	}
+	for name, f := range c.p.functions {
+		if statement && !f.Pure || !statement && (f.Pure || c.ctx == ContextScript) {
 			names = append(names, name)
 		}
 	}

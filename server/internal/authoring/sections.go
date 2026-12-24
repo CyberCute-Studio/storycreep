@@ -229,40 +229,70 @@ func readProject(ctx context.Context, r *reading) (any, int, error) {
 	if err != nil {
 		return nil, 0, fmt.Errorf("authoring: read the project's entry: %w", err)
 	}
-	return Project{Name: row.Name, Slug: row.Slug, Description: row.Description, Settings: settings}, 1, nil
+	return Project{Name: row.Name, Slug: row.Slug, Description: row.Description, Settings: settings,
+		Functions: archivedFunctions(project.FunctionsOf(row.Settings))}, 1, nil
 }
 
-// settings returns the project's settings as the archive holds them: with its
-// entry's board and node left unset where they are in the trash, which the
-// settings keep for a restore to mend, and by their canonical IDs, which the
-// archive's boards and nodes have, as the stored entry keeps the case of its
-// letters as they were sent.
+// archivedFunctions returns the host functions fs that a project declares as
+// the archive holds them.
+func archivedFunctions(fs []project.HostFunction) []Function {
+	var out []Function
+	for _, f := range fs {
+		g := Function{Name: f.Name, Parameters: make([]Parameter, len(f.Parameters)), Returns: f.Returns, Pure: f.Pure,
+			Description: f.Description}
+		for i, p := range f.Parameters {
+			g.Parameters[i] = Parameter(p)
+		}
+		out = append(out, g)
+	}
+	return out
+}
+
+// stubsOf returns the values of a play state's host functions, the column
+// data, as the archive holds them, nil for none.
+func stubsOf(data []byte) Value {
+	if string(data) == "{}" {
+		return nil
+	}
+	return Value(data)
+}
+
+// settings returns the project's settings as the archive holds them: without
+// the host functions that they declare, which the archive holds apart, so that
+// a server of before a project declared any refuses them rather than drops
+// them (Project.Functions), and with its entry's board and node left unset
+// where they are in the trash, which the settings keep for a restore to mend,
+// and by their canonical IDs, which the archive's boards and nodes have, as
+// the stored entry keeps the case of its letters as they were sent.
 func (r *reading) settings(ctx context.Context, doc []byte) (Value, error) {
 	board, node, err := project.EntryOf(doc)
 	if err != nil {
 		return nil, err
 	}
-	if board == (ids.UUID{}) && node == (ids.UUID{}) {
-		return Value(doc), nil
-	}
-	live, err := r.q.AuthoringEntry(ctx, queries.AuthoringEntryParams{WorkspaceID: r.ws, ProjectID: r.project,
-		BoardID: uuid(board), NodeID: uuid(node)})
-	if err != nil {
-		return nil, err
-	}
-	var entry project.ProjectEntry
-	if live.BoardLive {
-		entry.BoardID = ids.Encode(ids.Board, board)
-		if live.NodeLive {
-			entry.NodeID = ids.Encode(ids.Node, node)
-		}
-	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(doc, &fields); err != nil {
 		return nil, err
 	}
-	if fields["entry"], err = json.Marshal(entry); err != nil {
-		return nil, err
+	_, declares := fields["functions"]
+	delete(fields, "functions")
+	if entered := board != (ids.UUID{}) || node != (ids.UUID{}); entered {
+		live, err := r.q.AuthoringEntry(ctx, queries.AuthoringEntryParams{WorkspaceID: r.ws, ProjectID: r.project,
+			BoardID: uuid(board), NodeID: uuid(node)})
+		if err != nil {
+			return nil, err
+		}
+		var entry project.ProjectEntry
+		if live.BoardLive {
+			entry.BoardID = ids.Encode(ids.Board, board)
+			if live.NodeLive {
+				entry.NodeID = ids.Encode(ids.Node, node)
+			}
+		}
+		if fields["entry"], err = json.Marshal(entry); err != nil {
+			return nil, err
+		}
+	} else if !declares {
+		return Value(doc), nil
 	}
 	out, err := json.Marshal(fields)
 	if err != nil {
@@ -593,7 +623,8 @@ func readPlayStates(ctx context.Context, r *reading) ([]PlayState, error) {
 			}
 		}
 		out = append(out, PlayState{ID: encode(ids.PlayState, p.ID), Name: p.Name, State: Value(p.State),
-			Names: Value(p.Names), CreatedBy: r.person(p.CreatedBy), CreatedAt: p.CreatedAt.Time.UTC()})
+			Names: Value(p.Names), Stubs: stubsOf(p.Stubs), CreatedBy: r.person(p.CreatedBy),
+			CreatedAt: p.CreatedAt.Time.UTC()})
 	}
 	return out, nil
 }

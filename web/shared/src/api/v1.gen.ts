@@ -1424,7 +1424,7 @@ export interface CommandBatchesBody {
 }
 
 /** A command of the batch: its ID, its type, its payload, as the type's schema says, and the revisions that it expects (PRD FR-API-03). */
-export type CommandBody = AnnotationCreateCommand | AnnotationDeleteCommand | AnnotationMoveCommand | AnnotationRestoreCommand | AnnotationUpdateCommand | AttributeCreateCommand | AttributeDeleteCommand | AttributeMoveCommand | AttributeRenameCommand | AttributeRestoreCommand | AttributeRetypeCommand | AttributeSetDefaultCommand | AttributeSetKeyCommand | AttributeSetOptionsCommand | AttributeSetRuntimeCommand | BoardCreateCommand | BoardDeleteCommand | BoardDescribeCommand | BoardMoveCommand | BoardRenameCommand | BoardRestoreCommand | BoardSetColorCommand | BoardSetEntryNodeCommand | BoardSetSlugCommand | BranchOutputCreateCommand | BranchOutputDeleteCommand | BranchOutputReorderCommand | BranchOutputRestoreCommand | BranchOutputUpdateCommand | ClipboardPasteCommand | CommentCreateCommand | CommentDeleteCommand | CommentEditCommand | CommentResolveCommand | CommentRestoreCommand | CommentUnresolveCommand | ComponentCreateCommand | ComponentDeleteCommand | ComponentDescribeCommand | ComponentMoveCommand | ComponentRenameCommand | ComponentRestoreCommand | ComponentSetAttributeCommand | ComponentSetImageCommand | ComponentSetKeyCommand | ComponentTypeCreateCommand | ComponentTypeDeleteCommand | ComponentTypeRenameCommand | ComponentTypeRestoreCommand | ComponentTypeSetIconCommand | ComponentTypeSetKeyCommand | ConnectionCreateCommand | ConnectionDeleteCommand | ConnectionReconnectCommand | ConnectionReorderCommand | ConnectionRestoreCommand | ConnectionUpdateCommand | DraftRestoreCommand | DraftRevertCommand | FolderCreateCommand | FolderDeleteCommand | FolderMoveCommand | FolderRenameCommand | FolderRestoreCommand | NodeCreateCommand | NodeDeleteCommand | NodeDeleteManyCommand | NodeDuplicateCommand | NodeMoveCommand | NodeRestoreCommand | NodeRestoreManyCommand | NodeUpdateCommand | PlayStateCreateCommand | PlayStateDeleteCommand | PlayStateRenameCommand | PlayStateRestoreCommand | PlayStateSetStateCommand | ProjectArchiveCommand | ProjectDeleteCommand | ProjectDescribeCommand | ProjectRenameCommand | ProjectRestoreCommand | ProjectSetSlugCommand | ProjectUnarchiveCommand | ProjectUpdateSettingsCommand | ValidationMuteCommand | ValidationUnmuteCommand | VariableCreateCommand | VariableDeleteCommand | VariableDescribeCommand | VariableMoveCommand | VariableRenameCommand | VariableRestoreCommand | VariableRetypeCommand | VariableSetDefaultCommand | VariableSetResetOnEnterCommand | VariableSetScopeCommand;
+export type CommandBody = AnnotationCreateCommand | AnnotationDeleteCommand | AnnotationMoveCommand | AnnotationRestoreCommand | AnnotationUpdateCommand | AttributeCreateCommand | AttributeDeleteCommand | AttributeMoveCommand | AttributeRenameCommand | AttributeRestoreCommand | AttributeRetypeCommand | AttributeSetDefaultCommand | AttributeSetKeyCommand | AttributeSetOptionsCommand | AttributeSetRuntimeCommand | BoardCreateCommand | BoardDeleteCommand | BoardDescribeCommand | BoardMoveCommand | BoardRenameCommand | BoardRestoreCommand | BoardSetColorCommand | BoardSetEntryNodeCommand | BoardSetSlugCommand | BranchOutputCreateCommand | BranchOutputDeleteCommand | BranchOutputReorderCommand | BranchOutputRestoreCommand | BranchOutputUpdateCommand | ClipboardPasteCommand | CommentCreateCommand | CommentDeleteCommand | CommentEditCommand | CommentResolveCommand | CommentRestoreCommand | CommentUnresolveCommand | ComponentCreateCommand | ComponentDeleteCommand | ComponentDescribeCommand | ComponentMoveCommand | ComponentRenameCommand | ComponentRestoreCommand | ComponentSetAttributeCommand | ComponentSetImageCommand | ComponentSetKeyCommand | ComponentTypeCreateCommand | ComponentTypeDeleteCommand | ComponentTypeRenameCommand | ComponentTypeRestoreCommand | ComponentTypeSetIconCommand | ComponentTypeSetKeyCommand | ConnectionCreateCommand | ConnectionDeleteCommand | ConnectionReconnectCommand | ConnectionReorderCommand | ConnectionRestoreCommand | ConnectionUpdateCommand | DraftRestoreCommand | DraftRevertCommand | FolderCreateCommand | FolderDeleteCommand | FolderMoveCommand | FolderRenameCommand | FolderRestoreCommand | NodeCreateCommand | NodeDeleteCommand | NodeDeleteManyCommand | NodeDuplicateCommand | NodeMoveCommand | NodeRestoreCommand | NodeRestoreManyCommand | NodeUpdateCommand | PlayStateCreateCommand | PlayStateDeleteCommand | PlayStateRenameCommand | PlayStateRestoreCommand | PlayStateSetStateCommand | ProjectAddFunctionCommand | ProjectArchiveCommand | ProjectChangeFunctionCommand | ProjectDeleteCommand | ProjectDeleteFunctionCommand | ProjectDescribeCommand | ProjectRenameCommand | ProjectRestoreCommand | ProjectSetSlugCommand | ProjectUnarchiveCommand | ProjectUpdateSettingsCommand | ValidationMuteCommand | ValidationUnmuteCommand | VariableCreateCommand | VariableDeleteCommand | VariableDescribeCommand | VariableMoveCommand | VariableRenameCommand | VariableRestoreCommand | VariableRetypeCommand | VariableSetDefaultCommand | VariableSetResetOnEnterCommand | VariableSetScopeCommand;
 
 export interface CommandOutcomeBody {
   /** Why the batch was rejected: the error that a request of the batch alone would be answered with, as the error envelope holds it */
@@ -2593,6 +2593,8 @@ export interface FieldChange {
   before?: unknown;
   /** The field's name, as its file has it, as key or condition; componentType and order for an attribute definition's component type and its place among the type's, from 0; and branch for a branch output's branch. */
   field: string;
+  /** Of the project's functions, the name of the host function whose declaration this is. */
+  function?: string;
   /** Of an expression, whether the variables, the components' attributes, and the nodes that it names differ between the two sides. */
   refsChanged?: boolean;
   /** Of a rich text, the word-level diff of its plain texts, before into after, in order. */
@@ -2791,6 +2793,26 @@ export interface GraphBoard {
   name: string;
   /** How many other boards depend on the board: those that an edge that the filters keep enters from it, each once, whatever the kinds of the edges */
   outbound: number;
+}
+
+export interface HostFunction {
+  /** What the function does, of at most 500 characters, without white space around it, and without control characters but line feeds and tabs. Without it, the function has no description. */
+  description?: string;
+  /** The function's name, by which expressions call it and the game registers it: an identifier of the expression language (PRD §5.8.1): an ASCII letter or an underscore, then ASCII letters, digits, and underscores, of at most 64 characters, as has_item, compared case by case, and not one of its reserved words, true, false, and, or, not, global, board, null, if, else, and elseif, which is answered with 422 key_invalid, that no other function of the project has, which is answered with 409 key_taken. The name of a built-in function (PRD §5.8.4), or node, is answered with 422 validation_failed. */
+  name: string;
+  /** The function's parameters, at most 8, in order, each of which every call gives a value */
+  parameters: Array<HostFunctionParameter>;
+  /** Whether the function has no effect, and gives the same value for the same arguments until something in the game or the story changes, so that a condition may call it, and a script wherever it reads a value, but not as a statement. One that is not pure is called in scripts alone, as a value or as a statement, which drops what it gives. */
+  pure: boolean;
+  /** The type of what the function gives */
+  returns: "bool" | "int" | "float" | "string";
+}
+
+export interface HostFunctionParameter {
+  /** The parameter's name, for readers alone: an identifier, as a function's name is, or the command is answered with 422 key_invalid, that no other parameter of the function has */
+  name: string;
+  /** The type of the value that a call gives the parameter, an int widened for a float */
+  type: "bool" | "int" | "float" | "string";
 }
 
 export interface InstanceBody {
@@ -3618,6 +3640,8 @@ export interface PlayStateBody {
   rev: number;
   /** The play state's state: a save state of the project's flow, as a runtime's save_state() returns it (PRD §8.5), whose JSON Schema is /schema/save-state/v1/save-state.schema.json: where the flow is, and the values of the variables and of the components' runtime attributes, and the nodes' visit counts, by ID, never by key, as the project's entities were when it was saved, which they may no longer be (PRD FR-PLAY-05 AC2). */
   state: SaveState;
+  /** The values that play mode answered the calls of the project's host functions with when it saved the state, by the functions' names, as {"has_item": true}, of at most 200 functions (PRD FR-EXPR-05): each a boolean, a number, or a string, which play mode reads by the type that the function returns when it loads the state, and drops if the project declares no such function by then. They are no part of the save state, which a game reads */
+  stubs: Record<string, boolean | number | string>;
   /** When the play state last changed, its name or its state */
   updated_at: string;
   /** The ID of the user who changed the play state last, its name or its state, whom it no longer names once their account is deleted */
@@ -3647,6 +3671,8 @@ export interface PlayStateCreatePayload {
   names?: PlayStateNames;
   /** The play state's state: a save state of the project's flow, as a runtime's save_state() returns it (PRD §8.5), whose JSON Schema is /schema/save-state/v1/save-state.schema.json: where the flow is, and the values of the variables and of the components' runtime attributes, and the nodes' visit counts, by ID, never by key. Its stateVersion is 1, its projectId the project's ID, and each ID, as the keys of its variables, attributes, and visits, a canonical ID of its kind, as the schema's patterns say; one that is not is answered with 422 validation_failed, as a state of more than 1048576 bytes is, as JSON. The server keeps its values as the client sent them, but for each number, which it keeps as a double reads it, and a read returns written as a runtime writes it, in its shortest form, and it reads nothing of the project's content in it: what its entities have become since it was saved is play mode's to read as it loads it (PRD FR-PLAY-05 AC2). */
   state: SaveState;
+  /** The values that play mode answered the calls of the project's host functions with when it saved the state, by the functions' names, as {"has_item": true}, of at most 200 functions (PRD FR-EXPR-05): each a boolean, a number, or a string, which play mode reads by the type that the function returns when it loads the state, and drops if the project declares no such function by then. They are no part of the save state, which a game reads. Without it, there are none */
+  stubs?: Record<string, boolean | number | string>;
 }
 
 /** A command of the type play_state.delete. */
@@ -3736,6 +3762,8 @@ export interface PlayStateSetStatePayload {
   names?: PlayStateNames;
   /** The play state's new state: a save state of the project's flow, as a runtime's save_state() returns it (PRD §8.5), whose JSON Schema is /schema/save-state/v1/save-state.schema.json: where the flow is, and the values of the variables and of the components' runtime attributes, and the nodes' visit counts, by ID, never by key. Its stateVersion is 1, its projectId the project's ID, and each ID, as the keys of its variables, attributes, and visits, a canonical ID of its kind, as the schema's patterns say; one that is not is answered with 422 validation_failed, as a state of more than 1048576 bytes is, as JSON. The server keeps its values as the client sent them, but for each number, which it keeps as a double reads it, and a read returns written as a runtime writes it, in its shortest form, and it reads nothing of the project's content in it: what its entities have become since it was saved is play mode's to read as it loads it (PRD FR-PLAY-05 AC2). */
   state: SaveState;
+  /** The values that play mode answered the calls of the project's host functions with when it saved the state, by the functions' names, as {"has_item": true}, of at most 200 functions (PRD FR-EXPR-05): each a boolean, a number, or a string, which play mode reads by the type that the function returns when it loads the state, and drops if the project declares no such function by then. They are no part of the save state, which a game reads. Without it, there are none */
+  stubs?: Record<string, boolean | number | string>;
 }
 
 export interface PlayStateSummary {
@@ -3772,6 +3800,8 @@ export interface Project {
   duplicated_from?: string;
   /** Where the game starts: the entry board, and the node on it */
   entry: ProjectEntry;
+  /** The host functions that the project declares, which its expressions call and the game registers (PRD FR-EXPR-05), sorted by name, absent for none, and from the projects of a list, whichever they declare */
+  functions?: Array<HostFunction>;
   /** When a project in the trash is deleted for good, after which it cannot be restored */
   hard_delete_after?: string;
   /** The project's ID */
@@ -3790,6 +3820,25 @@ export interface Project {
   updated_at: string;
   /** The ID of the project's workspace */
   workspace_id: string;
+}
+
+/** A command of the type project.add_function. */
+export interface ProjectAddFunctionCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: ProjectAddFunctionPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "project.add_function";
+}
+
+/** The payload of a command of the type project.add_function. */
+export interface ProjectAddFunctionPayload {
+  /** The function, which the project declares from then on: at most 200, or the command is answered with 422 validation_failed. Expressions may call it by its name, and those that called it before compile. */
+  function: HostFunction;
 }
 
 /** A command of the type project.archive. */
@@ -3823,6 +3872,8 @@ export interface ProjectBody {
   duplicated_from?: string;
   /** Where the game starts: the entry board, and the node on it */
   entry: ProjectEntry;
+  /** The host functions that the project declares, which its expressions call and the game registers (PRD FR-EXPR-05), sorted by name, absent for none, and from the projects of a list, whichever they declare */
+  functions?: Array<HostFunction>;
   /** When a project in the trash is deleted for good, after which it cannot be restored */
   hard_delete_after?: string;
   /** The project's ID */
@@ -3845,6 +3896,27 @@ export interface ProjectBody {
   workspace_id: string;
 }
 
+/** A command of the type project.change_function. */
+export interface ProjectChangeFunctionCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: ProjectChangeFunctionPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "project.change_function";
+}
+
+/** The payload of a command of the type project.change_function. */
+export interface ProjectChangeFunctionPayload {
+  /** The function as it is from then on, its name included. The expressions that call it are checked against it: one that calls it by a name that it no longer has, or otherwise than it now takes, does not compile, which the validation reports, and no expression is rewritten. */
+  function: HostFunction;
+  /** The name of the function that changes, as the project declares it */
+  name: string;
+}
+
 export interface ProjectChanges {
   /** The changes of the component types' attribute definitions, sorted by ID, [] for none. */
   attributes: Array<EntityChange>;
@@ -3852,7 +3924,7 @@ export interface ProjectChanges {
   componentTypes: Array<EntityChange>;
   /** The changes of the components, sorted by ID, [] for none. */
   components: Array<EntityChange>;
-  /** The changes of the project's own fields, its name and slug, as its manifest has them, and its entry and signals, as its settings have them, sorted by field, [] for none. */
+  /** The changes of the project's own fields, its name and slug, as its manifest has them, and its entry, its signals, and each host function that it declares, as its settings have them, sorted by field, the functions by their names, [] for none. */
   fields: Array<FieldChange>;
   /** How many changes of the project's variables, component types, attribute definitions, and components were left out to size the diff, 0 for none. */
   omitted: number;
@@ -3871,6 +3943,25 @@ export interface ProjectDeleteCommand {
   supersedes?: string;
   /** The command's type. */
   type: "project.delete";
+}
+
+/** A command of the type project.delete_function. */
+export interface ProjectDeleteFunctionCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: ProjectDeleteFunctionPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "project.delete_function";
+}
+
+/** The payload of a command of the type project.delete_function. */
+export interface ProjectDeleteFunctionPayload {
+  /** The name of the function that the project declares no more, though expressions call it: they do not compile then, which the validation reports */
+  name: string;
 }
 
 /** The payload of a command of the type project.delete. */

@@ -25,6 +25,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/maintenance"
 	"github.com/CyberCute-Studio/storycreep/server/internal/playstate"
+	"github.com/CyberCute-Studio/storycreep/server/internal/project"
 	"github.com/CyberCute-Studio/storycreep/server/internal/published"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ratelimit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/schemaversion"
@@ -333,9 +334,10 @@ func TestImportInstanceMove(t *testing.T) {
 	wantStates, gotStates := items[authoring.PlayState](t, files, "play_states.json"),
 		items[authoring.PlayState](t, moved, "play_states.json")
 	if len(gotStates) != 1 || gotStates[0].ID != f.playState ||
-		!sameJSON(t, gotStates[0].State, wantStates[0].State) {
+		!sameJSON(t, gotStates[0].State, wantStates[0].State) || !sameJSON(t, gotStates[0].Stubs, wantStates[0].Stubs) {
 		t.Errorf("the play state moved as %+v, want %+v", gotStates, wantStates)
 	}
+	wantArchivedFunctions(t, moved)
 	if held := items[authoring.Annotation](t, files, "annotations.json"); len(held) != 2 ||
 		!sameJSON(t, files["annotations.json"], moved["annotations.json"]) {
 		t.Errorf("the annotations moved as %s, want %s", moved["annotations.json"], files["annotations.json"])
@@ -758,6 +760,60 @@ func TestImportOfARelease(t *testing.T) {
 	if len(exprs) != 1 || exprs[0].Source != "1 + 1 == 2" {
 		t.Errorf("the draft's expressions are %+v", exprs)
 	}
+	wantArchivedFunctions(t, after)
+}
+
+// TestImportCompilesHostCalls checks that an expression of an imported project
+// that calls a host function which the archive's project declares compiles, as
+// it did in the project that was exported, and that the imported project
+// declares the same functions, one without parameters among them; and that an
+// archive of a project that declares none holds no field of them, nor of a
+// play state's values of them, which a server of before a project declared any
+// would refuse (authoring.Project.Functions).
+//
+// Verifies: FR-DATA-01/AC1
+func TestImportCompilesHostCalls(t *testing.T) {
+	t.Parallel()
+	f := newAuthoringFixture(t)
+	openMaintenance(t, f.s, f.d)
+	level := project.HostFunction{Name: "player_level", Parameters: []project.HostFunctionParameter{}, Returns: "int",
+		Pure: true}
+	sendBatch(t, f.s.main, f.owner, f.project,
+		wireCommand{Type: "project.add_function", Payload: map[string]any{"function": level}},
+		wireCommand{Type: "node.update", Payload: map[string]any{"id": f.node,
+			"on_enter": `give_item("coin", player_level())`}})
+	files := exportedArchive(t, f)
+	got := mustImport(t, f.s, f.owner, f.ws, zipOf(t, files), "")
+	var compiled, uncompiled int
+	if err := f.d.Admin(t).QueryRow(context.Background(), `SELECT count(*) FILTER (WHERE is_valid AND ast_version = 2),
+		count(*) FILTER (WHERE NOT is_valid) FROM expression WHERE project_id = $1`,
+		decode(t, ids.Project, got.ProjectID)).Scan(&compiled, &uncompiled); err != nil {
+		t.Fatal(err)
+	}
+	if compiled != 1 || uncompiled != 0 {
+		t.Errorf("of the imported project's expressions, %d call a host function and compile, and %d do not compile, "+
+			"want 1 and none", compiled, uncompiled)
+	}
+
+	if fs := functionsOf(t, f.s, f.owner, got.ProjectID); !project.SameFunctions(fs,
+		[]project.HostFunction{giveItem, hasItem, level}) {
+		t.Errorf("the imported project declares %+v, want give_item, has_item, and player_level", fs)
+	}
+
+	sendBatch(t, f.s.main, f.owner, f.project,
+		wireCommand{Type: "node.update", Payload: map[string]any{"id": f.node, "on_enter": ""}},
+		wireCommand{Type: "project.delete_function", Payload: map[string]any{"name": "player_level"}},
+		wireCommand{Type: "project.delete_function", Payload: map[string]any{"name": "has_item"}},
+		wireCommand{Type: "project.delete_function", Payload: map[string]any{"name": "give_item"}},
+		wireCommand{Type: "play_state.set_state", Payload: map[string]any{"id": f.playState,
+			"state": emptyState(f.project)}})
+	files = exportedArchive(t, f)
+	for path, field := range map[string]string{"draft/project.json": `"functions"`, "play_states.json": `"stubs"`} {
+		if strings.Contains(string(files[path]), field) {
+			t.Errorf("the archive of a project without host functions has the field %s in %s: %s", field, path,
+				files[path])
+		}
+	}
 }
 
 // TestImportContentProfile checks that a content-only archive, which names
@@ -1074,6 +1130,12 @@ func TestImportHoldsDirectRowsToTheirChecks(t *testing.T) {
 					strings.Repeat("a", playstate.MaxValueNameLength+1) + `"}}`)
 			}
 		}), authoring.FailContentInvalid, "play_states", "names.variables."},
+		"a stub of no function's name": {playState(func(p *authoring.PlayState) {
+			p.Stubs = authoring.Value(`{"has item": true}`)
+		}), authoring.FailContentInvalid, "play_states", "stubs.has item"},
+		"a stub of no value": {playState(func(p *authoring.PlayState) {
+			p.Stubs = authoring.Value(`{"has_item": null}`)
+		}), authoring.FailContentInvalid, "play_states", "stubs.has_item"},
 		"a mute's reason past its length": {mute(strings.Repeat("a", validation.MaxReasonLength+1)),
 			authoring.FailContentInvalid, "validation_mutes", "reason"},
 		"a mute without a reason": {mute(""), authoring.FailContentInvalid, "validation_mutes", "reason"},
@@ -1579,6 +1641,21 @@ func TestImportRefusesBadProjectFields(t *testing.T) {
 	failure := failedImport(t, f.s, f.owner, f.ws, zipOf(t, files))
 	if failure.Code != authoring.FailContentInvalid || failure.Section != "project" {
 		t.Errorf("the failure is %+v", *failure)
+	}
+
+	// A host function that no command declares: a second of one name.
+	files = exportedArchive(t, f)
+	if err := json.Unmarshal(files["draft/project.json"], &p); err != nil {
+		t.Fatal(err)
+	}
+	p.Functions = append(p.Functions, p.Functions[0])
+	if data, err = json.Marshal(p); err != nil {
+		t.Fatal(err)
+	}
+	resealSection(t, files, "draft/project.json", data, 1)
+	failure = failedImport(t, f.s, f.owner, f.ws, zipOf(t, files))
+	if failure.Code != authoring.FailContentInvalid || failure.Section != "project" {
+		t.Errorf("the failure of a project that declares a function twice is %+v", *failure)
 	}
 }
 

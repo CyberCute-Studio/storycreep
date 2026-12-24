@@ -7,6 +7,7 @@
 import type {
   Board,
   ComponentType,
+  HostFunction,
   Node,
   Variable,
 } from "@storycreep/shared/api";
@@ -167,6 +168,27 @@ export const elara: ComponentEntry = {
   updated_at: at,
 };
 
+/** Host functions that the game of a test's project provides: two that only answer, and one that changes something. */
+export const functions: HostFunction[] = [
+  {
+    name: "give_item",
+    parameters: [
+      { name: "item", type: "string" },
+      { name: "count", type: "int" },
+    ],
+    returns: "int",
+    pure: false,
+  },
+  {
+    name: "has_item",
+    description: "Whether the player has the item.",
+    parameters: [{ name: "item", type: "string" }],
+    returns: "bool",
+    pure: true,
+  },
+  { name: "hour", parameters: [], returns: "float", pure: true },
+];
+
 /** The variables of the test project. */
 export const variables: Variable[] = [
   variable(ids.metElara, "met_elara", {
@@ -201,6 +223,7 @@ export function testSources(more: Partial<ScopeSources> = {}): ScopeSources {
       [ids.onward, node(ids.onward, ids.harbour, "Onward", { type: "jumper" })],
     ]),
     gone: new Map(),
+    functions: undefined,
     ...more,
   };
 }

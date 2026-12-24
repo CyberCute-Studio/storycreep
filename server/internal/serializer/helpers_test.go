@@ -127,7 +127,8 @@ func draftOf(t *testing.T, files map[string][]byte) *serializer.Draft {
 	decode(t, files, published.ManifestPath, &m)
 	var settings published.Settings
 	decode(t, files, published.SettingsPath, &settings)
-	d := &serializer.Draft{Project: serializer.Project{ID: m.Project.ID, Name: m.Project.Name, Slug: m.Project.Slug}}
+	d := &serializer.Draft{Project: serializer.Project{ID: m.Project.ID, Name: m.Project.Name, Slug: m.Project.Slug,
+		Functions: settings.Functions}}
 	if settings.Entry != nil {
 		d.Project.EntryBoard, d.Project.EntryNode = settings.Entry.BoardID, settings.Entry.NodeID
 	}

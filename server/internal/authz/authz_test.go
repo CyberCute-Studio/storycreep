@@ -53,7 +53,7 @@ func TestMatrix(t *testing.T) {
 		ManageFolders: {y, y, y, n, n},
 		// Edit nodes, connections, text, expressions (P).
 		EditContent: {y, y, y, n, n},
-		// Manage variables, components, component types (P).
+		// Manage variables, components, component types, host functions (P).
 		ManageVariablesAndComponents: {y, y, y, n, n},
 		// Create/resolve comments (P).
 		Comment: {y, y, y, y, n},

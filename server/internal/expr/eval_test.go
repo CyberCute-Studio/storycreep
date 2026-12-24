@@ -25,6 +25,11 @@ type testEnv struct {
 	visits  map[string]int64
 	signals []string
 	errors  []semantics.RuntimeError
+	// p declares the host functions, and results are what those that the
+	// game registered give, by their names; calls are their calls, in order.
+	p       *Project
+	results map[string]Value
+	calls   []string
 }
 
 func newTestEnv() *testEnv {
@@ -37,6 +42,23 @@ func (e *testEnv) Attribute(c, a string) Value       { return e.attrs[[2]string{
 func (e *testEnv) SetAttribute(c, a string, v Value) { e.attrs[[2]string{c, a}] = v }
 func (e *testEnv) Visits(node string) int64          { return e.visits[node] }
 func (e *testEnv) Error(code semantics.RuntimeError) { e.errors = append(e.errors, code) }
+func (e *testEnv) Function(name string) *Function    { return e.p.Function(name) }
+func (e *testEnv) Call(f *Function, args []Value, statement bool) Value {
+	call := f.Name
+	for _, a := range args {
+		call += " " + a.Type + ":" + a.String()
+	}
+	if statement {
+		call += " as a statement"
+	}
+	e.calls = append(e.calls, call)
+	v, ok := e.results[f.Name]
+	if !ok {
+		e.Error(FunctionUnregistered)
+		return Zero(f.Returns)
+	}
+	return v
+}
 func (e *testEnv) Signal(name string, v *Value) {
 	if v == nil {
 		e.signals = append(e.signals, name)
@@ -498,5 +520,67 @@ func TestEvaluatorCorpus(t *testing.T) {
 	}
 	if ran == 0 {
 		t.Error("the corpus has no case of an operation")
+	}
+}
+
+// TestHostCalls checks how an evaluation calls a host function (FR-EXPR-05):
+// with its arguments evaluated in order, each int widened for a float, only
+// where the evaluation reaches it, as a value or as a statement, and that the
+// evaluation goes on with what the call gives, a function's zero value when
+// the game registered nothing for it.
+func TestHostCalls(t *testing.T) {
+	t.Parallel()
+	p := hostProject(t)
+	for _, c := range []struct {
+		source  string
+		ctx     Context
+		results map[string]Value
+		// calls are the calls that the evaluation makes, errors what it
+		// reports, holds a condition's value, and gold the variable's
+		// afterwards, which is 2 before it.
+		calls  []string
+		errors []semantics.RuntimeError
+		holds  bool
+		gold   int64
+	}{
+		{source: `has_item("rope")`, ctx: ContextCondition, results: map[string]Value{"has_item": BoolValue(true)},
+			calls: []string{"has_item string:rope"}, holds: true, gold: 2},
+		{source: "weight(1 + 1, gold) == 4", ctx: ContextCondition, results: map[string]Value{"weight": FloatValue(4)},
+			calls: []string{"weight int:2 float:2.0"}, holds: true, gold: 2},
+		{source: `gold > 5 && has_item("rope")`, ctx: ContextCondition, gold: 2},
+		{source: `has_item("rope") || gold == 2`, ctx: ContextCondition, calls: []string{"has_item string:rope"},
+			errors: []semantics.RuntimeError{FunctionUnregistered}, holds: true, gold: 2},
+		{source: `gold += take("coin") + 1`, ctx: ContextScript, results: map[string]Value{"take": IntValue(3)},
+			calls: []string{"take string:coin"}, gold: 6},
+		{source: `take("coin"); gold = 1`, ctx: ContextScript, results: map[string]Value{"take": IntValue(3)},
+			calls: []string{"take string:coin as a statement"}, gold: 1},
+		{source: `take(to_string(take("a"))); gold += 1`, ctx: ContextScript,
+			calls:  []string{"take string:a", "take string:0 as a statement"},
+			errors: []semantics.RuntimeError{FunctionUnregistered, FunctionUnregistered}, gold: 3},
+	} {
+		n, err := Compile(c.source, c.ctx, p, "")
+		if err != nil {
+			t.Errorf("Compile(%s): %v", c.source, err)
+			continue
+		}
+		env := newTestEnv()
+		env.p, env.results, env.vars[varTrust] = p, c.results, IntValue(2)
+		holds := false
+		if s, ok := n.(*Script); ok {
+			Run(s, env)
+		} else {
+			holds = Condition(n, env)
+		}
+		if !slices.Equal(env.calls, c.calls) || !slices.Equal(env.errors, c.errors) || holds != c.holds ||
+			env.vars[varTrust].Int != c.gold {
+			t.Errorf("%s calls %q, reports %v, and gives %v, with gold %d; want %q, %v, and %v, with gold %d", c.source,
+				env.calls, env.errors, holds, env.vars[varTrust].Int, c.calls, c.errors, c.holds, c.gold)
+		}
+	}
+	// A call that Check refuses, of too few arguments, evaluates to nothing.
+	env := newTestEnv()
+	env.p = p
+	if Condition(&Call{Function: "has_item"}, env) || env.calls != nil {
+		t.Errorf("a call without its argument called %v", env.calls)
 	}
 }

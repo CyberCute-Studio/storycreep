@@ -15,6 +15,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/dependency"
 	"github.com/CyberCute-Studio/storycreep/server/internal/expr"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/project"
 )
 
 // Name is the name of the derivation that compiles the project's expressions
@@ -46,6 +47,14 @@ func Register(r *commands.Registry) {
 // TestNeutral holds every type of command of a board to, or to neutral.
 var nameKinds = []ids.Kind{ids.Variable, ids.Component, ids.AttributeDef, ids.ComponentType}
 
+// callKey is the key that an expression that calls a host function, or a
+// function that is neither a built-in nor declared, has among the keys that
+// it names (expression_name), whichever it calls: no identifier, so that no
+// entity's key is it. A change of the functions that the project declares
+// (FR-EXPR-05) compiles the expressions that have it, all of them, as a
+// function's declaration changes the near matches of any unknown one.
+const callKey = "()"
+
 // ownerKinds are the kinds of the owners of expressions, whose commands alone
 // write sources.
 var ownerKinds = []ids.Kind{ids.Node, ids.Connection, ids.BranchOutput}
@@ -62,9 +71,11 @@ var ownerKinds = []ids.Kind{ids.Node, ids.Connection, ids.BranchOutput}
 // name, default, and place, which no near match depends on, as they come
 // nearest first and then by their bytes; a component type's creation, which
 // holds neither definitions nor components yet, and its name, its key, which
-// no expression names, and its icon; and a mute of the validation's findings
-// and its unmute, which change their owner, a node, a variable, or a board
-// among them, as a part of it that no expression reads (package validation).
+// no expression names, and its icon; every command of the project itself but
+// those that declare its host functions, all that its expressions read of it;
+// and a mute of the validation's findings and its unmute, which change their
+// owner, a node, a variable, or a board among them, as a part of it that no
+// expression reads (package validation).
 // derive passes over a change that commands of these types alone made, so
 // that a board's rename, or a variable's description, does not compile again
 // every expression that names what it holds, or names it, nor every one that
@@ -83,6 +94,8 @@ var neutral = []commands.Type{
 	"component.rename", "component.describe", "component.set_image", "component.set_attribute", "component.move",
 	"attribute.rename", "attribute.set_default", "attribute.move",
 	"component_type.create", "component_type.rename", "component_type.set_key", "component_type.set_icon",
+	"project.rename", "project.set_slug", "project.describe", "project.update_settings", "project.archive",
+	"project.unarchive", "project.delete", "project.restore",
 	"validation.mute", "validation.unmute",
 }
 
@@ -108,7 +121,9 @@ var rewriting = dependency.SourceRewrites
 // deleted to the trash or restored whose sources name the board's nodes, or
 // do not compile and name the keys of its variables, whose deletion takes
 // them out of what those expressions can name, and whose restoration brings
-// them back (boardExpressions); and, if it changed a variable, a component, a
+// them back (boardExpressions); if it changed the host functions that the
+// project declares, those that call one, or a function that is none
+// (callKey); and, if it changed a variable, a component, a
 // definition, or a type, every one that does not compile but names
 // something, whose error, or the near matches that it suggests, may change
 // with any of them; but for a change that the commands of neutral types alone
@@ -135,12 +150,15 @@ func derive(ctx context.Context, tx *commands.Tx, changed []commands.Change) err
 	}
 	names := slices.ContainsFunc(nameKinds, func(k ids.Kind) bool { return len(byKind[k]) > 0 })
 	refs, keys, boards := append([]pgtype.UUID{}, byKind[ids.Node]...), []string{}, byKind[ids.Board]
+	if len(byKind[ids.Project]) > 0 {
+		keys = append(keys, callKey)
+	}
 	// A batch that wrote no source (leave), changed no node but as the
 	// commands of neutral types do, which a node reference reads nothing of,
 	// and changed nothing else that expressions can name leaves nothing to
 	// compile, as one that only moves nodes, or reorders connections: it
 	// reads nothing.
-	if !tx.Left(Name) && len(refs) == 0 && !names && len(boards) == 0 {
+	if !tx.Left(Name) && len(refs) == 0 && len(keys) == 0 && !names && len(boards) == 0 {
 		return nil
 	}
 	if names {
@@ -416,15 +434,15 @@ func boardExpressions(ctx context.Context, q *queries.Queries, ws, project pgtyp
 // projects are what the project's expressions can name (§5.8.3), as the
 // expressions of each board see it. An expression of a board that is not in
 // the trash sees live: the project's variables, its components with their
-// attributes, and its nodes that the expressions to compile name, of those
-// that are not in its trash. One of a board in the trash sees what it would
-// once the board is restored: live, and the board's own variables and nodes
-// that are in the trash with it alone, in trashed, by the board's UUID, so
-// that the board's deletion and its restoration change nothing that its own
-// expressions compile to, while the other boards' expressions see nothing
-// that it holds, as an expression that names a node of the board finds no
-// node, and one that names the key of a variable of the board finds no
-// variable of another board of the key.
+// attributes, the host functions that it declares, and its nodes that the
+// expressions to compile name, of those that are not in its trash. One of a
+// board in the trash sees what it would once the board is restored: live, and
+// the board's own variables and nodes that are in the trash with it alone, in
+// trashed, by the board's UUID, so that the board's deletion and its
+// restoration change nothing that its own expressions compile to, while the
+// other boards' expressions see nothing that it holds, as an expression that
+// names a node of the board finds no node, and one that names the key of a
+// variable of the board finds no variable of another board of the key.
 type projects struct {
 	live    *expr.Project
 	trashed map[pgtype.UUID]*expr.Project
@@ -451,13 +469,14 @@ func loadProjects(ctx context.Context, q *queries.Queries, ws, project pgtype.UU
 }
 
 // LiveNames is what Live reads of a project: the Project that the expressions
-// of its boards that are not in the trash can name, and the variables and the
-// components that it holds, each in the order of their IDs, each component
-// with the attribute definitions of its type, in their order, which the
-// components of a type share, and which the caller does not change. Types
-// are the attribute definitions of each component type that has some, by the
-// type's ID, those that its components hold, and ComponentTypes the ID of
-// each component's type, by the component's ID.
+// of its boards that are not in the trash can name, the host functions that it
+// declares among it, and the variables and the components that it holds, each
+// in the order of their IDs, each component with the attribute definitions of
+// its type, in their order, which the components of a type share, and which
+// the caller does not change. Types are the attribute definitions of each
+// component type that has some, by the type's ID, those that its components
+// hold, and ComponentTypes the ID of each component's type, by the component's
+// ID.
 type LiveNames struct {
 	Project        *expr.Project
 	Variables      []expr.Variable
@@ -498,16 +517,17 @@ func Live(ctx context.Context, q *queries.Queries, ws, project pgtype.UUID, node
 
 // names are what the project's expressions can name, as loadNames reads them
 // and build makes projects of: the variables, the components with their
-// attributes, and the nodes that the expressions to compile name, of those
-// that are not in the project's trash, and the variables and those nodes of
-// each board in the trash trashed that are there with it alone. ofType are
-// the attributes of each component type that is not in the trash, by the
-// type's UUID, and componentTypes the UUID of each component's type, in the
-// order of components.
+// attributes, the host functions that the project declares, and the nodes that
+// the expressions to compile name, of those that are not in the project's
+// trash, and the variables and those nodes of each board in the trash trashed
+// that are there with it alone. ofType are the attributes of each component
+// type that is not in the trash, by the type's UUID, and componentTypes the
+// UUID of each component's type, in the order of components.
 type names struct {
 	variables        []expr.Variable
 	components       []expr.Component
 	componentTypes   []ids.UUID
+	functions        []expr.Function
 	nodes            []expr.BoardNode
 	ofType           map[ids.UUID][]expr.Attribute
 	trashed          []pgtype.UUID
@@ -517,10 +537,10 @@ type names struct {
 
 // loadNames returns the names of the project, whose expressions to compile
 // name the nodes, and are of the boards in the trash trashed.
-func loadNames(ctx context.Context, q *queries.Queries, ws, project pgtype.UUID, nodes, trashed []pgtype.UUID) (
+func loadNames(ctx context.Context, q *queries.Queries, ws, projectID pgtype.UUID, nodes, trashed []pgtype.UUID) (
 	names, error) {
 	variables, err := q.ExpressionVariables(ctx, queries.ExpressionVariablesParams{WorkspaceID: ws,
-		ProjectID: project})
+		ProjectID: projectID})
 	if err != nil {
 		return names{}, fmt.Errorf("expression: read the project's variables: %w", err)
 	}
@@ -534,7 +554,7 @@ func loadNames(ctx context.Context, q *queries.Queries, ws, project pgtype.UUID,
 		}
 	}
 	attributes, err := q.ExpressionAttributes(ctx, queries.ExpressionAttributesParams{WorkspaceID: ws,
-		ProjectID: project})
+		ProjectID: projectID})
 	if err != nil {
 		return names{}, fmt.Errorf("expression: read the project's attribute definitions: %w", err)
 	}
@@ -544,7 +564,7 @@ func loadNames(ctx context.Context, q *queries.Queries, ws, project pgtype.UUID,
 			Options: a.EnumOptions})
 	}
 	components, err := q.ExpressionComponents(ctx, queries.ExpressionComponentsParams{WorkspaceID: ws,
-		ProjectID: project})
+		ProjectID: projectID})
 	if err != nil {
 		return names{}, fmt.Errorf("expression: read the project's components: %w", err)
 	}
@@ -555,11 +575,16 @@ func loadNames(ctx context.Context, q *queries.Queries, ws, project pgtype.UUID,
 			Attributes: n.ofType[c.ComponentTypeID.Bytes]}
 		n.componentTypes[i] = c.ComponentTypeID.Bytes
 	}
+	settings, err := q.ExpressionSettings(ctx, queries.ExpressionSettingsParams{WorkspaceID: ws, ID: projectID})
+	if err != nil {
+		return names{}, fmt.Errorf("expression: read the project's host functions: %w", err)
+	}
+	n.functions = project.ExprFunctionsOf(settings)
 	// The nodes that the expressions name, those of the boards that are not
 	// in the trash, and those of each board in the trash trashed, there with
 	// it alone.
 	if len(nodes) > 0 {
-		rows, err := q.ExpressionNodes(ctx, queries.ExpressionNodesParams{WorkspaceID: ws, ProjectID: project,
+		rows, err := q.ExpressionNodes(ctx, queries.ExpressionNodesParams{WorkspaceID: ws, ProjectID: projectID,
 			Ids: nodes, BoardIds: list(trashed)})
 		if err != nil {
 			return names{}, fmt.Errorf("expression: read the nodes that expressions name: %w", err)
@@ -576,7 +601,7 @@ func loadNames(ctx context.Context, q *queries.Queries, ws, project pgtype.UUID,
 	if len(trashed) == 0 {
 		return n, nil
 	}
-	if n.trashedVariables, err = trashedVariables(ctx, q, ws, project, trashed); err != nil {
+	if n.trashedVariables, err = trashedVariables(ctx, q, ws, projectID, trashed); err != nil {
 		return names{}, err
 	}
 	return n, nil
@@ -603,7 +628,7 @@ func trashedVariables(ctx context.Context, q *queries.Queries, ws, project pgtyp
 func (n names) build() (projects, error) {
 	ps := projects{trashed: make(map[pgtype.UUID]*expr.Project, len(n.trashed))}
 	var err error
-	if ps.live, err = expr.NewProject(n.variables, n.components, n.nodes); err != nil {
+	if ps.live, err = expr.NewProject(n.variables, n.components, n.nodes, n.functions...); err != nil {
 		return projects{}, fmt.Errorf("expression: what the project's expressions can name: %w", err)
 	}
 	for _, b := range n.trashed {
@@ -618,7 +643,8 @@ func (n names) build() (projects, error) {
 }
 
 // parse is a source as it parses: its AST, or the error of its parse, with
-// the keys and the nodes that its AST names.
+// the keys that its AST names, callKey among them if it calls a function that
+// the project declares, or may, and the nodes.
 type parse struct {
 	ctx   expr.Context
 	ast   expr.Node
@@ -640,6 +666,10 @@ func parseSource(source string, ctx expr.Context) parse {
 			out.keys = append(out.keys, n.Key)
 		case *expr.Attr:
 			out.keys = append(out.keys, n.ComponentKey, n.AttributeKey)
+		case *expr.Call:
+			if expr.MayBeDeclared(n.Function) {
+				out.keys = append(out.keys, callKey)
+			}
 		case *expr.NodeRef:
 			// The parser writes a node reference's ID in its canonical
 			// spelling.
@@ -703,7 +733,7 @@ func (s parse) compile(p *expr.Project, board string) (compiledRow, error) {
 		if out.uses, err = dependency.Uses(s.ast); err != nil {
 			return out, err
 		}
-		v := expr.VersionOf(s.ast)
+		v := expr.VersionOf(p.Declares, s.ast)
 		out.ASTVersion = &v
 	}
 	slices.SortFunc(refs, func(a, b pgtype.UUID) int { return bytes.Compare(a.Bytes[:], b.Bytes[:]) })

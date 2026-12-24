@@ -51,6 +51,7 @@ import { projectParts, readWhole, unreadOf } from "../document/whole";
 import type { Words } from "../expr/messages";
 import { Parts } from "../expr/Names";
 import { plainOf } from "../expr/plain";
+import type { ScopeSources } from "../expr/scope";
 import { analyse, isWhole, useSettledAnalysis } from "../offline/analysis";
 import { Button } from "../ui/Button";
 import { Alert, textLink } from "../ui/Page";
@@ -398,6 +399,8 @@ interface Named {
   readonly projectId: string;
   readonly draft: Draft;
   readonly view: Doc;
+  /** What the conditions' names are read from: view, with the host functions that its project declares. */
+  readonly names: ScopeSources;
   readonly words: Words;
   /** The ID of the board of what is explained, which nothing on it is said to be on. */
   readonly board: string;
@@ -426,6 +429,10 @@ function Details({
     () => ({ t, locale: i18n.language }),
     [t, i18n.language],
   );
+  const names = useMemo(
+    () => ({ ...view, functions: view.project?.functions }),
+    [view],
+  );
   const { start, own, steps, reads } = explanation;
   const others = explanation.kind === "blocked" ? explanation.others : [];
   const nodeId =
@@ -440,6 +447,7 @@ function Details({
     projectId,
     draft,
     view,
+    names,
     words,
     board,
     onFollow,
@@ -700,11 +708,11 @@ function GateText({
   board: string;
   named: Named;
 }) {
-  const { draft, view, words } = named;
+  const { draft, names, words } = named;
   const { t } = words;
   const plain = (of: Gate) =>
     of.needs === undefined ? null : (
-      <Parts parts={plainOf(of.needs, words, view, board)[0] ?? []} />
+      <Parts parts={plainOf(of.needs, words, names, board)[0] ?? []} />
     );
   const { never } = gate;
   if (never?.kind === "taken") {
@@ -797,7 +805,7 @@ function keyOf(read: Exclude<Read, { kind: "node" }>, draft: Draft): string {
 
 /** What the conditions read: a value, with every site that writes it, or what it stays without one; or a node, whose visits they count. It takes the focus from the button that has the list show it (useFirst), as a value that nothing writes has no link. A value has the name that the board of what is explained names it by, so that the list tells any two apart, though a condition of another board, where another variable has the key, may name it otherwise. */
 function ReadItem({ read, named }: { read: Read; named: Named }) {
-  const { draft, view, board, words } = named;
+  const { draft, view, names, board, words } = named;
   const { t } = words;
   const nameId = useId();
   if (read.kind === "node") {
@@ -839,7 +847,7 @@ function ReadItem({ read, named }: { read: Read; named: Named }) {
           {read.fixed === undefined
             ? t("gating.unwritten")
             : t("gating.unwritten_stays", {
-                value: plainOf(literalOf(read.fixed), words, view, board)
+                value: plainOf(literalOf(read.fixed), words, names, board)
                   .flat()
                   .map((part) => part.text)
                   .join(""),

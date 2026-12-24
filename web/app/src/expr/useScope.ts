@@ -1,9 +1,10 @@
 // What the expressions of a board can name, for a page, as the project's
 // document has it now (scope.ts): the same object until the document's
-// variables, components, component types, boards, or nodes change, and a
-// Project, which every editor of the page shares, made anew only once the
-// variables, the components, or their types do, and none until the page has
-// read them.
+// variables, components, component types, boards, nodes, or host functions
+// change, and a Project, which every editor of the page shares, made anew
+// only once the variables, the components, their types, or the host functions
+// do, and none until the page has read them. The document reads the project,
+// which declares the host functions, before any part of it.
 
 import { useEffect, useMemo, useState } from "react";
 import { useDocumentState, useProjectDocument } from "../document/react";
@@ -47,6 +48,7 @@ export function useScope(projectId: string, boardId: string): Scope {
   const boards = useDocumentState(doc, (s) => s.view.boards);
   const nodes = useDocumentState(doc, (s) => s.view.nodes);
   const gone = useDocumentState(doc, (s) => s.view.gone);
+  const functions = useDocumentState(doc, (s) => s.view.project?.functions);
   // Whether the document holds the parts, read or being read, as once
   // another asks for them anew after the read that this asked for failed.
   const held = useDocumentState(doc, (s) =>
@@ -75,14 +77,23 @@ export function useScope(projectId: string, boardId: string): Scope {
             boards: new Map(),
             nodes: new Map(),
             gone: new Map(),
+            functions,
           })
         : undefined,
-    [read, variables, components, componentTypes],
+    [read, variables, components, componentTypes, functions],
   );
   return useMemo(
     () => ({
       boardId,
-      view: { variables, components, componentTypes, boards, nodes, gone },
+      view: {
+        variables,
+        components,
+        componentTypes,
+        boards,
+        nodes,
+        gone,
+        functions,
+      },
       project,
     }),
     [
@@ -93,6 +104,7 @@ export function useScope(projectId: string, boardId: string): Scope {
       boards,
       nodes,
       gone,
+      functions,
       project,
     ],
   );

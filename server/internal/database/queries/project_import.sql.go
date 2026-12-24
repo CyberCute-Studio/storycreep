@@ -376,9 +376,10 @@ func (q *Queries) InsertImportedMute(ctx context.Context, arg InsertImportedMute
 }
 
 const insertImportedPlayState = `-- name: InsertImportedPlayState :exec
-INSERT INTO play_state (id, workspace_id, project_id, name, state, names, created_by, updated_by, created_at,
-    updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, $8)
+INSERT INTO play_state (id, workspace_id, project_id, name, state, names, stubs, created_by, updated_by,
+    created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9,
+    $9)
 `
 
 type InsertImportedPlayStateParams struct {
@@ -388,6 +389,7 @@ type InsertImportedPlayStateParams struct {
 	Name        string
 	State       []byte
 	Names       []byte
+	Stubs       []byte
 	CreatedBy   pgtype.UUID
 	CreatedAt   pgtype.Timestamptz
 }
@@ -402,6 +404,7 @@ func (q *Queries) InsertImportedPlayState(ctx context.Context, arg InsertImporte
 		arg.Name,
 		arg.State,
 		arg.Names,
+		arg.Stubs,
 		arg.CreatedBy,
 		arg.CreatedAt,
 	)

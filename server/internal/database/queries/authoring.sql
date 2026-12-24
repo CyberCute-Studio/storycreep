@@ -99,7 +99,7 @@ ORDER BY c.thread_id, c.parent_id NULLS FIRST, c.created_at, c.id;
 -- name: AuthoringPlayStates :many
 -- AuthoringPlayStates returns the project's play states that are not in its
 -- trash.
-SELECT id, name, state, names, created_by, created_at FROM live_play_state
+SELECT id, name, state, names, stubs, created_by, created_at FROM live_play_state
 WHERE workspace_id = @workspace_id AND project_id = @project_id ORDER BY id;
 
 -- name: AuthoringAnnotations :many

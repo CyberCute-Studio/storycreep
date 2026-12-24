@@ -27,7 +27,9 @@
 // FR-DEP-06 is for. Nor does it count the branches of a path, of which one
 // call of the runtime passes at most MAX_PASSES in a row (flow_loop). A game
 // may set a variable itself, or start the flow at any node, which is no path
-// of the project's content.
+// of the project's content. What a function of the game's gives (FR-EXPR-05)
+// only the game knows, so that no condition is said never to hold for what
+// one gives, but where its terms exclude each other whatever that is.
 
 import type { Connection, Usage } from "@storycreep/shared/api";
 import {
@@ -572,7 +574,7 @@ class State {
    * undefined where it does not: an and in none where a term of it holds in
    * none, or two of them never hold together; an or as the and that is its
    * negation does not; and any other where all that it reads keeps its
-   * value.
+   * value, and it calls no host function, which may give any.
    */
   truth(n: ExprNode): boolean | undefined {
     if (n.kind === "binary" && n.op === "or") {
@@ -604,7 +606,8 @@ class State {
         (x.kind === "attr" &&
           this.attribute(x.ref, x.attribute) === undefined) ||
         // A node that a path leads to may have been visited, or not yet.
-        (x.kind === "node_ref" && this.reached.has(x.ref))
+        (x.kind === "node_ref" && this.reached.has(x.ref)) ||
+        (x.kind === "call" && this.draft.functions.has(x.function))
       ) {
         known = false;
       }
@@ -613,7 +616,8 @@ class State {
   }
 
   // The state of what no script assigns, and of what no path leads to, which
-  // a condition changes nothing of, nor reports anything to.
+  // a condition changes nothing of, nor reports anything to, and which truth
+  // evaluates no call of a host function in.
   private readonly env: Env = {
     variable: (id) => this.variable(id) ?? NONE,
     attribute: (c, a) => this.attribute(c, a) ?? NONE,
@@ -621,6 +625,8 @@ class State {
     setVariable: () => {},
     setAttribute: () => {},
     signal: () => {},
+    function: () => undefined,
+    call: () => NONE,
     error: () => {},
   };
 

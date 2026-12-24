@@ -33,6 +33,7 @@ type compileCorpus struct {
 		Variables  []Variable  `json:"variables"`
 		Components []Component `json:"components"`
 		Nodes      []BoardNode `json:"nodes"`
+		Functions  []Function  `json:"functions"`
 	} `json:"project"`
 	Cases []compileCase `json:"cases"`
 }
@@ -53,7 +54,7 @@ func readCompileCorpus(t testing.TB) (p *Project, cases []compileCase, sources [
 		t.Fatalf("compile.json: %v", err)
 	}
 	pr := file.Project
-	if p, err = NewProject(pr.Variables, pr.Components, pr.Nodes); err != nil {
+	if p, err = NewProject(pr.Variables, pr.Components, pr.Nodes, pr.Functions...); err != nil {
 		t.Fatalf("compile.json: the project: %v", err)
 	}
 	for _, c := range file.Cases {
