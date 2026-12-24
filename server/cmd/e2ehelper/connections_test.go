@@ -52,6 +52,12 @@ import (
 // one, to an address that sendto() or sendmsg() gives, is neither in the
 // log nor checked: the server's code opens no such socket, every client of
 // its own being of TCP, and Go's resolver connecting its UDP sockets.
+//
+// Nor does the log name a call that a server was killed at the start of, as
+// where it exits while another of its threads starts one: strace writes
+// ??? for it (killedCall). The kernel makes no such call, so the server
+// connected to nothing by it, but whether it was about to, and where to,
+// stays unknown.
 
 // connection is a connect() that strace logged.
 type connection struct {
@@ -77,20 +83,43 @@ var (
 	// addresses once it has them, each of IPv6 in brackets of its own, the
 	// address, of its family, and the address's length, then the result, or,
 	// where another thread's call came between, <unfinished ...>, which a
-	// line of <... connect resumed> completes.
+	// line of <... connect resumed> completes. A call that the server was
+	// killed in has the result ?, or, where strace did not see the thread
+	// exit, ends in <detached ...>, which is of strace's source, and was not
+	// seen. The kernel may have made either, so its address is checked as any
+	// other.
 	connectCall = regexp.MustCompile(`^connect\(\d+(?:<([A-Za-z0-9-]+):\[(?:[^\[\]]|\[[^\[\]]*\])*\]>)?, ` +
-		`\{[a-z0-9]+_family=(AF_[A-Z0-9]+)(.*?)\}, \d+(?:\) = .*| <unfinished \.\.\.>)$`)
+		`\{[a-z0-9]+_family=(AF_[A-Z0-9]+)(.*?)\}, \d+(?:\) = .*| <(?:unfinished|detached) \.\.\.>)$`)
 	threadID    = regexp.MustCompile(`^\d+\s+`)
 	inetAddr    = regexp.MustCompile(`^, sin_port=htons\((\d+)\), sin_addr=inet_addr\("([0-9.]+)"\)$`)
 	inet6Addr   = regexp.MustCompile(`^, sin6_port=htons\((\d+)\),.* inet_pton\(AF_INET6, "([0-9a-fA-F:.]+)", &sin6_addr\)`)
 	unixAddr    = regexp.MustCompile(`^, sun_path=(@?)("(?:[^"\\]|\\.)*")$`)
 	resumedCall = regexp.MustCompile(`^<\.\.\. connect resumed>`)
+	// killedCall is a call that strace stopped a thread at the start of, but
+	// could not read, so that ??? stands for its name, and no argument
+	// follows. strace stops each thread but the first at every call until
+	// the thread's first connect(), so this may be any call, a connect()
+	// among them, but it is one that was never made, as the sources of
+	// strace 6.19, which CI has, and of Linux 7.0 show. strace writes ???
+	// where ptrace() fails as it reads a call that starts
+	// (syscall_entering_decode), which it does for a stopped thread only
+	// once the thread is being killed, as each other thread of a process
+	// that exits is; and Linux skips a call whose thread has a fatal signal
+	// pending when it leaves that stop (__seccomp_filter,
+	// ptrace_report_syscall).
+	//
+	// By its source, strace writes such a call as ???( <unfinished ...> or
+	// ???() = ? too, where two threads are killed at once, or the thread had
+	// connected before. Neither was seen, and both fail the check, as every
+	// line that it does not know.
+	killedCall = regexp.MustCompile(`^\?\?\?\( <detached \.\.\.>$`)
 )
 
 // parseConnections reads a log of strace -f -qq -yy -e trace=connect -e
 // signal=none, and returns its calls of connect(), or an error that names
-// the first line that is not one, so that a log of another form, as of
-// another release of strace, fails rather than pass unread.
+// the first line that is neither one nor a call that was never made
+// (killedCall), so that a log of another form, as of another release of
+// strace, fails rather than pass unread.
 func parseConnections(r io.Reader) ([]connection, error) {
 	var conns []connection
 	sc := bufio.NewScanner(r)
@@ -98,7 +127,7 @@ func parseConnections(r io.Reader) ([]connection, error) {
 	for n := 1; sc.Scan(); n++ {
 		text := sc.Text()
 		call := threadID.ReplaceAllString(strings.TrimSpace(text), "")
-		if call == "" || resumedCall.MatchString(call) {
+		if call == "" || resumedCall.MatchString(call) || killedCall.MatchString(call) {
 			continue
 		}
 		m := connectCall.FindStringSubmatch(call)
@@ -456,9 +485,26 @@ const (
 // glibc's lookup does where an IPv6 address comes before another.
 const unspec6 = `126   connect(5<UDPv6:[[::1]:43131->[::1]:0]>, {sa_family=AF_UNSPEC, sa_data="\0\0\0\0\0\0\0\0\0\0\0\0\0\0"}, 16) = 0`
 
+// tracedKilled is the line of a call that a server was killed at the start
+// of, of a log of CI's e2e job, under strace 6.19.
+const tracedKilled = `11453 ???( <detached ...>`
+
+// The lines of a connect() that a server was killed in, of the forms that
+// strace's source gives them, none of a real trace: with ? for its result, to
+// another address than the database's; and cut off, to the database, to
+// another address, and with its address by pointer, as where strace could no
+// longer read it.
+const (
+	killedRemote = `117   connect(7<TCP:[1882707]>, {sa_family=AF_INET, sin_port=htons(5432), sin_addr=inet_addr("172.66.147.243")}, 16) = ?`
+
+	cutTCP4    = `132   connect(11<TCP:[1774218]>, {sa_family=AF_INET, sin_port=htons(5432), sin_addr=inet_addr("127.0.0.1")}, 16 <detached ...>`
+	cutRemote  = `117   connect(7<TCP:[1882707]>, {sa_family=AF_INET, sin_port=htons(5432), sin_addr=inet_addr("172.66.147.243")}, 16 <detached ...>`
+	cutPointer = `132   connect(11<TCP:[1774218]>, 0xc000123456, 16 <detached ...>`
+)
+
 func TestParseConnections(t *testing.T) {
 	log := strings.Join([]string{tracedTCP4, tracedTCP6, tracedUnfinished, tracedResumed, tracedNscd,
-		tracedUnspec, unspec6, ""}, "\n")
+		tracedUnspec, unspec6, tracedKilled, cutTCP4, ""}, "\n")
 	conns, err := parseConnections(strings.NewReader(log))
 	if err != nil {
 		t.Fatal(err)
@@ -483,6 +529,7 @@ func TestParseConnections(t *testing.T) {
 		{5, "UNIX-STREAM", "AF_UNIX", "", "/var/run/nscd/socket"},
 		{6, "UDP", "AF_UNSPEC", "", ""},
 		{7, "UDPv6", "AF_UNSPEC", "", ""},
+		{9, "TCP", "AF_INET", "127.0.0.1:5432", ""},
 	}
 	if !slices.Equal(gots, want) {
 		t.Errorf("parseConnections:\n got %+v\nwant %+v", gots, want)
@@ -499,6 +546,16 @@ func TestParseConnections(t *testing.T) {
 		"an exit":                `136   +++ exited with 0 +++`,
 		"an address by pointer":  `136   connect(7<TCP:[1]>, 0xc000123456, 16) = -1 EFAULT (Bad address)`,
 		"an IPv4 address unread": `136   connect(7<TCP:[1]>, {sa_family=AF_INET, sin_addr=inet_addr("127.0.0.1")}, 16) = 0`,
+
+		"a cut call's address by pointer": cutPointer,
+		"a cut call without its address":  `136   connect( <detached ...>`,
+		"a cut call within its address":   `136   connect(7<TCP:[1]>, {sa_family=AF_INET <detached ...>`,
+		"another call, cut":               `136   sendto(7<UDP:[1]>, "\x12", 1, 0, NULL, 0 <detached ...>`,
+		"a call unread, and unfinished":   `136   ???( <unfinished ...>`,
+		"a call unread, with a result":    `136   ???()                             = ?`,
+		"a call unread, with an argument": `136   ???(0x7 <detached ...>`,
+		"a call unread, then another":     tracedKilled + ` ` + tracedRemote,
+		"a call unread, after another":    `136   connect(7<TCP:[1]>, ???( <detached ...>`,
 	} {
 		_, err := parseConnections(strings.NewReader(tracedTCP4 + "\n" + line + "\n"))
 		if err == nil || !strings.HasPrefix(err.Error(), "line 2 ") {
@@ -516,6 +573,9 @@ func TestVerdict(t *testing.T) {
 		tracedTCP4:       {true, ""},
 		tracedTCP6:       {true, ""},
 		tracedUnfinished: {true, ""},
+		cutTCP4:          {true, ""},
+		cutRemote:        {false, "a TCP connection to 172.66.147.243:5432, which is not the database's address"},
+		killedRemote:     {false, "a TCP connection to 172.66.147.243:5432, which is not the database's address"},
 		tracedNscd:       {false, ""},
 		tracedSource4:    {false, ""},
 		tracedSource6:    {false, ""},
@@ -591,7 +651,7 @@ func TestDatabases(t *testing.T) {
 // checkLogs fails a directory without logs, or without the server's or the
 // peer's, a server none of whose logs holds a connection to the database,
 // and a connection that is not expected, which it names with its log and
-// line.
+// line, also where the server was killed in it.
 func TestCheckLogs(t *testing.T) {
 	dbs := []dbHost{{host: "localhost", port: 5432}}
 	write := func(dir, name string, lines ...string) {
@@ -650,6 +710,30 @@ func TestCheckLogs(t *testing.T) {
 		filepath.Join(dir, "storycreep_e2e_tls-5a5f9eb3-bf53-4c51-8fae-be6c8b6f7081.log") + ":"}
 	if len(problems) != len(want) || !strings.HasPrefix(problems[0], want[0]) {
 		t.Errorf("checkLogs of the logs of retried servers: %q, want %q", problems, want)
+	}
+
+	// A call that a server was killed at the start of passes, but is no
+	// connection to the database, and one that it was killed in is checked.
+	dir = t.TempDir()
+	write(dir, "server-1.log", tracedTCP4, tracedKilled)
+	write(dir, "peer-2.log", cutTCP4, tracedKilled)
+	if problems, logs, conns := checkLogs(dir, dbs); len(problems) != 0 || logs != 2 || conns != 2 {
+		t.Errorf("killed servers: %q, %d logs, %d connections; want none, 2, and 2", problems, logs, conns)
+	}
+	write(dir, "storycreep_e2e_killed-3.log", tracedKilled)
+	write(dir, "storycreep_e2e_lan-4.log", tracedTCP4, tracedKilled, cutRemote)
+	problems, _, _ = checkLogs(dir, dbs)
+	want = []string{
+		filepath.Join(dir, "storycreep_e2e_lan-4.log") + ":3: a TCP connection to 172.66.147.243:5432",
+		filepath.Join(dir, "storycreep_e2e_killed-3.log") + " holds no connection to the database",
+	}
+	if len(problems) != len(want) {
+		t.Fatalf("checkLogs of killed servers: %q, want %d problems", problems, len(want))
+	}
+	for i := range want {
+		if !strings.HasPrefix(problems[i], want[i]) {
+			t.Errorf("problem %d of killed servers is %q, want one that starts %q", i, problems[i], want[i])
+		}
 	}
 
 	dir = t.TempDir()

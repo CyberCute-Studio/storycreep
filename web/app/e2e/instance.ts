@@ -38,15 +38,15 @@ export interface ServerCommand {
  * nothing.
  *
  * strace follows each of the binary's threads (-f), names each socket's
- * protocol, as TCP or UDP (-yy), stops the binary at connect() alone
- * (--seccomp-bpf), so that it runs at its own speed otherwise, and leaves
- * out its messages of attaching and exits (-qq), and the signals that the
- * binary gets (signal=none), as the many SIGURG of Go's runtime. With its
- * log in a file, strace blocks the signals that would end it, and exits
- * once the binary has, with its status: a SIGTERM of strace's alone stops
- * nothing, and the binary, in strace's process group, gets a signal of the
- * group itself, as it would without strace, and shuts down. So what stops a
- * traced server signals its group, as Playwright does the server's
+ * protocol, as TCP or UDP (-yy), stops a thread at connect() alone from its
+ * first one on (--seccomp-bpf), so that it runs at its own speed otherwise,
+ * and leaves out its messages of attaching and exits (-qq), and the signals
+ * that the binary gets (signal=none), as the many SIGURG of Go's runtime.
+ * With its log in a file, strace blocks the signals that would end it, and
+ * exits once the binary has, with its status: a SIGTERM of strace's alone
+ * stops nothing, and the binary, in strace's process group, gets a signal of
+ * the group itself, as it would without strace, and shuts down. So what
+ * stops a traced server signals its group, as Playwright does the server's
  * (server.ts), and as startInstance does.
  */
 export function serverCommand(label: string, args: string[]): ServerCommand {
