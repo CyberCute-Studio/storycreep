@@ -13,7 +13,7 @@ import {
 } from "./fixtures.ts";
 import { publish } from "./journeys.ts";
 
-// Playtest links (PRD FR-PLAY-07, plan item 135, note N149), in the browser,
+// Playtest links (PRD FR-PLAY-07, plan item 135, note N151), in the browser,
 // against the server, on the desktop and the tablet: an editor makes a link
 // with a password from the releases page; whoever holds it, in a browser
 // without an account, plays the release with nothing of the API but the

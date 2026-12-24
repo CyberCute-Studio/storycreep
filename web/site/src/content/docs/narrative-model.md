@@ -71,6 +71,20 @@ visits(node("nd_01HQ8Z41M9D2PK7VW3RB6XGHTY")) < 2 and elara.trust >= 3
 
 The editor checks each expression as it is written, its names and its types, and the project's validation lists every problem of the project, such as a variable that a condition names and nobody sets, or a node that no flow reaches.
 
+## Game functions
+
+What the game knows and the story does not, such as whether the player has an item, an expression asks the game for by calling a **function** that the game provides:
+
+```
+has_item("lantern") and elara.trust >= 3
+```
+
+A project's functions are listed under *Functions*, where its editors declare each: its name, its parameters and their types, the type of what it returns, and whether it only answers, and changes nothing in the game. Conditions and scripts may call a function that only answers. Only scripts may call one that changes something, such as `give_item`, or whose answer is random, since a condition is read, maybe several times, to offer a choice, and not once the player has picked it. The editor checks every call against the declaration.
+
+An expression calls a function by its name, so renaming one rewrites no expression, unlike renaming a variable: those that call it by its old name are not valid until they are changed, as those that call a deleted function are not, and the project's validation lists them.
+
+The game answers the calls. In Godot, it registers each function by its name, with the addon's `register_function()`. Play mode has no game to ask, so its inspector lists the functions, and every call of one returns the value that you set for it there, at first `false`, 0, or an empty text. The values stay as you play again, and a saved play state keeps its own, which playing from it brings back.
+
 ## How the flow moves
 
 When the flow leaves a node along a connection, it:
@@ -83,17 +97,19 @@ When the flow leaves a node along a connection, it:
 
 A jumper is never stopped at: the flow goes on at its target at once. The flow ends at an ending, at a node that no connection leaves, where no choice's condition holds, or at a branch that finds no way on. The on-exit script of the node that it ends at runs too, but only once the node is ready, as the Godot addon's `node_ready` signal says: the text that play mode shows, and that a game reads then, has the values from before that script, and a text that a game reads later has those from after it. An error in an expression never aborts the game: the operation that fails gives its type's zero value, which the expression goes on with, and the error is reported. In strict mode, which play mode always uses and the Godot addon uses by default in debug builds, the flow then halts, so that the error is noticed. Play mode and the Godot addon follow these rules alike, and the conformance suite of the repository holds every runtime to them.
 
+What must hold for the flow to reach a node is spread over the conditions before it, at times on several boards. The inspector's **Why is this gated?**, of a node or of a connection, gathers them. **Show the explanation** gives a path from the board's entry, or from another board's or the project's where none from there can ever be open, with each condition along it in plain words, and every script that writes what the conditions read. Where the flow can never get there, it says which condition can never hold, such as one that needs a variable that no script writes to change, or that no path leads there at all. It looks at the conditions of each connection by themselves, so it does not notice two along a path that can each hold but never one after the other, which play mode shows. What a function of the game's returns only the game knows, so a condition that calls one counts as one that can hold, unless nothing that the function returns could have it hold. A game that sets a variable itself, or starts the flow at a node of its own choice, may open what the project alone keeps closed.
+
 ## Releases
 
-Publishing turns the project's draft into a **release**: a snapshot of the whole project, with a version, a note, and its validation report, which never changes. A release's files are the published game format, whose [JSON Schemas](/docs/reference/schemas) describe them: a manifest, the project's files of its settings, its variables, its component types, and its components, and a file of each board. A game ships a release, so that writers keep writing while the game stays on the version that it was tested with.
+Publishing turns the project's draft into a **release**: a snapshot of the whole project, with a version, a note, and its validation report, which never changes. A release's files are the published game format, whose [JSON Schemas](/docs/reference/schemas) describe them: a manifest, the project's files of its settings, which list its functions, its variables, its component types, and its components, and a file of each board. A game ships a release, so that writers keep writing while the game stays on the version that it was tested with.
 
-An owner or an admin of the project can take the draft back to a release: **Restore**, beside a ready release on *Releases*, compares the two, and lists what would change in the draft. Nothing changes until **Restore the draft** confirms it, and if somebody has changed the draft meanwhile, Storycreep compares again and asks once more. The restored draft holds the release's boards, nodes, connections, variables, and components, and what the release does not have goes to the project's trash. What no release holds stays as it is: folders, colours, sizes, and the descriptions of boards and components, and the project's name too. So do comments, group frames, and notes, but those of what goes to the trash go there with it. **Undo** takes the whole restoration back in one step, as long as nobody else has changed anything that it changed.
+An owner or an admin of the project can take the draft back to a release: **Restore**, beside a ready release on *Releases*, compares the two, and lists what would change in the draft. Nothing changes until **Restore the draft** confirms it, and if somebody has changed the draft meanwhile, Storycreep compares again and asks once more. The restored draft holds the release's boards, nodes, connections, variables, components, and functions, and what the release does not have goes to the project's trash, but for a function, which is deleted. What no release holds stays as it is: folders, colours, sizes, and the descriptions of boards and components, and the project's name too. So do comments, group frames, and notes, but those of what goes to the trash go there with it. **Undo** takes the whole restoration back in one step, as long as nobody else has changed anything that it changed.
 
 ## Playtest links
 
 A **playtest link** lets somebody without an account play a release in the browser. An owner, an admin, or an editor of the project makes one with **Playtest link**, beside a ready release on *Releases*: they give it a name, choose how long it works, up to 90 days, and may set a password, of at least 8 characters and not a common one, which testers then type before they play. The link is shown only once, so copy it then.
 
-A tester sees what a player would: who speaks, the text, and the choices, with a step back and a way to start again. The release plays in their browser, as it would in a game, so the link gives them the whole release, with the scenes that they do not reach. It gives them nothing else of the project.
+A tester sees what a player would: who speaks, the text, and the choices, with a step back and a way to start again. The release plays in their browser, as it would in a game, so the link gives them the whole release, with the scenes that they do not reach. It gives them nothing else of the project. There is no game there to answer its [functions](#game-functions), so every call of one returns `false`, 0, or an empty text.
 
 Under the story, **Send feedback** posts what a tester writes as a comment on the node that they are at. The comment says that a tester wrote it, with the name that they gave, if any, the release that they played, and the name of the link. Members answer and resolve it as any other comment, though the tester does not see their answers. Nobody can edit it, and whoever may make playtest links can delete it.
 

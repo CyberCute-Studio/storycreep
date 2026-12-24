@@ -1,6 +1,6 @@
 -- +goose Up
 
--- Shareable playtest links (PRD FR-PLAY-07, §5.3, plan item 135, note N149),
+-- Shareable playtest links (PRD FR-PLAY-07, §5.3, plan item 135, note N151),
 -- which package playtest keeps: links that a project's owners, admins, and
 -- editors make to one of its snapshots, with which whoever holds one plays
 -- the snapshot in the browser without an account, and leaves feedback, which

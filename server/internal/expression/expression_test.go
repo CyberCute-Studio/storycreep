@@ -516,6 +516,100 @@ func TestRecompile(t *testing.T) {
 	}
 }
 
+// TestHostFunctions checks that a batch that declares a host function, changes
+// its declaration, or declares it no more compiles again the expressions that
+// call it, and those whose call of an unknown function it may be suggested
+// for, as it does those that name a variable that a batch changes, and no
+// other: an expression that calls a function before the project declares it
+// does not compile until it does; one whose call the declaration no longer
+// takes does not compile from then on, nor is it rewritten once the function
+// has another name; and the undo of each compiles them as they were. An
+// expression that compiles as it did leaves its owner as it is, as after a
+// change of the function's description.
+func TestHostFunctions(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.newVariable(t, "gold", "int")
+	declare := func(name string, returns string, pure bool, types ...string) payload {
+		params := []payload{}
+		for i, typ := range types {
+			params = append(params, payload{"name": string(rune('a' + i)), "type": typ})
+		}
+		return payload{"name": name, "parameters": params, "returns": returns, "pure": pure}
+	}
+	const asks, gives, near, other = `has_item("rope")`, `give_item("coin", 2)`, `has_itm("rope")`, "gold > 1"
+	quay := f.newNode(t, f.harbour, "element", payload{"on_enter": gives})
+	pier := f.newNode(t, f.harbour, "element", nil)
+	asked, typo, plain := f.connect(t, quay, pier, payload{"condition": asks}),
+		f.connect(t, quay, pier, payload{"condition": near}), f.connect(t, quay, pier, payload{"condition": other})
+	unknown := func(what string, e *expression.Expression, source string, suggested ...string) {
+		t.Helper()
+		invalid(t, what, e, source, "unknown_function")
+		if !slices.Equal(e.Error.Suggestions, suggested) {
+			t.Errorf("%s: the error suggests %v, want %v", what, e.Error.Suggestions, suggested)
+		}
+	}
+	called := func(what string, e *expression.Expression, source, function string) {
+		t.Helper()
+		if e == nil || e.Source != source || !e.IsValid || e.Error != nil || e.ASTVersion != 2 ||
+			!strings.Contains(string(e.AST), `"`+function+`"`) {
+			t.Fatalf("%s is %+v, want the valid expression of %q, of the version 2", what, e, source)
+		}
+	}
+	unknown("a condition of a function that the project does not declare", f.connection(t, asked).Condition, asks)
+	unknown("a script of one", f.node(t, quay).OnEnter, gives)
+
+	conn, script, plainID := decode(t, ids.Connection, asked), decode(t, ids.Node, quay), decode(t, ids.Connection, plain)
+	declared := f.must(t, cmd{project.AddFunction, payload{"function": declare("has_item", "bool", true, "string")}})
+	if !changed(declared, ids.Connection, conn) || changed(declared, ids.Connection, plainID) {
+		t.Errorf("declaring the function changed %v, want the connection that calls it, and not that of %q",
+			declared.Revisions, other)
+	}
+	called("the condition once the function is declared", f.connection(t, asked).Condition, asks, "has_item")
+	unknown("a call of a name near the function's", f.connection(t, typo).Condition, near, "has_item")
+	f.must(t, cmd{project.AddFunction, payload{"function": declare("give_item", "bool", false, "string", "int")}})
+	called("the script once its function is declared", f.node(t, quay).OnEnter, gives, "give_item")
+
+	// Nothing that the expressions read changes with the description.
+	described := declare("has_item", "bool", true, "string")
+	described["description"] = "Whether the player carries it."
+	if res := f.must(t, cmd{project.ChangeFunction, payload{"name": "has_item", "function": described}}); len(
+		res.Revisions) != 1 {
+		t.Errorf("a change of a function's description changed %v, want the project alone", res.Revisions)
+	}
+
+	for _, c := range []struct {
+		what, code string
+		function   payload
+	}{
+		{"of another number of parameters", "wrong_argument_count", declare("has_item", "bool", true)},
+		{"of a parameter of another type", "type_mismatch", declare("has_item", "bool", true, "int")},
+		{"that gives another type", "type_mismatch", declare("has_item", "int", true, "string")},
+		{"that has an effect", "condition_must_be_pure", declare("has_item", "bool", false, "string")},
+	} {
+		res := f.must(t, cmd{project.ChangeFunction, payload{"name": "has_item", "function": c.function}})
+		if !changed(res, ids.Connection, conn) || changed(res, ids.Node, script) {
+			t.Errorf("a function %s: the batch changed %v, want the condition that calls it alone", c.what, res.Revisions)
+		}
+		invalid(t, "the condition of a function "+c.what, f.connection(t, asked).Condition, asks, c.code)
+		f.undo(t, res.Seq)
+		called("the condition once the change is undone", f.connection(t, asked).Condition, asks, "has_item")
+	}
+
+	renamed := f.must(t, cmd{project.ChangeFunction, payload{"name": "has_item",
+		"function": declare("carries_item", "bool", true, "string")}})
+	unknown("the condition of a function that has another name", f.connection(t, asked).Condition, asks)
+	f.undo(t, renamed.Seq)
+	deleted := f.must(t, cmd{project.DeleteFunction, payload{"name": "has_item"}})
+	unknown("the condition of a function that the project no longer declares", f.connection(t, asked).Condition, asks)
+	unknown("a call of a name near it", f.connection(t, typo).Condition, near)
+	f.undo(t, deleted.Seq)
+	called("the condition once the deletion is undone", f.connection(t, asked).Condition, asks, "has_item")
+	f.undo(t, declared.Seq)
+	unknown("the condition once the declaration is undone", f.connection(t, asked).Condition, asks)
+	called("the script of the other function", f.node(t, quay).OnEnter, gives, "give_item")
+}
+
 // TestTrashedBoard checks that an expression of a board in the trash is
 // compiled as it would be once the board is restored, against the board's own
 // variables and nodes that are in the trash with it, so that the deletion of
@@ -906,6 +1000,12 @@ func TestNeutral(t *testing.T) {
 		if strings.HasPrefix(string(typ), "board.") && !slices.Contains(expression.Neutral, typ) &&
 			typ != board.Delete && typ != board.Restore {
 			t.Errorf("the derivation reads %s as a board's deletion or restoration, which it is neither", typ)
+		}
+		// So too for the project, as one of its host functions.
+		if functions := []commands.Type{project.AddFunction, project.ChangeFunction,
+			project.DeleteFunction}; strings.HasPrefix(string(typ), "project.") &&
+			slices.Contains(expression.Neutral, typ) == slices.Contains(functions, typ) {
+			t.Errorf("the derivation's neutral types list %s wrongly: they are the project's but %v", typ, functions)
 		}
 	}
 

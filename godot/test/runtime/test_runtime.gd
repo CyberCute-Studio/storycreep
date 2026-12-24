@@ -6,8 +6,9 @@ extends GutTest
 # expression, variables addressed by scope and by ID across a rename, the
 # attributes, a board whose file does not load as the flow needs it, a node
 # found without its board, the texts and the speaker that a game shows,
-# load_state of a state through JSON, and the calls and the saves
-# that the handlers of the signals make. The flow's order, of every
+# load_state of a state through JSON, the calls and the saves that the
+# handlers of the signals make, and the host functions that a game
+# registers, whatever they do. The flow's order, of every
 # kind of node and call, is the conformance suite's (test_conformance.gd).
 
 const Conformance := preload("res://test/support/conformance.gd")
@@ -43,6 +44,12 @@ const MET := "var_00000000000000000000000MET"
 const KEEPER := "cmp_00000000000000000000KEEPER"
 const TRUST := "atr_0000000000000000000000TRST"
 const MOOD := "atr_000000000000000000000000MD"
+# The functions suite's entities: the node whose script calls each function,
+# and the variables that it sets.
+const HAK := "nd_00000000000000000000000HAK"
+const FUNCTIONS_GOLD := "var_000000000000000000000000G1"
+const STANDING := "var_000000000000000000000000H1"
+const WHO := "var_000000000000000000000000W1"
 # The variables of one key, trust, that AC5's fixture adds, a global one and
 # one of the board B2.
 const GLOBAL_TRUST := "var_00000000000000000000000GTR"
@@ -424,6 +431,153 @@ func test_a_call_that_a_handler_makes_runs_once_the_call_has_ended():
 	assert_eq(_names(log).slice(-2), ["choices_changed", "state_loaded"])
 	assert_true(is_same(log[-1][1], results[0]))
 	assert_eq(r.save_state(), saved)
+
+
+# Verifies: FR-EXPR-05/AC1
+func test_a_call_of_a_host_function_that_is_not_registered_gives_the_zero_value():
+	var r := _runtime(Conformance.snapshot("functions"))
+	r.strict_mode = false
+	var errors := []
+	r.runtime_error.connect(func(code, message, context): errors.append([code, message, context]))
+	r.start("", HAK)
+	assert_true(r.is_finished(), "the flow goes on to its end")
+	assert_eq(errors.map(func(e): return [e[0], e[2].function]), [[r.FUNCTION_UNREGISTERED, "open_chest"],
+		[r.FUNCTION_UNREGISTERED, "play_sound"], [r.FUNCTION_UNREGISTERED, "player_name"],
+		[r.FUNCTION_UNREGISTERED, "faction_standing"]])
+	assert_eq([r.get_variable("gold"), r.get_variable("who"), r.get_variable("standing")], [2, "", 1.0],
+		"each call gives 0, \"\", or 0.0, of its function's type")
+	assert_string_starts_with(errors[0][1], "a call of a host function that the game registered nothing for, open_chest "
+		+ "in the on-enter script of %s" % HAK)
+	assert_eq(r.printed.size(), 4, "and each function's error is printed once")
+	r.start("", HAK)
+	assert_eq([errors.size(), r.printed.size()], [8, 4])
+
+
+# Verifies: FR-EXPR-05/AC1
+func test_a_host_function_that_fails_never_aborts_the_flow():
+	# A method of an object that was freed, one of another number of
+	# parameters or of another type, one that returns nothing, one that awaits,
+	# and an empty Callable, which registers nothing.
+	var freed := Node.new()
+	var of_freed := freed.get_name
+	var awaiting := func(_chest):
+		await get_tree().process_frame
+		return 3
+	var r := _runtime(Conformance.snapshot("functions"))
+	r.strict_mode = false
+	var errors := []
+	r.runtime_error.connect(func(code, _m, _c): errors.append(code))
+	r.register_function("play_sound", func(_sound, _loud): pass)
+	r.register_function("player_name", func(): return "Ann")
+	r.register_function("faction_standing", func(_faction, factor): return factor)
+	r.register_function("open_chest", of_freed)
+	freed.free()
+	for c in [[of_freed, r.FUNCTION_UNREGISTERED], [func(): return 3, r.FUNCTION_RESULT_INVALID],
+			[func(_chest: Vector2): return 3, r.FUNCTION_RESULT_INVALID], [func(_chest): pass, r.FUNCTION_RESULT_INVALID],
+			[awaiting, r.FUNCTION_RESULT_INVALID], [Callable(), r.FUNCTION_UNREGISTERED]]:
+		errors.clear()
+		r.register_function("open_chest", c[0])
+		r.reset()
+		r.goto("", HAK)
+		assert_eq(errors.filter(func(code): return code == c[1]).size() > 0, true, "%s reports %s" % [c[0], c[1]])
+		assert_eq([r.is_finished(), r.get_variable("gold"), r.get_variable("who")], [true, 2, "Ann"])
+	r.register_function("open_chest", func(_chest): return 3)
+	errors.clear()
+	r.goto("", HAK)
+	assert_eq([errors, r.get_variable("gold")], [[], 5])
+	await get_tree().process_frame
+
+
+# Verifies: FR-EXPR-05/AC1
+func test_a_statements_call_reports_a_function_that_does_not_take_its_arguments():
+	# A statement drops what its call gives, so that nothing but the error says
+	# that a callable of other parameters was never called.
+	var r := _runtime(Conformance.snapshot("functions"))
+	r.strict_mode = false
+	r.register_function("open_chest", func(_chest): return 1)
+	r.register_function("player_name", func(): return "Ann")
+	r.register_function("faction_standing", func(_faction, factor): return factor)
+	var errors := []
+	r.runtime_error.connect(func(code, message, context): errors.append([code, message, context]))
+	var ran := [0]
+	for c in [
+		["no parameters", func(): ran[0] += 1],
+		["one parameter too few", func(_sound): ran[0] += 1],
+		["one too many", func(_sound, _loud, _more): ran[0] += 1],
+		["a parameter of another type", func(_sound, _loud: Vector2): ran[0] += 1],
+		["a method of too many", self._sound_of.bind(ran, 1, 2)],
+	]:
+		errors.clear()
+		r.register_function("play_sound", c[1])
+		r.start("", HAK)
+		assert_eq(errors.map(func(e): return [e[0], e[2].get("function"), e[2].has("value")]),
+			[[r.FUNCTION_RESULT_INVALID, "play_sound", false]], c[0])
+		assert_eq([ran[0], r.is_finished(), r.get_variable("who")], [0, true, "Ann"], c[0])
+		if not errors.is_empty():
+			assert_string_starts_with(errors[0][1], "a call of a host function whose callable does not take the call's "
+				+ "arguments, play_sound in the on-enter script of %s" % HAK)
+			assert_string_ends_with(errors[0][1], "; it called nothing, and the evaluation went on")
+	# Godot prints which arguments the callable takes, once for each, which
+	# GUT 9.5 and newer sees, and fails the test unless each is marked as
+	# expected; GUT 9.4 sees none.
+	if has_method("get_errors"):
+		var printed := 0
+		for e in call("get_errors"):
+			if e.contains_text("Error calling from signal 'called' to callable"):
+				e.handled = true
+				printed += 1
+		assert_eq(printed, 5)
+	errors.clear()
+	for c in [
+		["both parameters", func(_sound, _loud): ran[0] += 1],
+		["their types", func(_sound: String, _loud: bool) -> void: ran[0] += 1],
+		["a parameter that has a default", func(_sound, _loud, _more = 1): ran[0] += 1],
+		["another type's value", func(_sound, _loud):
+			ran[0] += 1
+			return Vector2.ZERO],
+		["one that awaits", func(_sound, _loud):
+			ran[0] += 1
+			await get_tree().process_frame],
+		["a method with more bound", self._sound_of.bind(ran)],
+		["one with the arguments unbound", (func(): ran[0] += 1).unbind(2)],
+	]:
+		ran[0] = 0
+		r.register_function("play_sound", c[1])
+		r.start("", HAK)
+		assert_eq([ran[0], errors], [1, []], c[0])
+	await get_tree().process_frame
+
+
+func _sound_of(_sound: String, _loud: bool, ran: Array) -> void:
+	ran[0] += 1
+
+
+func test_what_a_host_function_does_to_the_runtime_runs_as_a_handlers_does():
+	var r := _runtime(Conformance.snapshot("functions"))
+	var given := []
+	r.register_function("play_sound", func(sound, loud): given.append([sound, loud]))
+	r.register_function("player_name", func(): return "Ann")
+	r.register_function("faction_standing", func(faction, factor):
+		given.append([faction, factor])
+		return 1)
+	r.register_function("open_chest", func(chest):
+		given.append([chest])
+		r.set_variable("who", "nobody")
+		r.start()
+		given.append(r.save_state().visits)
+		return 5)
+	r.register_function("has_item", func(_item): return true)
+	r.start("", HAK)
+	assert_eq(given, [["cellar"], {}, ["chest", true], ["guild", 7.0]],
+		"an int is passed as a float to a float parameter, and save_state() returns the state before the call")
+	assert_typeof(given[3][1], TYPE_FLOAT)
+	assert_eq(r.current_node().id, "nd_00000000000000000000000QAY", "the start() runs once the call has ended")
+	assert_eq([r.get_variable("who"), r.get_variable("standing"), r.get_variable("gold")], ["Ann", 2.0, 7])
+	# A load of the project keeps what is registered.
+	assert_eq(r.load_project(Conformance.snapshot("functions")), OK)
+	given.clear()
+	r.start("", HAK)
+	assert_eq(given.size(), 4)
 
 
 func test_the_calls_that_handlers_make_run_one_after_another_however_many():

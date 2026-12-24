@@ -8,9 +8,11 @@ import (
 	"math"
 	"slices"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/project"
 	"github.com/CyberCute-Studio/storycreep/server/internal/published"
 	"github.com/CyberCute-Studio/storycreep/server/internal/richtext"
 	"github.com/CyberCute-Studio/storycreep/server/internal/schemaversion"
+	"github.com/CyberCute-Studio/storycreep/server/internal/serializer"
 	"github.com/CyberCute-Studio/storycreep/server/internal/value"
 )
 
@@ -22,6 +24,7 @@ import (
 // the lists of siblings, each in its order.
 type release struct {
 	entryBoard, entryNode string
+	functions             []project.HostFunction
 	boards                map[string]board
 	nodes                 map[string]node
 	outputs               map[string]output
@@ -97,6 +100,7 @@ func readRelease(files schemaversion.Files) (*release, error) {
 	if e := settings.Entry; e != nil {
 		r.entryBoard, r.entryNode = id(e.BoardID), id(e.NodeID)
 	}
+	r.functions = serializer.ProjectFunctions(settings.Functions)
 	var m published.Manifest
 	if err := decode(published.ManifestPath, &m); err != nil {
 		return nil, err

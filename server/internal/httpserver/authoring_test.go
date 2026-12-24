@@ -206,6 +206,8 @@ func newAuthoringFixture(t *testing.T) *authoringFixture {
 	pos := map[string]int{"x": 0, "y": 0}
 	cmd := func(typ string, p map[string]any) wireCommand { return wireCommand{Type: typ, Payload: p} }
 	sendBatch(t, h, owner, p,
+		cmd("project.add_function", map[string]any{"function": hasItem}),
+		cmd("project.add_function", map[string]any{"function": giveItem}),
 		cmd("board.create", map[string]any{"id": f.board, "name": "Quay"}),
 		cmd("component_type.create", map[string]any{"id": typ, "name": "Person"}),
 		cmd("component.create", map[string]any{"id": comp, "component_type_id": typ, "name": "Elara",
@@ -226,7 +228,7 @@ func newAuthoringFixture(t *testing.T) *authoringFixture {
 	state := emptyState(p)
 	state["cursor"] = map[string]any{"boardId": f.board, "nodeId": f.node, "phase": "awaiting_choice"}
 	sendBatch(t, h, owner, p, cmd("play_state.create", map[string]any{"id": f.playState, "name": "At the quay",
-		"state": state}))
+		"state": state, "stubs": map[string]any{"has_item": true, "give_item": 2}}))
 	r := validationReport(t, h, owner, p)
 	release := snapshotFrom(t, call(h, http.MethodPost, snapshotsPath(p), publishBody(t, "1.0.0", r),
 		owner.header(true)), http.StatusAccepted)
@@ -243,6 +245,31 @@ func newAuthoringFixture(t *testing.T) *authoringFixture {
 		}
 	}
 	return f
+}
+
+// wantArchivedFunctions fails the test unless the archive's project declares
+// hasItem and giveItem, sorted by name, apart from its settings, which
+// a server of before a project declared any would drop them from.
+func wantArchivedFunctions(t *testing.T, files map[string][]byte) {
+	t.Helper()
+	var p authoring.Project
+	if err := json.Unmarshal(files["draft/project.json"], &p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(p.Functions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal([]project.HostFunction{giveItem, hasItem})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameJSON(t, got, want) {
+		t.Errorf("the archive's project declares %s, want %s", got, want)
+	}
+	if strings.Contains(string(p.Settings), "has_item") {
+		t.Errorf("the archive's settings hold the project's functions: %s", p.Settings)
+	}
 }
 
 // waitForExport waits for the workers that the fixture started to end the
@@ -318,9 +345,11 @@ func TestAuthoringExportFull(t *testing.T) {
 		comments[0].AuthorID != f.owner.body.UserID {
 		t.Errorf("the comments are %+v", comments)
 	}
-	if got := items[authoring.PlayState](t, files, "play_states.json"); len(got) != 1 || got[0].ID != f.playState {
+	if got := items[authoring.PlayState](t, files, "play_states.json"); len(got) != 1 || got[0].ID != f.playState ||
+		!sameJSON(t, got[0].Stubs, []byte(`{"has_item": true, "give_item": 2}`)) {
 		t.Errorf("the play states are %+v", got)
 	}
+	wantArchivedFunctions(t, files)
 	annotations := items[authoring.Annotation](t, files, "annotations.json")
 	slices.SortFunc(annotations, func(a, b authoring.Annotation) int { return strings.Compare(a.Kind, b.Kind) })
 	if len(annotations) != 2 || annotations[0].ID != f.frame || annotations[1].ID != f.note ||

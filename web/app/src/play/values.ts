@@ -19,11 +19,13 @@ import type { ProjectedValue } from "./projection";
 
 /** A group of the inspector's values: its heading, and its values in the order that it lists them. */
 export interface ValueGroup {
-  /** The board's or the component's ID, or "" for the global variables. */
+  /** The board's or the component's ID, or "" for the global variables, and "functions" for the host functions. */
   readonly id: string;
-  /** The board's or the component's name, which the filter matches too, or "" for the global variables. */
+  /** The board's or the component's name, which the filter matches too, or "" for the global variables and the host functions. */
   readonly name: string;
   readonly heading: string;
+  /** What the inspector says of the group beneath its heading, of the host functions, whose values are none of the flow's. */
+  readonly note?: string;
   readonly values: readonly ProjectedValue[];
 }
 
@@ -38,7 +40,9 @@ export interface GroupNames {
  * history's text writes them in: the global variables, by their names;
  * then each board's variables, by the boards' names, and the variables'
  * within; then each component's runtime attributes, by the components'
- * names, in the order of their type's definitions. Names are compared by
+ * names, in the order of their type's definitions; and then the host
+ * functions, each of whose value is its stub, by their names. Names are
+ * compared by
  * one collation, the page's (collator), the groups' as the values', and
  * those that it holds equal by their code units, and then by their IDs. A
  * group without values is left out.
@@ -54,6 +58,7 @@ export function valueGroups(
     byCodeUnits(a.name, b.name) ||
     byCodeUnits(a.key, b.key);
   const globals: ProjectedValue[] = [];
+  const functions: ProjectedValue[] = [];
   const boards = new Map<string, ProjectedValue[]>();
   const components = new Map<string, ProjectedValue[]>();
   const into = (
@@ -71,6 +76,8 @@ export function valueGroups(
   for (const v of values) {
     if (v.kind === "attribute") {
       into(components, v.component, v);
+    } else if (v.kind === "function") {
+      functions.push(v);
     } else if (v.board === undefined) {
       globals.push(v);
     } else {
@@ -120,6 +127,17 @@ export function valueGroups(
       (component) => t("play.inspector.component", { component }),
       false,
     ),
+    ...(functions.length === 0
+      ? []
+      : [
+          {
+            id: "functions",
+            name: "",
+            heading: t("play.inspector.functions"),
+            note: t("play.inspector.functions_note"),
+            values: functions.sort(byName),
+          },
+        ]),
   ];
 }
 

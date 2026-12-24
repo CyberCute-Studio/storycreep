@@ -3,8 +3,13 @@
 // same value and the same runtime errors for the same AST, as the cases of
 // schema/expr-corpus and the conformance suite check.
 
-import type { Assign, Binary, BinaryOp, Node, Script } from "./ast";
-import { BUILTINS, takes } from "./builtins";
+import type { Assign, Binary, BinaryOp, Call, Node, Script } from "./ast";
+import {
+  BUILTINS,
+  type FunctionType,
+  type HostFunction,
+  takes,
+} from "./builtins";
 import {
   addFloat,
   addInt,
@@ -45,7 +50,26 @@ import {
 } from "./value";
 
 /** The runtime errors that an evaluation reports (§5.8.7). */
-export type EvaluationError = SemanticsError | "step_budget_exceeded";
+export type EvaluationError =
+  | SemanticsError
+  | "step_budget_exceeded"
+  /** A call of a host function that the game registered nothing for (FR-EXPR-05). */
+  | "function_unregistered"
+  /**
+   * A call of a host function whose value is not one of the function's type,
+   * as a string of an int's function is, or is none that an expression holds,
+   * as an int beyond ±(2^53 − 1), a float that is not finite, or a string of
+   * more than 4,096 characters.
+   */
+  | "function_result_invalid";
+
+/**
+ * Returns the zero value of the type typ, of a variable's: false, 0, 0.0, or
+ * "" (§5.8.7).
+ */
+export function zeroOf(typ: FunctionType): Value {
+  return { ...NONE, type: typ };
+}
 
 /**
  * The state that an evaluation reads and changes (PRD §5.8.5): the values of
@@ -68,6 +92,20 @@ export interface Env {
   visits(node: string): number;
   /** Reports the signal that a script emits, with its value, or undefined for none. */
   signal(name: string, value: Value | undefined): void;
+  /**
+   * Returns the host function of the name that the project declares
+   * (FR-EXPR-05), or undefined for none, whose call is a built-in's.
+   */
+  function(name: string): HostFunction | undefined;
+  /**
+   * Calls the host function f with args, a value of each of its parameters'
+   * types, and returns what it gives, a value of the type f.returns: its zero
+   * value (zeroOf) of a function that the game did not register, or that gave
+   * no value of its type, which call reports, as function_unregistered or
+   * function_result_invalid. The evaluation drops what a statement's call
+   * gives, of any type or none, which is no error then.
+   */
+  call(f: HostFunction, args: readonly Value[], statement: boolean): Value;
   /**
    * Reports the runtime error code, which the evaluation goes on after, but
    * for step_budget_exceeded.
@@ -144,7 +182,8 @@ export function run(s: Script, env: Env): void {
       if (st?.kind === "assign") {
         e.assign(st);
       } else if (st?.kind === "call") {
-        e.eval(st);
+        e.step();
+        e.call(st, true);
       }
     }
   } catch (x) {
@@ -248,16 +287,35 @@ class Evaluator {
       }
       case "binary":
         return this.binary(n);
-      case "call": {
-        const b = BUILTINS.get(n.function);
-        const f = evaluations.get(n.function);
-        if (b === undefined || f === undefined || !takes(b, n.args.length)) {
-          return NONE;
-        }
-        return f(this, n.args);
-      }
+      case "call":
+        return this.call(n, false);
     }
     return NONE;
+  }
+
+  // call evaluates the call n, a script's statement if statement is set, of
+  // a host function of the project, whose arguments it evaluates in order,
+  // each int widened for a float, or else of a built-in.
+  call(n: Call, statement: boolean): Value {
+    const host = this.env.function(n.function);
+    if (host !== undefined) {
+      if (n.args.length !== host.parameters.length) {
+        return NONE;
+      }
+      const args = n.args.map((a, i) => {
+        const v = this.eval(a);
+        return host.parameters[i].type === "float" && v.type === "int"
+          ? floatValue(v.int)
+          : v;
+      });
+      return this.env.call(host, args, statement);
+    }
+    const b = BUILTINS.get(n.function);
+    const f = evaluations.get(n.function);
+    if (b === undefined || f === undefined || !takes(b, n.args.length)) {
+      return NONE;
+    }
+    return f(this, n.args);
   }
 
   // binary evaluates the binary operation n, its left operand first, as the

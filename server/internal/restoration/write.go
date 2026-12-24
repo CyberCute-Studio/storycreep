@@ -36,9 +36,18 @@ func nullUUID(id ids.UUID) pgtype.UUID {
 	return pgtype.UUID{Bytes: id, Valid: id != (ids.UUID{})}
 }
 
-// projectContent is what a restoration may change of the project itself.
+// projectContent is what a restoration may change of the project itself, as
+// the project's settings hold it: its entry, and the host functions that it
+// declares, sorted by name, which one that a server of before a project
+// declared any kept does not hold, as the project declared none.
 type projectContent struct {
-	Entry project.ProjectEntry `json:"entry"`
+	Entry     project.ProjectEntry   `json:"entry"`
+	Functions []project.HostFunction `json:"functions,omitempty"`
+}
+
+// same reports whether c and o are the same content.
+func (c projectContent) same(o projectContent) bool {
+	return c.Entry == o.Entry && project.SameFunctions(c.Functions, o.Functions)
 }
 
 // write writes every change of d, reports each (commands.Tx.Changed), and
@@ -127,15 +136,15 @@ func (w *writer) write(ctx context.Context, d *draft) error {
 	if err := w.writeExpressions(ctx, d); err != nil {
 		return err
 	}
-	if d.entryIs != d.entry {
-		entry, err := json.Marshal(d.entryIs)
+	if !d.is.same(d.was) {
+		content, err := json.Marshal(d.is)
 		if err != nil {
-			return fmt.Errorf("restoration: encode the project's entry: %w", err)
+			return fmt.Errorf("restoration: encode the project's content: %w", err)
 		}
-		rev, err := w.q.WriteDraftEntry(ctx, queries.WriteDraftEntryParams{Entry: entry, UpdatedBy: w.by,
+		rev, err := w.q.WriteDraftProject(ctx, queries.WriteDraftProjectParams{Content: content, UpdatedBy: w.by,
 			WorkspaceID: w.ws, ID: w.project})
 		if err != nil {
-			return fmt.Errorf("restoration: write the project's entry: %w", err)
+			return fmt.Errorf("restoration: write the project's content: %w", err)
 		}
 		if err := w.tx.Changed(ids.Project, w.tx.ProjectID(), rev); err != nil {
 			return err
@@ -370,9 +379,9 @@ func (w *writer) dropGone(ctx context.Context, d *draft) error {
 // that the restoration adds is kept with a slug that no board had before it,
 // since the undo gives each of those back its own.
 func (w *writer) keep(ctx context.Context, d *draft) error {
-	if d.entry != d.entryIs {
+	if !d.is.same(d.was) {
 		if err := keepAll(ctx, w, ids.Project, []item[projectContent]{{ID: w.tx.ProjectID().String(),
-			kept: kept[projectContent]{Content: projectContent{Entry: d.entry}}}}); err != nil {
+			kept: kept[projectContent]{Content: d.was}}}); err != nil {
 			return err
 		}
 	}

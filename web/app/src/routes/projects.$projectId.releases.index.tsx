@@ -53,7 +53,7 @@ export const Route = createFileRoute("/projects/$projectId/releases/")({
 // from the release before, and the page that restores the draft from it; and,
 // for a role that may publish a project that is not archived
 // (publish_min_role), the dialog that publishes the draft; and, for its
-// editors, the playtest links to its releases (FR-PLAY-07, note N149), and
+// editors, the playtest links to its releases (FR-PLAY-07, note N151), and
 // the dialog that makes one to a release. The page reads
 // each snapshot that is building again by itself, so that a poll costs the
 // same however many of the list's pages are loaded, and the whole list once

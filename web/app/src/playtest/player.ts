@@ -1,10 +1,13 @@
-// What a tester plays (PRD FR-PLAY-07, plan item 135, note N149): the flow
+// What a tester plays (PRD FR-PLAY-07, plan item 135, note N151): the flow
 // of a release's files, on the shared flow's Runtime, in strict mode, as
 // play mode runs the draft (§5.8.7), from the project's entry, with no
 // request of the server but the one that read the files. It shows what a
 // game would, the speaker, the text, and the choices, as they are once the
 // node is ready (§8.4.3), and none of what an author's play mode shows
-// besides: no node's title, no value, no choice that is hidden.
+// besides: no node's title, no value, no choice that is hidden. No game runs
+// there to answer the calls of the project's host functions (FR-EXPR-05), so
+// each gives its type's zero value, as play mode's does of a function that
+// its author set no stub of.
 
 import type {
   Choice,
@@ -19,11 +22,16 @@ import type { SaveState } from "@storycreep/shared/save-state";
 import { createStore, type StoreApi } from "zustand/vanilla";
 
 // What plays a release: the shared flow's loader, with the JSON Schemas that
-// it checks the files against, and its runtime, and what reads a zip, read
-// as the page asks for a link's release, whose request names the newest
-// version of the format that the loader reads, rather than with the page.
+// it checks the files against, and its runtime, the expressions' values, and
+// what reads a zip, read as the page asks for a link's release, whose request
+// names the newest version of the format that the loader reads, rather than
+// with the page.
 const engine = () =>
-  Promise.all([import("@storycreep/shared/flow"), import("../releases/zip")]);
+  Promise.all([
+    import("@storycreep/shared/flow"),
+    import("../releases/zip"),
+    import("@storycreep/shared/expr"),
+  ]);
 
 /** Where the flow is, as the tester sees it. */
 export interface Scene {
@@ -184,7 +192,8 @@ export async function playerOf(
   bytes: Uint8Array<ArrayBuffer>,
   signal?: AbortSignal,
 ): Promise<Player> {
-  const [{ COMPONENTS_PATH, load, Runtime }, { readZip }] = await engine();
+  const [{ COMPONENTS_PATH, load, Runtime }, { readZip }, { zeroOf }] =
+    await engine();
   const files = await readZip(bytes);
   const snapshot = await load(files, { signal });
   // The snapshot keeps neither a component's name nor an element's speaker,
@@ -203,7 +212,13 @@ export async function playerOf(
     }
   }
   return new Player(
-    (observer) => new Runtime(snapshot, true, observer),
+    (observer) => {
+      const runtime = new Runtime(snapshot, true, observer);
+      for (const { name, returns } of snapshot.functions.values()) {
+        runtime.registerFunction(name, () => zeroOf(returns));
+      }
+      return runtime;
+    },
     snapshot.manifest,
     speakers,
   );

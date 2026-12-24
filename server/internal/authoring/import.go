@@ -2138,17 +2138,14 @@ func (w importWriter) playStates(ctx context.Context, list []PlayState) error {
 		if err != nil {
 			return &ImportError{Code: FailContentInvalid, Section: "play_states", Check: "id", Detail: x.ID}
 		}
-		names := []byte(x.Names)
-		if len(names) == 0 || string(names) == "null" {
-			names = []byte("{}")
-		}
-		state, names, problems := playstate.CheckImported(w.project.Bytes, x.Name, x.State, names)
+		c, problems := playstate.CheckImported(w.project.Bytes, x.Name, x.State, x.Names, x.Stubs)
 		if len(problems) > 0 {
 			return &ImportError{Code: FailContentInvalid, Section: "play_states", Check: problems[0].Field,
 				Detail: x.ID + ": " + problems[0].Field + " " + problems[0].Message}
 		}
 		if err := w.q.InsertImportedPlayState(ctx, queries.InsertImportedPlayStateParams{ID: uuid(id), WorkspaceID: w.ws,
-			ProjectID: w.project, Name: x.Name, State: state, Names: names, CreatedBy: w.user(x.CreatedBy),
+			ProjectID: w.project, Name: x.Name, State: c.State, Names: c.Names, Stubs: c.Stubs,
+			CreatedBy: w.user(x.CreatedBy),
 			CreatedAt: pgtype.Timestamptz{Time: x.CreatedAt, Valid: true}}); err != nil {
 			return sectionError("play_states", x.ID, err)
 		}

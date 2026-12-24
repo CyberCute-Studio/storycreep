@@ -40,7 +40,7 @@
     "boards/keepers-gate.json": "sha256:37d6209b3e6b00e24dbd31ae818af194dee42ce2660347f95824be33d216b4dc",
     "project/component_types.json": "sha256:e1f8ffeb5096d59884db0219fd7840b9436c77cdfd1713941d75fd143fe85593",
     "project/components.json": "sha256:6b8e127c5f9a41b852b9234a31b721a73af40289ef593ac5d678d0ddc96b7a94",
-    "project/settings.json": "sha256:b7dad0442cd351da1be2fe90f5a0b0bb9324a2b88b9ae79057e40480368e11dc",
+    "project/settings.json": "sha256:fc27f0b6b35f409faee29f1d1d6d7928043fed25885baef3ebb6a7575ead4546",
     "project/variables.json": "sha256:7b1d867af8ad18b293f532ad19633d4f247b0f111253d36b7526ed81ba6cdaf7"
   },
   "generator": {
@@ -56,7 +56,7 @@
   "schemaVersion": 1,
   "snapshot": {
     "channel": "release",
-    "contentHash": "sha256:9ebd1cf8b6ff6ab12d663fb8ccd2d2d9465fff99ce3346e209c00b18c4dcab40",
+    "contentHash": "sha256:6678b79d16aa267b610f3ce28a9aced628ba270369e78514e4f59e41c7311309",
     "id": "snp_000000000000000000000000G1",
     "note": "Golden <note> & \"quotes\"",
     "publishedAt": "2026-11-19T12:34:56Z",

@@ -1,11 +1,12 @@
 // What the expression editor offers to complete what is typed at the caret
 // (PRD FR-EXPR-01 AC2, plan note N74): the names that are valid where the
 // source is, the board's own variables, the global ones, the components and
-// their runtime attributes, and the built-in functions that the source's
-// context may call, each as an expression of the board writes it, with its
-// type and what it is; and, within node("…"), the nodes that the page has
-// read, by their titles. None is one in the trash, a variable of another
-// board, an attribute that is not runtime, nor, of a condition, signal.
+// their runtime attributes, and the built-in functions and the project's
+// host functions (FR-EXPR-05) that the source's context may call, each as an
+// expression of the board writes it, with its type and what it is; and, within
+// node("…"), the nodes that the page has read, by their titles. None is one in
+// the trash, a variable of another board, an attribute that is not runtime,
+// nor, of a condition, signal.
 
 import {
   BUILTINS,
@@ -17,6 +18,7 @@ import { collator, nodeTitleText, valueNamer } from "../content/textNames";
 import { nameMatcher } from "../ui/match";
 import {
   builtinText,
+  hostSignatureOf,
   resultText,
   signatureOf,
   typeText,
@@ -61,7 +63,7 @@ export interface Offer {
   readonly insert: string;
   /** What it is, and of which type. */
   readonly detail: string;
-  /** What its description says, of a variable, or what a function does. */
+  /** What its description says, of a variable or a host function, or what a built-in function does. */
   readonly description?: string;
   /** The ID of the variable of the offer, whose sites that write it the list tells of. */
   readonly variable?: string;
@@ -284,7 +286,13 @@ export function offersAt(
       }
       for (const f of builtins()) {
         const b = BUILTINS.get(f);
-        if (b === undefined || (b.effect && context === "condition")) {
+        // One of a name that the project declares a function by is called by
+        // no expression of it (HostFunction).
+        if (
+          b === undefined ||
+          (b.effect && context === "condition") ||
+          view.functions?.some((h) => h.name === f)
+        ) {
           continue;
         }
         if (startsAs(f, q)) {
@@ -295,6 +303,23 @@ export function offersAt(
             insert: `${f}(`,
             detail: t("expr.offer.function", { type: resultText(w, f) }),
             description: builtinText(t, f),
+          });
+        }
+      }
+      for (const f of view.functions ?? []) {
+        if ((f.pure || context === "script") && startsAs(f.name, q)) {
+          offers.push({
+            id: `host:${f.name}`,
+            kind: "function",
+            label: hostSignatureOf(f),
+            // The call of one without parameters is whole as it is.
+            insert: `${f.name}(${f.parameters.length === 0 ? ")" : ""}`,
+            detail: t("expr.offer.host_function", {
+              type: typeText(t, f.returns),
+            }),
+            ...(f.description === undefined || f.description === ""
+              ? {}
+              : { description: f.description }),
           });
         }
       }
@@ -426,12 +451,12 @@ export function typedWhole(
  * Returns the edit that writes offer at spot of source: the range that it
  * replaces, in UTF-16 code units, the text that replaces it, and where the
  * caret goes then, after what it wrote. A function's name is written with
- * its (, as node("…")'s with its quote too, and a component's key with its
- * dot, only at the end of its line, or before spaces alone there, where
- * nothing follows that they would make one too many of or leave unclosed;
- * wherever anything else follows, as a ( or a dot that the source has
- * already, or the ) of what it is within, the name alone, as typing it
- * would.
+ * its (, as node("…")'s with its quote too, and that of a project's function
+ * without parameters with its ) too, and a component's key with its dot, only
+ * at the end of its line, or before spaces alone there, where nothing follows
+ * that they would make one too many of or leave unclosed; wherever anything
+ * else follows, as a ( or a dot that the source has already, or the ) of what
+ * it is within, the name alone, as typing it would.
  */
 export function editOf(
   source: string,

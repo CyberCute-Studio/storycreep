@@ -1,0 +1,48 @@
+{
+  "astVersion": 2,
+  "boards": [
+    {
+      "entryNodeId": "nd_00000000000000000000000QAY",
+      "file": "boards/harbour.json",
+      "id": "bd_0000000000000000000000HARB",
+      "name": "Harbour",
+      "slug": "harbour"
+    }
+  ],
+  "counts": {
+    "boards": 1,
+    "components": 0,
+    "connections": 5,
+    "nodes": 5,
+    "variables": 3
+  },
+  "entry": {
+    "boardId": "bd_0000000000000000000000HARB",
+    "nodeId": "nd_00000000000000000000000QAY"
+  },
+  "files": {
+    "boards/harbour.json": "sha256:597ac63e6e67d585e4a034c4e6cf1498d7787cd4a282df2fab553b01cc2f07d5",
+    "project/component_types.json": "sha256:99fd222be8c0235a4bd75b47aafa57a60a73adef95093c32ded702b67ae34448",
+    "project/components.json": "sha256:f9a11a36f3448fe6517b9132601ab9e035db61b95efcdca793242f3d24879e8d",
+    "project/settings.json": "sha256:d3c2bff73754a6a55d6dee6e5c748218afca87892afb0da3ac85e031af3ff461",
+    "project/variables.json": "sha256:d928d18bd53d81ba09505c8d187b8a45723e11c00165272759f07691b4094aa4"
+  },
+  "generator": {
+    "name": "storycreep",
+    "version": "conformance"
+  },
+  "project": {
+    "id": "prj_000000000000000000000000C7",
+    "name": "Functions",
+    "slug": "functions"
+  },
+  "schemaVersion": 1,
+  "snapshot": {
+    "channel": "release",
+    "contentHash": "sha256:2e84ac2b0525df00868cfcefcce464803d86feda9ec7e5e09d1cee7152c6cd86",
+    "id": "snp_000000000000000000000000C7",
+    "note": "Conformance suite functions",
+    "publishedAt": "2026-10-25T00:00:00Z",
+    "version": "1.0.0"
+  }
+}

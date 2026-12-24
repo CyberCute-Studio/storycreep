@@ -1,4 +1,9 @@
 {
+  "Functions": [
+    {
+      "name": "has_item"
+    }
+  ],
   "entry": {
     "boardId": "bd_000000000000000000000000B1",
     "nodeId": "nd_000000000000000000000000N1"

@@ -12,13 +12,13 @@ An authoring export is a zip of a project's authoring data (PRD FR-DATA-01): wha
 | --- | --- | --- |
 | `README.md` | What this archive holds, and the personal-data notice | every archive |
 | `authoring.json` | The manifest: the format and its version, the project, the source, the profile, each section with its item count and SHA-256, and what was left out | every archive |
-| `draft/project.json` | The project's name, slug, description, and settings | an archive of the draft |
+| `draft/project.json` | The project's name, slug, description, and settings, and, in `functions`, the host functions that it declares (PRD FR-EXPR-05), left out for none, so that a server older than they are refuses an archive that holds any, rather than drop them | an archive of the draft |
 | `draft/folders.json`, `boards.json`, `variables.json`, `component_types.json`, `components.json`, `nodes.json`, `branch_outputs.json`, `connections.json` | The draft's entities, outside its trash, each by its public ID | an archive of the draft |
 | `draft/expressions.json` | The source of each expression, by its owner and field. An import compiles them again, so no AST is held | an archive of the draft |
 | `draft/validation_mutes.json` | The muted warnings and infos of entities outside the trash | an archive of the draft |
 | `release/…` | The files of the release, byte for byte, in the published layout | an archive of a release |
 | `comments.json` | The threads that are shown. A root that was deleted keeps its place without its body or its author. The feedback of a playtest (FR-PLAY-07) has no author, and holds the version that was played, the playtest link's name, and the name that the tester gave, if any. No playtest link is in an archive | the full profile |
-| `play_states.json` | The saved play states, each as it was saved | the full profile |
+| `play_states.json` | The saved play states, each as it was saved, with the values that answered its host functions' calls in `stubs`, left out for none | the full profile |
 | `annotations.json` | The group frames and the notes of the boards (FR-EDIT-12), each with its board, its geometry, and its text | the full profile |
 | `people.json` | The ID and display name of everyone whom the archive names. Never an email address | the full profile |
 | `releases/index.json`, `releases/<snapshot ID>/…` | Every ready release, with its metadata and its files byte for byte | unless left out |

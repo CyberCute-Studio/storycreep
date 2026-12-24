@@ -94,6 +94,7 @@ import {
   applyCommands,
   canonical,
   changesNames,
+  expectedOf,
 } from "./apply";
 import {
   type Doc,
@@ -248,8 +249,10 @@ export interface ShownEntity {
 
 /** What the document sends a batch with, beyond what a page says of it (SendOptions). */
 interface Sending extends SendOptions {
-  /** What the page showed of what the batch expects as it was made first, of one that redo puts back (putBack). */
+  /** What the page showed of what the batch expects as it was made first, of one that redo puts back (putBack), or that waited (waited). */
   made?: ReadonlyMap<string, Base>;
+  /** The batch as it waited, of one that waited for a step of the history (sendAfterSteps). */
+  waited?: Waiting;
 }
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
@@ -356,7 +359,7 @@ export function undoTooLarge(error: unknown): boolean {
 }
 
 /** Reports whether error is the server's own answer, with the error envelope, rather than none. */
-function answered(error: unknown): boolean {
+export function answered(error: unknown): boolean {
   return error instanceof ApiError && error.error !== undefined;
 }
 
@@ -501,7 +504,10 @@ interface StepUnderWay {
  * which the page shows meanwhile, on top of the batches queued.
  */
 interface Waiting {
-  commands: readonly Command[];
+  /** The batch's commands, which expect no later revisions than from before what a batch before it hid, which was queued as it was made, or which the server has answered since, as applied (expectShown). */
+  commands: Command[];
+  /** What the page showed of each entity that the batch expects, as it was made (Entry.base), which it is compared with once it is queued, though the batches that it was made on top of may be gone by then. */
+  base: ReadonlyMap<string, Base>;
   /** The time that the page gave the batch as it was made, which it keeps once it is queued (enqueue). */
   time: string;
   shown?: Shown;
@@ -1000,21 +1006,6 @@ export interface CopySource {
   ): Promise<StartingCopy | undefined>;
 }
 
-/**
- * Returns the revisions that commands expect of each entity: what the
- * server had of it once it had every operation before their batch, as the
- * batch applied.
- */
-function expectedOf(commands: readonly CommandBody[]): Map<string, number> {
-  const expected = new Map<string, number>();
-  for (const command of commands) {
-    for (const [id, rev] of Object.entries(command.expected_rev ?? {})) {
-      expected.set(canonical(id), rev);
-    }
-  }
-  return expected;
-}
-
 /** Keeps value as key's in map, with the latest of what else it keeps, earlierKept in all. */
 function keepLatest<V>(map: Map<string, V>, key: string, value: V): void {
   map.set(key, value);
@@ -1024,10 +1015,10 @@ function keepLatest<V>(map: Map<string, V>, key: string, value: V): void {
 }
 
 /** Returns command expecting of each entity of revisions, by its ID, where it expects a later revision, the one that revisions gives. */
-function expectingNoLater(
-  command: CommandBody,
+function expectingNoLater<C extends Command>(
+  command: C,
   revisions: ReadonlyMap<string, number>,
-): CommandBody {
+): C {
   const expected = Object.entries(command.expected_rev ?? {});
   return expected.some(
     ([id, rev]) => (revisions.get(canonical(id)) ?? rev) < rev,
@@ -1179,6 +1170,15 @@ export class ProjectDocument {
    */
   private covered: Covered[] = [];
   private readonly toRead = new Set<string>();
+  /**
+   * The revision that the last operation that the document could not apply to
+   * an entity gave it, by its ID (Reconciled.behind): the document has the
+   * entity as of before that operation while it holds an earlier revision,
+   * and else as read since, or as a later operation left it.
+   */
+  private readonly behind = new Map<string, number>();
+  /** Those that the document reads now (readAll), each read again after where an operation that applies meanwhile may have changed it (confirm). */
+  private readonly beingRead = new Set<string>();
   private reading = false;
   /** The parts being read again, each with whether it is to be read once more after (reread). */
   private readonly rereads = new Map<
@@ -2651,10 +2651,12 @@ export class ProjectDocument {
       // What the batch's commands expected is what the server had of each
       // entity once it had every operation before the batch, as the batch
       // applied. What they did not expect is as the document holds it, if it
-      // holds it as of before the operation: one that it holds as of the
-      // operation or later, as read from the server since, it does not know
-      // as it was before, and leaves out, unless the operation itself tells
-      // (beforeReplacing).
+      // holds it as of before the operation, or, of one that it has yet to
+      // read for another session's change before, as that left it (behind),
+      // which no step from before that change is to be moved past: one that
+      // it holds as of the operation or later, as read from the server since,
+      // it does not know as it was before, and leaves out, unless the
+      // operation itself tells (beforeReplacing).
       const expected = new Map([
         ...beforeReplacing(op.commands, op.revisions),
         ...expectedOf(own?.commands ?? []),
@@ -2668,7 +2670,7 @@ export class ProjectDocument {
         } else if (rev === undefined) {
           captured[id] = null;
         } else if (rev < r.rev) {
-          captured[id] = rev;
+          captured[id] = Math.max(rev, this.behind.get(id) ?? rev);
         }
       }
     }
@@ -2679,7 +2681,13 @@ export class ProjectDocument {
         this.remember(id, was);
       }
     }
-    const reconciled = applyOperation(this.confirmed, op, held);
+    const reconciled = applyOperation(
+      this.confirmed,
+      op,
+      held,
+      this.behind,
+      own !== undefined,
+    );
     for (const watcher of this.watchers) {
       for (const r of op.revisions) {
         const id = canonical(r.id);
@@ -2715,6 +2723,32 @@ export class ProjectDocument {
     }
     for (const id of reconciled.toRead) {
       this.toRead.add(id);
+    }
+    for (const r of op.revisions) {
+      const id = canonical(r.id);
+      if (reconciled.behind.has(id)) {
+        this.behind.set(id, r.rev);
+      }
+    }
+    // A read under way of an entity that the operation changed may answer as
+    // of before it, which the document, as of the operation, does not take:
+    // the entity is read again after, for what it was to be read for, unless
+    // the operation took it out. So is one that the document has as of before
+    // an operation, whatever this one changed, as what the appliers derive of
+    // it as it was may be wrong, as which of a branch's outputs is the first,
+    // or which connections go with a node: the read answers the outputs too,
+    // or that the connection is gone.
+    if (this.beingRead.size > 0) {
+      const changed = new Set(op.revisions.map((r) => canonical(r.id)));
+      for (const id of this.beingRead) {
+        const now = entityOf(this.confirmed, id);
+        if (
+          now !== undefined &&
+          (changed.has(id) || now.rev < (this.behind.get(id) ?? now.rev))
+        ) {
+          this.toRead.add(id);
+        }
+      }
     }
     for (const part of reconciled.reread) {
       void this.reread(part);
@@ -2989,7 +3023,8 @@ export class ProjectDocument {
    * sessions changed since, which the document does not show yet, and which
    * a batch made on top of it would otherwise expect, and write over unasked.
    * What the document has as of a batch's answer already, or later, is shown
-   * as the document has it, without the batch (applyPending).
+   * as the document has it, without the batch, and so is what a batch creates,
+   * though no answer came to it, once the document has that (applyPending).
    * A batch is applied anew only once what it applies on top of, its
    * commands, or its answer has changed since it was shown last, as each
    * copies what it changes of the document's maps (Entry.shown). The
@@ -3383,6 +3418,7 @@ export class ProjectDocument {
     }
     this.keptOnly.clear();
     this.took(doc);
+    this.behind.clear();
     this.generation++;
     this.partial = false;
     // What the project read anew has, it has with the server's times.
@@ -3563,6 +3599,10 @@ export class ProjectDocument {
       while (this.toRead.size > 0 && !this.disposed) {
         const ids = [...this.toRead];
         this.toRead.clear();
+        this.beingRead.clear();
+        for (const id of ids) {
+          this.beingRead.add(id);
+        }
         const since = this.confirmed.seq;
         // A folder is read with its part's folders: the part of its kind, as
         // the document holds it, or, of one that it does not hold, as one
@@ -3627,6 +3667,7 @@ export class ProjectDocument {
         await inTurns(tasks, readsAtOnce);
       }
     } finally {
+      this.beingRead.clear();
       this.reading = false;
     }
   }
@@ -3823,7 +3864,19 @@ export class ProjectDocument {
     if (underWay !== undefined && underWay.given !== true) {
       let held = waiting;
       if (held === undefined) {
-        held = { commands, time: this.now() };
+        const { view } = this.store.getState();
+        held = {
+          commands: [...commands],
+          base: new Map(
+            commands
+              .flatMap((c) => Object.entries(c.expected_rev ?? {}))
+              .map(([id, rev]) => [id, this.baseOf(view, canonical(id), rev)]),
+          ),
+          time: this.now(),
+        };
+        // It expects what the batches queued under it hid, as one of theirs
+        // does once it is queued.
+        this.expectShown(held);
         this.waiting.push(held);
         this.show();
       }
@@ -3855,7 +3908,10 @@ export class ProjectDocument {
     if (underWay !== undefined && options.history !== false) {
       underWay.passed = true;
     }
-    const batch = this.sendBatch(commands, waiting?.time, options);
+    const batch = this.sendBatch(commands, waiting?.time, {
+      ...options,
+      waited: waiting,
+    });
     this.batches.add(batch);
     const settled = () => {
       this.batches.delete(batch);
@@ -5014,16 +5070,21 @@ export class ProjectDocument {
    * step of the history or not (Entry.step), whose undo joins the history
    * once it applies, if history says so, and resolves with its answer, or
    * as queued, once the device's queue keeps it (keep). made is what the
-   * page showed of what a batch that redo puts back expects, as it was made
-   * first (Sending), and shown what the editor of the batch showed of it
-   * (SendOptions).
+   * page showed of what a batch that redo puts back, or that waited for a
+   * step of the history (waited), expects, as it was made first (Sending),
+   * and shown what the editor of the batch showed of it (SendOptions).
    */
   private enqueue(
     commands: readonly Command[],
     retries: number,
     step: boolean,
     time = this.now(),
-    { history = false, made, shown: showed = [] }: Sending = {},
+    {
+      history = false,
+      waited,
+      made = waited?.base,
+      shown: showed = [],
+    }: Sending = {},
   ): Promise<Sent | Queued> {
     const key = JSON.stringify(commands);
     // A batch the same as one that is queued or under way, as once a change
@@ -5037,7 +5098,7 @@ export class ProjectDocument {
     // what the history moved it to, expects what the page's own batches that
     // applied on top of what it expects left (ownMoves), as one that was
     // queued behind them would (moveQueued).
-    let withIds = commands.map((command, i) => {
+    let withIds = (waited?.commands ?? commands).map((command, i) => {
       const body = { ...command, command_id: ids[i] } as CommandBody;
       return step ? body : this.pastOwn(body);
     });
@@ -5047,15 +5108,18 @@ export class ProjectDocument {
     const base = new Map<string, Base>();
     const back = new Map<string, number>();
     const editors = [...showed];
+    const told = new Set(showed.map((s) => canonical(s.id)));
     for (const command of withIds) {
       for (const [id, rev] of Object.entries(command.expected_rev ?? {})) {
-        // One that redo puts back, and that expects a revision from before
-        // what the page showed as it was made, as that hid what another
-        // session had changed (expectShown, asShown), is compared with what
-        // the page showed then, as if undo had never taken it out, rather
-        // than with the entity as it was before that, from which the page's
-        // own batch that hid it may have changed it since. Any other is
-        // compared as one made in an editor that showed that.
+        // One that redo puts back, or that waited for a step of the
+        // history, and that expects a revision from before what the page
+        // showed as it was made, as that hid what another session had changed
+        // (expectShown, asShown), is compared with what the page showed then,
+        // as if undo had never taken it out, or it had been queued at once,
+        // rather than with the entity as it was before that, from which the
+        // page's own batch that hid it may have changed it since. Any other
+        // of either is compared as one made in an editor that showed that,
+        // unless it was made in one that told what it showed of the entity.
         const was = made?.get(id);
         if (was?.exact && was.entity !== undefined && was.entity.rev > rev) {
           base.set(id, was);
@@ -5064,7 +5128,11 @@ export class ProjectDocument {
         }
         const now = this.baseOf(view, canonical(id), rev);
         base.set(id, now);
-        if (was?.exact && was.entity !== undefined) {
+        if (
+          was?.exact &&
+          was.entity !== undefined &&
+          !told.has(canonical(id))
+        ) {
           editors.push(shownOf(canonical(id), was.entity, now.entity));
         }
       }
@@ -5825,15 +5893,21 @@ export class ProjectDocument {
    *   named it, of a batch that expects a revision from before that for
    *   another field (ShownEntity.rev), would be refused for the same again:
    *   it is compared with what the editor was told.
+   * - One that the document has at a later revision as the form showed it, as
+   *   what the page's own batch made of it, whose answer came before the
+   *   operations before it, so that the page showed that at the revision
+   *   from before them (applyPending), would be refused for the page's own
+   *   change: it is compared with what the form showed. So is one that the
+   *   page shows so still, as of a batch of its own that is queued.
    *
    * What the batch changes of any other field, as one that the page's own
-   * batch changed since, which applied, is compared as before. Nothing is,
-   * of a batch that takes the entity away, or after a restore of the
-   * database, as the revisions from before it do not compare with those
-   * since (Doc.outdated). The batch is applied once to all that the editor
-   * showed, to all that the base has, and to all that the server had, rather
-   * than for each entity, as of the hundreds of variables that a user moves
-   * at once.
+   * batch changed since, which applied, is compared as before. One that
+   * takes the entity away changes every field that the form showed. Nothing
+   * is compared so after a restore of the database, as the revisions from
+   * before it do not compare with those since (Doc.outdated). The batch is
+   * applied once to all that the editor showed, to all that the base has,
+   * and to all that the server had, rather than for each entity, as of the
+   * hundreds of variables that a user moves at once.
    */
   private asShown(
     commands: readonly CommandBody[],
@@ -5905,14 +5979,28 @@ export class ProjectDocument {
       leftOf("server"),
     ];
     const hidden = this.hidden();
+    // What the document has since the form showed it, with the page's batches
+    // whose answers came before the operations before them.
+    const answered = entitiesOf(
+      this.entries
+        .filter((e) => e.answer?.status === "applied")
+        .reduce(
+          (on, e) => applyPending(on, e.commands, e.time, e.answer),
+          this.confirmed,
+        ),
+      ids,
+    );
+    const queued = entitiesOf(view, ids);
     for (const f of forms) {
       const { key, id, rev, was, entity, server, form, heard } = f;
+      const now = answered.get(id);
+      const later = now !== undefined && now.rev > rev ? now : undefined;
+      const shows = queued.get(id);
       const left = ofForm.get(id);
-      if (left === undefined) {
-        continue;
-      }
-      const changed = changedFields(id, form, left);
-      const told = changedFields(id, entity, ofBase.get(id));
+      // One that takes the entity away takes every field that it showed.
+      const taken = left === undefined ? f.otherwise : undefined;
+      const changed = taken ?? changedFields(id, form, left);
+      const told = taken ?? changedFields(id, entity, ofBase.get(id));
       const written = changedFields(id, server, ofServer.get(id));
       const fromOf = (field: string) => {
         const from = this.changedByOwn(id, rev, field, server)
@@ -5942,8 +6030,10 @@ export class ProjectDocument {
         if (
           !told.includes(field) ||
           (from !== undefined && !since.includes(field)) ||
-          (heard !== undefined &&
-            equal(fieldIn(heard, field), fieldIn(form, field)))
+          [heard, later, shows].some(
+            (e) =>
+              e !== undefined && equal(fieldIn(e, field), fieldIn(form, field)),
+          )
         ) {
           compared = withValueOf(compared, form, field);
         }
@@ -6324,8 +6414,8 @@ export class ProjectDocument {
     // batches made on top of it, which were made before the page knew that it
     // applied, that was no change.
     const onTop = this.madeOver(entry);
-    for (const queued of onTop) {
-      this.expectShown(queued, entry);
+    for (const made of [...onTop, ...this.waiting]) {
+      this.expectShown(made, entry);
     }
     // An answer of already_applied gives the revisions that the entities
     // have now, which may be past what other sessions changed since, over
@@ -7195,7 +7285,13 @@ export class ProjectDocument {
    * entry was made, as applied, it does so for that one alone, over whose
    * change that of another session came, whatever that made of it.
    */
-  private expectShown(entry: Entry, applied?: Entry): void {
+  private expectShown(
+    entry: Pick<Entry, "time"> &
+      Partial<Pick<Entry, "step" | "before" | "dirty">> & {
+        commands: Command[];
+      },
+    applied?: Entry,
+  ): void {
     if (entry.step || this.confirmed.outdated === true) {
       return;
     }
@@ -7231,11 +7327,16 @@ export class ProjectDocument {
         // showed then, where that was what the server had (seen): its base
         // may be what the form did not show, as under another batch of the
         // page's (baseOf). Of one that the batch before does not expect, of
-        // which it holds no base, it is what the server had (knownAt).
+        // which it holds no base, it is what the server had (knownAt). So
+        // it is, where the page did not see that, for one that waits for a
+        // step of the history: the step may put back what the batch before
+        // changed, for which this one, expecting too early a revision, would
+        // then be refused, though no other session changed it.
         const base =
           under.before.get(id) === rev
             ? (under.base.get(id)?.entity ?? this.knownAt(id, rev))
-            : this.seen.get(`${id}@${rev}`);
+            : (this.seen.get(`${id}@${rev}`) ??
+              (entry.before === undefined ? this.knownAt(id, rev) : undefined));
         const elsewhere =
           base === undefined || applied !== undefined
             ? undefined
@@ -7265,8 +7366,8 @@ export class ProjectDocument {
     entry.commands = entry.commands.map((c) => expectingNoLater(c, shown));
     entry.dirty = true;
     for (const [id, rev] of shown) {
-      if (entry.before.get(id) === expected.get(id)) {
-        entry.before.set(id, rev);
+      if (entry.before?.get(id) === expected.get(id)) {
+        entry.before?.set(id, rev);
       }
     }
   }
@@ -7516,6 +7617,7 @@ export class ProjectDocument {
         ...(moves(entry.commands, id, true) ? ["order"] : []),
         ...(retypes(entry.commands, id) ? ["default"] : []),
       ];
+      const functions = functionsWritten(entry.commands);
       const fields = [];
       for (const field of new Set([
         ...Object.keys(base),
@@ -7528,7 +7630,13 @@ export class ProjectDocument {
         const value = mine?.[field];
         const values = byValue.has(field)
           ? namedValues(value, base[field], state[field])
-          : undefined;
+          : declaresFunctions(id, field)
+            ? {
+                mine: functionsByName(value),
+                was: functionsByName(base[field]),
+                now: functionsByName(state[field]),
+              }
+            : undefined;
         const overlapping =
           values === undefined
             ? overlapsAt(
@@ -7556,6 +7664,7 @@ export class ProjectDocument {
                     ? values.was[key]
                     : defaultOf(this.confirmed, key),
                   values.now[key],
+                  declaresFunctions(id, field) && functions.has(key),
                 ),
               );
         if (overlapping) {
@@ -7715,6 +7824,45 @@ function defaultOf(doc: Doc, id: string): unknown {
   return typeOfAttribute(doc.componentTypes, id)?.attributes.find(
     (attribute) => attribute.id === id,
   )?.default;
+}
+
+/**
+ * Reports whether field, of the entity of id, is the project's host
+ * functions, a list of which each is declared, changed, and deleted by a
+ * command of its own (FR-EXPR-05): a conflict compares them one by one, by
+ * their names, so that a change of one made elsewhere does not overlap the
+ * batch's change of another, as of a component's values (fieldsOfValues).
+ */
+function declaresFunctions(id: string, field: string): boolean {
+  return field === "functions" && placeOf(id)?.of === "project";
+}
+
+/**
+ * Returns the names of the host functions that commands change, as they leave
+ * them. Such a command writes the function whole, even where it leaves it as
+ * the page showed it, and would then take a change of it made elsewhere back
+ * unasked, as a change of a type does its default (ProjectDocument.overlaps).
+ */
+function functionsWritten(commands: readonly CommandBody[]): Set<string> {
+  return new Set(
+    commands.flatMap((command) => {
+      const { function: f } = command.payload as {
+        function?: { name: string };
+      };
+      return command.type === "project.change_function" && f !== undefined
+        ? [f.name]
+        : [];
+    }),
+  );
+}
+
+/** Returns the host functions of a project's list, each by its name, or none of a project that declares none, whose list is left out: an object without a prototype, as a function may have the name of what one has, as constructor. */
+function functionsByName(list: unknown): Record<string, unknown> {
+  const functions: Record<string, unknown> = Object.create(null);
+  for (const f of (list ?? []) as readonly { name: string }[]) {
+    functions[f.name] = f;
+  }
+  return functions;
 }
 
 /** Returns a field of values as a batch leaves it, as the page showed it, and as it is now, or undefined unless each holds values by their names. */
@@ -8132,7 +8280,8 @@ function operationOf(message: OperationMessage): Operation {
 /**
  * Runs tasks, at most n at a time, and rejects as the first that fails
  * does, after which it starts none of those left, whose caller has failed,
- * as play mode's reads of what the document does not hold (play/session.ts).
+ * as play mode's reads of what the document does not hold (whole.ts's
+ * readWhole).
  */
 export async function inTurns(
   tasks: readonly (() => Promise<void>)[],

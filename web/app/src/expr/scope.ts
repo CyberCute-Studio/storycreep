@@ -10,6 +10,7 @@
 
 import type {
   ComponentType,
+  HostFunction,
   Variable as VariableBody,
 } from "@storycreep/shared/api";
 import {
@@ -21,11 +22,13 @@ import {
 } from "@storycreep/shared/expr/compile";
 import type { ComponentEntry, Doc } from "../document/doc";
 
-/** What the names of a board's expressions are read from: the project's document's variables, components, component types, boards, and nodes. */
+/** What the names of a board's expressions are read from: the project's document's variables, components, component types, boards, and nodes, and the host functions that the project declares (FR-EXPR-05). */
 export type ScopeSources = Pick<
   Doc,
   "variables" | "components" | "componentTypes" | "boards" | "nodes" | "gone"
->;
+> & {
+  readonly functions: readonly HostFunction[] | undefined;
+};
 
 /** What the expressions of a board can name, and what the editor shows of it. */
 export interface Scope {
@@ -88,10 +91,15 @@ function componentsOf(view: ScopeSources): Component[] {
   return out;
 }
 
-/** Returns the Project of what view holds of the variables and the components, or undefined where it holds what no project has (Scope's project). */
+/** Returns the Project of what view holds of the variables, the components, and the host functions, or undefined where it holds what no project has (Scope's project). */
 export function projectOf(view: ScopeSources): Project | undefined {
   try {
-    return Project.of(variablesOf(view), componentsOf(view), []);
+    return Project.of(
+      variablesOf(view),
+      componentsOf(view),
+      [],
+      view.functions,
+    );
   } catch (e) {
     if (e instanceof UsageError) {
       return undefined;
@@ -103,18 +111,25 @@ export function projectOf(view: ScopeSources): Project | undefined {
 /**
  * The Project of each set of the document's variables, components, and
  * component types, by those maps, as the document gives each anew once it
- * changes, which every editor of a page shares, rather than each make its
- * own of the same, as the editors of a branch's outputs would.
+ * changes, and of the host functions, by their list, which every editor of a
+ * page shares, rather than each make its own of the same, as the editors of a
+ * branch's outputs would: the one of the functions made last of a set.
  */
 const projects = new WeakMap<
   ScopeSources["variables"],
   WeakMap<
     ScopeSources["components"],
-    WeakMap<ScopeSources["componentTypes"], { project: Project | undefined }>
+    WeakMap<
+      ScopeSources["componentTypes"],
+      {
+        project: Project | undefined;
+        functions: ScopeSources["functions"];
+      }
+    >
   >
 >();
 
-/** Returns the Project of what view holds of the variables and the components, as projectOf does, made once for each set of them. */
+/** Returns the Project of what view holds of the variables, the components, and the host functions, as projectOf does, made once for each set of them. */
 export function sharedProjectOf(view: ScopeSources): Project | undefined {
   let byComponents = projects.get(view.variables);
   if (byComponents === undefined) {
@@ -127,8 +142,8 @@ export function sharedProjectOf(view: ScopeSources): Project | undefined {
     byComponents.set(view.components, byTypes);
   }
   let made = byTypes.get(view.componentTypes);
-  if (made === undefined) {
-    made = { project: projectOf(view) };
+  if (made === undefined || made.functions !== view.functions) {
+    made = { project: projectOf(view), functions: view.functions };
     byTypes.set(view.componentTypes, made);
   }
   return made.project;

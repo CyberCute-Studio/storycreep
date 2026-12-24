@@ -15,6 +15,7 @@ import { type Player, playerOf } from "./player";
 // published format's fixture, whose elements have speakers.
 
 const choices = readTree(join(conformance, "choices/snapshot"));
+const functions = readTree(join(conformance, "functions/snapshot"));
 
 async function player(files: ReadonlyMap<string, Uint8Array>): Promise<Player> {
   return playerOf(await zipOf(files as Map<string, Uint8Array<ArrayBuffer>>));
@@ -121,6 +122,43 @@ describe("Player", () => {
     expect(sceneOf(p)).toMatchObject({
       ended: "ending",
       text: `Goodbye, ${name}.`,
+    });
+  });
+
+  // No game runs there to answer the calls, as in play mode, where a
+  // function without a stub gives the same (FR-EXPR-05).
+  it("answers each call of a host function with its type's zero value, rather than halts at it", async () => {
+    const p = await player(functions);
+    // has_item("lantern"), of a choice of the entry, is false.
+    expect(sceneOf(p)).toMatchObject({ text: "gold=2", halted: false });
+    expect(sceneOf(p).choices.map((c) => c.id.slice(-3))).toEqual(["GTE"]);
+    choose(p, "GTE");
+    expect(sceneOf(p)).toMatchObject({
+      text: "Shut.",
+      ended: "ending",
+      halted: false,
+    });
+    p.stepBack();
+    p.startAgain();
+    expect(sceneOf(p)).toMatchObject({ text: "gold=2", halted: false });
+
+    // A script's calls, of a function of each type that changes something or
+    // not, as a value and as a statement.
+    const nodeId = "nd_00000000000000000000000HAK";
+    const scripts = await player(
+      edited(functions, {
+        "project/settings.json": (f) => {
+          f.entry = { ...f.entry, nodeId };
+        },
+        "storycreep.json": (m) => {
+          m.entry = { ...m.entry, nodeId };
+        },
+      }),
+    );
+    expect(sceneOf(scripts)).toMatchObject({
+      text: "gold=2 standing=1.0 who=",
+      ended: "ending",
+      halted: false,
     });
   });
 

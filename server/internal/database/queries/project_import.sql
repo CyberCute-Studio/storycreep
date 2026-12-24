@@ -172,9 +172,10 @@ VALUES (@id, @workspace_id, @project_id, @parent_id, @thread_at, @node_id, @conn
 -- name: InsertImportedPlayState :exec
 -- InsertImportedPlayState adds a play state of an imported archive as it was
 -- saved.
-INSERT INTO play_state (id, workspace_id, project_id, name, state, names, created_by, updated_by, created_at,
-    updated_at)
-VALUES (@id, @workspace_id, @project_id, @name, @state, @names, @created_by, @created_by, @created_at, @created_at);
+INSERT INTO play_state (id, workspace_id, project_id, name, state, names, stubs, created_by, updated_by,
+    created_at, updated_at)
+VALUES (@id, @workspace_id, @project_id, @name, @state, @names, @stubs, @created_by, @created_by, @created_at,
+    @created_at);
 
 -- name: InsertImportedMute :exec
 -- InsertImportedMute adds a muted finding of an imported archive, with who

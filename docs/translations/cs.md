@@ -127,6 +127,8 @@ The terms of the narrative model, then of the rest of the tool, as each is writt
 | if, else if, else (a branch's outputs) | pokud, jinak pokud, jinak | |
 | runtime error, strict mode | chyba za běhu, přísný režim | |
 | finding (of validation) | zjištění | *mute*: ztlumit, *unmute*: zrušit ztlumení |
+| gated (by conditions) | podmíněný | *Why is this gated?*: Čím je to podmíněno? |
+| path (of the flow) | cesta | |
 | scope (of a variable) | rozsah | the scope of a token is *oprávnění* |
 | default value | výchozí hodnota | |
 | true, false (in words, as plain language shows an expression) | pravda, nepravda | in a field that takes a value, `true` and `false` stay, as the expression language writes them |

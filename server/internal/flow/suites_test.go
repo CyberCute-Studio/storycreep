@@ -894,3 +894,195 @@ func savesSuite() *suite {
 	}
 	return s
 }
+
+// functionsSuite checks the host functions that a project declares and a game
+// registers (FR-EXPR-05): their arguments, in order and widened, where the
+// flow calls them, what they give, and the zero value and the runtime error
+// of one that is not registered, or that gives no value of its type.
+func functionsSuite() *suite {
+	str := func(name string) published.Parameter { return published.Parameter{Name: name, Type: value.String} }
+	s := &suite{
+		name: "functions", code: "C7", project: "Functions",
+		functions: []published.Function{
+			{Name: "faction_standing", Description: "How well the player stands with the faction, times the factor.",
+				Parameters: []published.Parameter{str("faction"), {Name: "factor", Type: value.Float}}, Pure: true,
+				Returns: value.Float},
+			{Name: "has_item", Description: "Whether the player carries the item.",
+				Parameters: []published.Parameter{str("item")}, Pure: true, Returns: value.Bool},
+			{Name: "open_chest", Description: "Opens the chest, and gives the gold in it.",
+				Parameters: []published.Parameter{str("chest")}, Returns: value.Int},
+			{Name: "play_sound", Parameters: []published.Parameter{str("sound"), {Name: "loud", Type: value.Bool}},
+				Returns: value.Bool},
+			{Name: "player_name", Parameters: []published.Parameter{}, Pure: true, Returns: value.String},
+			{Name: "unused", Parameters: []published.Parameter{}, Pure: true, Returns: value.Bool},
+		},
+		variables: []fixtureVar{
+			{id: "G1", key: "gold", typ: value.Int, def: 2},
+			{id: "H1", key: "standing", typ: value.Float, def: 0.5},
+			{id: "W1", key: "who", typ: value.String, def: "nobody"},
+		},
+		boards: []fixtureBoard{{id: "HARB", slug: "harbour", name: "Harbour", entry: "QAY",
+			nodes: []fixtureNode{
+				{id: "QAY", typ: element, text: "gold={gold}"},
+				{id: "GATE", typ: branch, outputs: []fixtureOutput{
+					{id: "KEY", kind: published.OutputIf, condition: `gold > 5 and has_item("key") or has_item("pick")`},
+					{id: "ESE", kind: published.OutputElse}}},
+				{id: "HAK", typ: element, ending: true, text: "gold={gold} standing={standing} who={who}",
+					onEnter: "gold += open_chest(\"cellar\")\nplay_sound(\"chest\", gold > 2)\nwho = player_name()\n" +
+						"standing = faction_standing(\"guild\", gold) + 1"},
+				{id: "NEST", typ: element, ending: true, text: "gold={gold} who={who}",
+					onEnter: "gold = open_chest(to_string(1 / 0)) + open_chest(player_name())\n" +
+						"who = player_name() + \"!\""},
+				{id: "SHVT", typ: element, ending: true, text: "Shut."},
+			},
+			connections: []fixtureConnection{
+				{id: "BRN", from: "QAY", to: "HAK", label: "Light the lantern", condition: `has_item("lantern")`},
+				{id: "RPE", from: "QAY", to: "NEST", label: "Throw the rope",
+					condition: `gold > 5 and has_item("rope")`},
+				{id: "GTE", from: "QAY", to: "GATE", label: "Try the gate"},
+				{id: "YES", from: "GATE", port: "KEY", to: "HAK"},
+				{id: "NAY", from: "GATE", port: "ESE", to: "SHVT"},
+			}}},
+		entry: [2]string{"HARB", "QAY"},
+	}
+	unregistered := func(id, expression string) eventJSON {
+		return fault(expr.FunctionUnregistered, id, expression)
+	}
+	invalid := fault(expr.FunctionResultInvalid, nd("HAK"), ExpressionOnEnter)
+	all := []string{"BRN", "Light the lantern", "GTE", "Try the gate"}
+	atQuay, without := awaiting("QAY", "gold=2", false, all...), awaiting("QAY", "gold=2", false, all[2:]...)
+	arrives := events(enter("QAY"), ready("QAY"))
+	ends := func(n string, errors ...eventJSON) []eventJSON {
+		return append(append(events(enter(n)), errors...), ready(n), exit(n), end(ReasonEnding))
+	}
+	lantern := called("has_item", "lantern")
+	s.scenarios = []scenarioJSON{
+		{
+			Note: "PRD FR-EXPR-05: a condition calls the function that the game registered, whose value it reads, " +
+				"where the evaluation reaches it, as and and or stop before it",
+			Steps: []stepJSON{
+				step(register("has_item", true), events(), notStarted),
+				calling(step(start("", ""), arrives, atQuay), lantern),
+				step(register("has_item", false), events(), atQuay),
+				calling(step(start("", ""), arrives, without), lantern),
+				step(setVariable("G1", 6), events(), awaiting("QAY", "gold=6", false, all[2:]...)),
+				calling(step(start("", ""), arrives, awaiting("QAY", "gold=6", false, all[2:]...)), lantern,
+					called("has_item", "rope")),
+				calling(step(choose("GTE"), append(events(exit("QAY"), enter("GATE"), exit("GATE")), ends("SHVT")...),
+					ended("SHVT", "Shut.")), called("has_item", "key"), called("has_item", "pick")),
+			},
+		},
+		{
+			Note: "PRD FR-EXPR-05 AC1: a condition's call of a function that the game did not register is " +
+				"function_unregistered, and gives false, which the flow goes on with",
+			Steps: []stepJSON{
+				step(start("", ""), events(enter("QAY"), unregistered(cn("BRN"), ExpressionCondition), ready("QAY")),
+					without),
+				step(choose("GTE"), append(events(exit("QAY"), enter("GATE"),
+					unregistered(bo("KEY"), ExpressionCondition), exit("GATE")), ends("SHVT")...),
+					ended("SHVT", "Shut.")),
+			},
+		},
+		{
+			Note: "PRD FR-EXPR-05: a script calls the functions in the order of its statements, each with its " +
+				"arguments' values, an int widened for a float, and reads what they give, but for a statement's, " +
+				"which it drops, though it gives nothing",
+			Steps: []stepJSON{
+				step(register("open_chest", 3), events(), notStarted),
+				step(register("play_sound"), events(), notStarted),
+				step(register("player_name", "Zoë 😀"), events(), notStarted),
+				step(register("faction_standing", 2), events(), notStarted),
+				calling(withState(step(start("", nd("HAK")), ends("HAK"), ended("HAK", "gold=5 standing=3.0 who=Zoë 😀")),
+					s.state("HARB", "HAK", endedPhase, map[string]any{"G1": 5, "H1": 3.0, "W1": "Zoë 😀"}, nil,
+						map[string]int{"HAK": 1})),
+					called("open_chest", "cellar"), called("play_sound", "chest", true), called("player_name"),
+					called("faction_standing", "guild", 5.0)),
+			},
+		},
+		{
+			Note: "PRD FR-EXPR-05 AC1: a script's call of a function that the game did not register is " +
+				"function_unregistered, a statement's too, and gives its declared type's zero value",
+			Steps: []stepJSON{
+				step(start("", nd("HAK")), ends("HAK", unregistered(nd("HAK"), ExpressionOnEnter),
+					unregistered(nd("HAK"), ExpressionOnEnter), unregistered(nd("HAK"), ExpressionOnEnter),
+					unregistered(nd("HAK"), ExpressionOnEnter)), ended("HAK", "gold=2 standing=1.0 who=")),
+			},
+		},
+		{
+			Note: "PRD FR-EXPR-05: a function that gives no value of its declared type is function_result_invalid, " +
+				"and gives the type's zero value, but for a statement's, whose value is dropped",
+			Steps: []stepJSON{
+				step(register("open_chest", "3"), events(), notStarted),
+				step(register("play_sound", "loud"), events(), notStarted),
+				step(register("player_name"), events(), notStarted),
+				step(register("faction_standing", true), events(), notStarted),
+				calling(step(start("", nd("HAK")), ends("HAK", invalid, invalid, invalid),
+					ended("HAK", "gold=2 standing=1.0 who=")),
+					called("open_chest", "cellar"), called("play_sound", "chest", false), called("player_name"),
+					called("faction_standing", "guild", 2.0)),
+			},
+		},
+		{
+			Note: "PRD §8.4.2: a whole float is an int function's value, and one that is not whole, or is beyond " +
+				"±(2^53 − 1), is function_result_invalid",
+			Steps: []stepJSON{
+				step(register("play_sound"), events(), notStarted),
+				step(register("player_name", ""), events(), notStarted),
+				step(register("faction_standing", 0.25), events(), notStarted),
+				step(register("open_chest", 40.0), events(), notStarted),
+				calling(step(start("", nd("HAK")), ends("HAK"), ended("HAK", "gold=42 standing=1.25 who=")),
+					called("open_chest", "cellar"), called("play_sound", "chest", true), called("player_name"),
+					called("faction_standing", "guild", 42.0)),
+				step(register("open_chest", 2.5), events(), ended("HAK", "gold=42 standing=1.25 who=")),
+				calling(step(gotoNode("", nd("HAK")), ends("HAK", invalid),
+					ended("HAK", "gold=42 standing=1.25 who=")), called("open_chest", "cellar"),
+					called("play_sound", "chest", true), called("player_name"),
+					called("faction_standing", "guild", 42.0)),
+				step(register("open_chest", 1e300), events(), ended("HAK", "gold=42 standing=1.25 who=")),
+				calling(step(gotoNode("", nd("HAK")), ends("HAK", invalid),
+					ended("HAK", "gold=42 standing=1.25 who=")), called("open_chest", "cellar"),
+					called("play_sound", "chest", true), called("player_name"),
+					called("faction_standing", "guild", 42.0)),
+			},
+		},
+		{
+			Note: "PRD FR-EXPR-05, §5.8.7: a function's argument is evaluated before it is called, its runtime " +
+				"error reported first, and may be another function's value",
+			Steps: []stepJSON{
+				step(register("player_name", "Ann"), events(), notStarted),
+				step(register("open_chest", 4), events(), notStarted),
+				calling(step(start("", nd("NEST")), ends("NEST", fault(semantics.DivisionByZero, nd("NEST"),
+					ExpressionOnEnter)), ended("NEST", "gold=8 who=Ann!")), called("open_chest", "0"),
+					called("player_name"), called("open_chest", "Ann"), called("player_name")),
+			},
+		},
+		{
+			Note: "PRD FR-EXPR-05: what the game registered stays registered as the flow is reset and a state is " +
+				"loaded, which holds none of it, and a load reads the current node's conditions with it",
+			Steps: []stepJSON{
+				step(register("has_item", true), events(), notStarted),
+				step(register("nowhere_declared", 1), events(), notStarted),
+				calling(withState(step(start("", ""), arrives, atQuay),
+					s.state("HARB", "QAY", awaitingChoice, nil, nil, map[string]int{"QAY": 1})), lantern),
+				calling(step(in(callReset), arrives, atQuay), lantern),
+				calling(loads(s.state("HARB", "QAY", awaitingChoice, map[string]any{"G1": 9}, nil,
+					map[string]int{"QAY": 4}), events(), awaiting("QAY", "gold=9", false, "BRN", "Light the lantern",
+					"RPE", "Throw the rope", "GTE", "Try the gate"), "", nil, nil, nil), lantern,
+					called("has_item", "rope")),
+			},
+		},
+		{
+			Note: "FR-GODOT-08 AC2, PRD FR-EXPR-05: in strict mode, a call of a function that the game did not " +
+				"register halts the flow once its call has run as in non-strict mode",
+			Strict: true,
+			Steps: []stepJSON{
+				step(start("", ""), events(enter("QAY"), unregistered(cn("BRN"), ExpressionCondition), ready("QAY")),
+					halted(without)),
+				step(choose("GTE"), events(fault(FlowHalted, "", "")), halted(without)),
+				step(register("has_item", true), events(), halted(without)),
+				calling(step(in(callReset), arrives, atQuay), lantern),
+			},
+		},
+	}
+	return s
+}

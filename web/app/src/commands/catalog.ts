@@ -110,6 +110,7 @@ export const commands = {
   "go.variables": { group: "navigation", on: page, keys: [] },
   "go.components": { group: "navigation", on: page, keys: [] },
   "go.component_types": { group: "navigation", on: page, keys: [] },
+  "go.functions": { group: "navigation", on: page, keys: [] },
   "go.statistics": { group: "navigation", on: page, keys: [] },
   "go.validation": { group: "navigation", on: page, keys: [] },
   "go.dependencies": { group: "navigation", on: page, keys: [] },
@@ -334,6 +335,8 @@ export function commandName(t: TFunction, id: CommandId): string {
       return t("command.go.components");
     case "go.component_types":
       return t("command.go.component_types");
+    case "go.functions":
+      return t("command.go.functions");
     case "go.statistics":
       return t("command.go.statistics");
     case "go.validation":

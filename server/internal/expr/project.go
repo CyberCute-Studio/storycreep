@@ -59,9 +59,37 @@ type BoardNode struct {
 	Jumper bool   `json:"jumper,omitempty"`
 }
 
+// Function is a host function (FR-EXPR-05): one that the project declares and
+// the game that plays it registers, which its expressions call by its name,
+// as they call a built-in. A project's declaration comes before a built-in of
+// the same name, which only a later version of the language can add, as no
+// project declares a function by the name of one that the language has
+// (IsBuiltin), so that a project keeps its meaning.
+type Function struct {
+	Name string `json:"name"`
+	// Parameters are the function's parameters, in order, at most
+	// MaxArguments, all of which a call gives.
+	Parameters []Parameter `json:"parameters"`
+	// Returns is the type of what the function gives, one of a variable's.
+	Returns string `json:"returns"`
+	// Pure says that the function has no effect, and gives the same value for
+	// the same arguments until something in the game or the story changes, so
+	// that a condition may call it; one that is not is called only in a
+	// script, as a value or as a statement, which drops what it gives.
+	Pure bool `json:"pure"`
+}
+
+// Parameter is a parameter of a host function.
+type Parameter struct {
+	Name string `json:"name"`
+	// Type is one of a variable's types.
+	Type string `json:"type"`
+}
+
 // Project is what a project's expressions can name (PRD §5.8.3): its
 // variables, global and of each board, its components and their attributes,
-// and its nodes, those that are not in the trash, by their keys and IDs.
+// and its nodes, those that are not in the trash, by their keys and IDs, and
+// the host functions that it declares, by their names.
 // NewProject returns one, and With one of another's names and a board's,
 // which Check reads and never changes, so that one Project serves every
 // expression of the project that is checked against it, at once too. The
@@ -79,9 +107,12 @@ type Project struct {
 	componentIDs map[string]*component
 	// nodes say of each node, by its ID, whether it is a jumper.
 	nodes map[string]bool
+	// functions are the host functions by their names.
+	functions map[string]*Function
 	// base is the Project that With added this one's names to, or nil for
 	// one that NewProject returns. A Project that With returns shares base's
-	// globals and components, and its other maps hold what With added alone,
+	// globals, components, and functions, and its other maps hold what With
+	// added alone,
 	// so that a read of a board's variables, of a key's boards, of a variable
 	// by its ID, or of a node goes on to base's (ofBoard, boardKeys,
 	// elsewhere, variable, node).
@@ -100,20 +131,25 @@ type component struct {
 // not one of its entity's, in its canonical spelling, a key that is not an
 // identifier, a type that is not a variable's or an attribute's, a text
 // attribute that is runtime, an enum's options that it does not have, an
-// entity whose ID, or whose key in its scope, is another's, or an attribute
-// definition that two components list unalike, or one component twice.
+// entity whose ID, or whose key in its scope, is another's, an attribute
+// definition that two components list unalike, or one component twice, or a
+// host function of another's name, of more than MaxArguments parameters, or
+// of two of one name.
 var ErrProject = errors.New("expr: not what a project has")
 
-// NewProject returns the Project of the variables, the components, and the
-// nodes, or an error that wraps ErrProject. It copies what it reads, so that
-// a change to them afterwards does not change the Project.
-func NewProject(variables []Variable, components []Component, nodes []BoardNode) (*Project, error) {
+// NewProject returns the Project of the variables, the components, the
+// nodes, and the host functions, or an error that wraps ErrProject. It copies
+// what it reads, so that a change to them afterwards does not change the
+// Project.
+func NewProject(variables []Variable, components []Component, nodes []BoardNode, functions ...Function) (*Project,
+	error) {
 	p := &Project{
 		globals:    make(map[string]*Variable),
 		boards:     make(map[string]map[string]*Variable),
 		boardsOf:   make(map[string][]string),
 		components: make(map[string]*component),
 		nodes:      make(map[string]bool),
+		functions:  make(map[string]*Function),
 
 		variables:    make(map[string]*Variable),
 		componentIDs: make(map[string]*component),
@@ -186,6 +222,11 @@ func NewProject(variables []Variable, components []Component, nodes []BoardNode)
 			return nil, err
 		}
 	}
+	for _, f := range functions {
+		if err := p.addFunction(f); err != nil {
+			return nil, err
+		}
+	}
 	return p, nil
 }
 
@@ -202,8 +243,9 @@ func (p *Project) With(board string, variables []Variable, nodes []BoardNode) (*
 		return nil, fmt.Errorf("%w: %q is not the ID of a board in its canonical spelling", ErrProject, board)
 	}
 	// q shares p's globals, which it adds none to, as every variable that it
-	// adds is of the board, and p's components, which With adds none to.
-	q := &Project{globals: p.globals, components: p.components, componentIDs: p.componentIDs,
+	// adds is of the board, and p's components and functions, which With adds
+	// none to.
+	q := &Project{globals: p.globals, components: p.components, componentIDs: p.componentIDs, functions: p.functions,
 		boards: make(map[string]map[string]*Variable), boardsOf: make(map[string][]string),
 		variables: make(map[string]*Variable), nodes: make(map[string]bool), base: p}
 	for _, v := range variables {
@@ -277,6 +319,39 @@ func (p *Project) addNode(n BoardNode) error {
 	return nil
 }
 
+// addFunction adds the host function f to p, or returns an error that wraps
+// ErrProject.
+func (p *Project) addFunction(f Function) error {
+	if err := key(f.Name); err != nil {
+		return err
+	}
+	if p.functions[f.Name] != nil {
+		return fmt.Errorf("%w: two functions have the name %s", ErrProject, f.Name)
+	}
+	if len(f.Parameters) > MaxArguments {
+		return fmt.Errorf("%w: the function %s has more than %d parameters", ErrProject, f.Name, MaxArguments)
+	}
+	if !slices.Contains(variableTypes, f.Returns) {
+		return fmt.Errorf("%w: %q is no type that a function gives", ErrProject, f.Returns)
+	}
+	f.Parameters = slices.Clone(f.Parameters)
+	named := make(map[string]bool)
+	for _, a := range f.Parameters {
+		if err := key(a.Name); err != nil {
+			return err
+		}
+		if named[a.Name] {
+			return fmt.Errorf("%w: two parameters of the function %s have the name %s", ErrProject, f.Name, a.Name)
+		}
+		named[a.Name] = true
+		if !slices.Contains(variableTypes, a.Type) {
+			return fmt.Errorf("%w: %q is no type of a parameter", ErrProject, a.Type)
+		}
+	}
+	p.functions[f.Name] = &f
+	return nil
+}
+
 // variableTypes are the types of a variable (FR-VAR-01).
 var variableTypes = []string{value.Bool, value.Int, value.Float, value.String}
 
@@ -337,6 +412,18 @@ func (p *Project) variable(id string) *Variable {
 	}
 	return nil
 }
+
+// Function returns the host function of the name, or nil, which the caller
+// does not change.
+func (p *Project) Function(name string) *Function {
+	if p == nil {
+		return nil
+	}
+	return p.functions[name]
+}
+
+// Declares reports whether the project declares a host function of the name.
+func (p *Project) Declares(name string) bool { return p.Function(name) != nil }
 
 // component returns the component of the key, or nil.
 func (p *Project) component(key string) *component {

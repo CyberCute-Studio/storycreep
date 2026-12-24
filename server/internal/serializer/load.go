@@ -3,6 +3,8 @@ package serializer
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/expr"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
+	"github.com/CyberCute-Studio/storycreep/server/internal/published"
 	"github.com/CyberCute-Studio/storycreep/server/internal/richtext"
 	"github.com/CyberCute-Studio/storycreep/server/internal/value"
 )
@@ -35,7 +38,8 @@ func Load(ctx context.Context, tx queries.DBTX, ws, projectID ids.UUID) (*Draft,
 		return nil, fmt.Errorf("serializer: %w", err)
 	}
 	d := &Draft{Project: Project{ID: ids.Encode(ids.Project, projectID), Name: proj.Name, Slug: proj.Slug,
-		EntryBoard: encodeID(ids.Board, entryBoard), EntryNode: encodeID(ids.Node, entryNode)}}
+		EntryBoard: encodeID(ids.Board, entryBoard), EntryNode: encodeID(ids.Node, entryNode),
+		Functions: Functions(project.FunctionsOf(proj.Settings))}}
 	if err := d.loadBoards(ctx, q, w, p); err != nil {
 		return nil, err
 	}
@@ -46,6 +50,38 @@ func Load(ctx context.Context, tx queries.DBTX, ws, projectID ids.UUID) (*Draft,
 		return nil, err
 	}
 	return d, nil
+}
+
+// Functions returns the host functions fs that a project declares as the
+// published format declares them, nil for none.
+func Functions(fs []project.HostFunction) []published.Function {
+	var out []published.Function
+	for _, f := range fs {
+		g := published.Function{Description: f.Description, Name: f.Name, Parameters: []published.Parameter{},
+			Pure: f.Pure, Returns: f.Returns}
+		for _, p := range f.Parameters {
+			g.Parameters = append(g.Parameters, published.Parameter(p))
+		}
+		out = append(out, g)
+	}
+	return out
+}
+
+// ProjectFunctions returns the host functions fs that a release declares, as
+// Functions writes them, as a project's settings hold them, sorted by name,
+// nil for none.
+func ProjectFunctions(fs []published.Function) []project.HostFunction {
+	var out []project.HostFunction
+	for _, f := range fs {
+		g := project.HostFunction{Name: f.Name, Parameters: []project.HostFunctionParameter{}, Returns: f.Returns,
+			Pure: f.Pure, Description: f.Description}
+		for _, p := range f.Parameters {
+			g.Parameters = append(g.Parameters, project.HostFunctionParameter(p))
+		}
+		out = append(out, g)
+	}
+	slices.SortFunc(out, func(a, b project.HostFunction) int { return strings.Compare(a.Name, b.Name) })
+	return out
 }
 
 // loadBoards reads the boards, the nodes, the outputs, and the connections.

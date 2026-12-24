@@ -330,19 +330,25 @@ function ChangeItem({ change }: { change: EntityChange }) {
   );
 }
 
-/** Each changed field, with what it held on either side, a component's value by the ID of its attribute, which is all that the diff names it by. */
+/** Each changed field, with what it held on either side, a component's value by the ID of its attribute, which is all that the diff names it by, and a host function's declaration by its name. */
 function Fields({ fields }: { fields: readonly FieldChange[] }) {
   const { t } = useTranslation();
   return (
     <dl className="space-y-1">
       {fields.map((field) => (
-        <div key={`${field.field}:${field.attribute ?? ""}`}>
+        <div key={`${field.field}:${field.attribute ?? field.function ?? ""}`}>
           <dt className="break-words text-fg-muted">
             <code>{field.field}</code>
             {field.attribute !== undefined && (
               <>
                 {" · "}
                 <code>{field.attribute}</code>
+              </>
+            )}
+            {field.function !== undefined && (
+              <>
+                {" · "}
+                <code>{field.function}</code>
               </>
             )}
           </dt>

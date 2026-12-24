@@ -13,6 +13,7 @@
 // project's expressions that name it again (renames).
 
 import type { Attribute, ComponentType } from "@storycreep/shared/api";
+import { RESERVED_WORDS } from "@storycreep/shared/expr/compile";
 import { zeroOf } from "../../content/values";
 import { compareChildren } from "../../project/orderkey";
 import { type Appliers, canonical } from "../apply";
@@ -37,15 +38,64 @@ type Value = Attribute["default"];
 
 type Values = Record<string, Value>;
 
+/** The most characters that a key has (PRD §5.8.1). */
+const maxKeyLength = 64;
+
+/** The most characters of what makes a derived key unique, an underscore and its number, as the server has it (component/keys.go). */
+const maxSuffixLength = 10;
+
 /**
- * Returns the key that the server derives from a name, as far as the
- * document can tell (component/keys.go): its letters and digits in
- * lowercase ASCII, without their accents, each run of other characters an
- * underscore, after an underscore if it starts with a digit, or fallback
- * for none, which the server makes unique among the keys of its scope that
- * are not in the trash, so it is not sure.
+ * Returns the key that the server derives from a name (keyOf) for the
+ * entity of id, which a command creates in the scope whose entities the
+ * document holds as held, as far as the document can tell
+ * (component/keys.go): that key, or, where another that is not in the trash
+ * has it, or it is a reserved word, the first of it with _2, _3, and so on
+ * that is neither, so that the page's own entities do not have one key
+ * before the server answers. The scope may have more than the document
+ * holds, so it is not sure. An entity that the document holds already, as
+ * one of a batch that applied though no answer came to it, which the page
+ * has read since, has the key that it is held with.
  */
-function derivedKey(name: string, fallback: string): string {
+function derivedKey(
+  id: string,
+  name: string,
+  fallback: string,
+  held: Iterable<{
+    readonly id: string;
+    readonly key: string;
+    readonly deleted_at?: string;
+  }>,
+): string {
+  const base = keyOf(name, fallback);
+  // What every key that is tried starts with, so that a batch that creates
+  // many entities keeps few of the scope's keys for each.
+  const start = base
+    .slice(0, maxKeyLength - maxSuffixLength)
+    .replace(/_+$/, "");
+  const taken = new Set(RESERVED_WORDS);
+  for (const entity of held) {
+    if (entity.id === id) {
+      return entity.key;
+    }
+    if (entity.deleted_at === undefined && entity.key.startsWith(start)) {
+      taken.add(entity.key);
+    }
+  }
+  let key = base;
+  for (let n = 2; taken.has(key); n++) {
+    const suffix = `_${n}`;
+    const stem = base.slice(0, maxKeyLength - suffix.length);
+    key = `${stem.replace(/_+$/, "")}${suffix}`;
+  }
+  return key;
+}
+
+/**
+ * Returns the letters and digits of a name in lowercase ASCII, without their
+ * accents, each run of other characters an underscore, after an underscore
+ * if it starts with a digit, or fallback for none.
+ */
+function keyOf(name: string, fallback: string): string {
   const key = name
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
@@ -55,7 +105,9 @@ function derivedKey(name: string, fallback: string): string {
   if (key === "") {
     return fallback;
   }
-  return (/^[0-9]/.test(key) ? `_${key}` : key).slice(0, 64).replace(/_+$/, "");
+  return (/^[0-9]/.test(key) ? `_${key}` : key)
+    .slice(0, maxKeyLength)
+    .replace(/_+$/, "");
 }
 
 /** Returns a payload's values by the canonical IDs of what they are values of. */
@@ -185,12 +237,15 @@ function changeComponent(
 
 export const componentAppliers: Appliers<Types> = {
   "component_type.create": (draft, p) => {
+    const id = canonical(p.id);
     draft.put(
       "componentTypes",
       {
-        id: canonical(p.id),
+        id,
         project_id: draft.project?.id ?? "",
-        key: p.key ?? derivedKey(p.name, "type"),
+        key:
+          p.key ??
+          derivedKey(id, p.name, "type", draft.all("componentTypes").values()),
         name: p.name,
         icon: p.icon ?? "none",
         attributes: [],
@@ -229,7 +284,7 @@ export const componentAppliers: Appliers<Types> = {
       id,
       component_type_id: type.id,
       order: p.order ?? keyAfter(type.attributes.map((a) => a.order)),
-      key: p.key ?? derivedKey(p.name, "attribute"),
+      key: p.key ?? derivedKey(id, p.name, "attribute", type.attributes),
       name: p.name,
       type: p.type,
       ...(p.type === "enum" ? { options } : {}),
@@ -396,6 +451,7 @@ export const componentAppliers: Appliers<Types> = {
     renames(draft);
   },
   "component.create": (draft, p) => {
+    const id = canonical(p.id);
     const type = draft.get("componentTypes", canonical(p.component_type_id));
     const given = valuesOf(p.attributes);
     const description = textOf(p.description ?? undefined);
@@ -404,7 +460,7 @@ export const componentAppliers: Appliers<Types> = {
     draft.put(
       "components",
       {
-        id: canonical(p.id),
+        id,
         project_id: draft.project?.id ?? "",
         component_type_id: canonical(p.component_type_id),
         ...(folderId === undefined ? {} : { folder_id: folderId }),
@@ -413,7 +469,9 @@ export const componentAppliers: Appliers<Types> = {
           keyAfter(
             folderChildren(draft, "component", folderId).map((c) => c.order),
           ),
-        key: p.key ?? derivedKey(p.name, "component"),
+        key:
+          p.key ??
+          derivedKey(id, p.name, "component", draft.all("components").values()),
         name: p.name,
         ...(image === undefined ? {} : { image_asset_id: image }),
         description: description.text,

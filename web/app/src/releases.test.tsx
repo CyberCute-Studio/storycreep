@@ -1430,6 +1430,20 @@ describe("a release's read-only view", () => {
       within(project).getByText("Signals: bell_rung, lighthouse_lit"),
     ).toBeDefined();
 
+    // Each host function's name, type, and parameters, and where it is called.
+    const functions = screen.getByRole("region", { name: "Game functions" });
+    expect(within(functions).getByText("has_item(item)")).toBeDefined();
+    expect(functions.textContent).toContain(
+      "true or false (bool) · Conditions and scripts",
+    );
+    expect(functions.textContent).toContain("item · text (string)");
+    expect(
+      within(functions).getByText("Whether the player has the item."),
+    ).toBeDefined();
+    expect(functions.textContent).toContain(
+      "whole number (int) · Scripts only",
+    );
+
     // An element's kind and tags, beside its entry and ending.
     const headings = screen
       .getAllByRole("heading", { level: 4 })
@@ -1855,6 +1869,44 @@ describe("comparing releases", () => {
       body: { from: olderId, to: newerId },
       headers: { "X-CSRF-Token": testSession.csrf_token },
     });
+  });
+
+  it("names each host function whose declaration changed, with its declaration on either side", async () => {
+    const declared = { parameters: [], pure: true, returns: "bool" };
+    releasesPage({
+      diff: () =>
+        diffOf({
+          project: {
+            ...diffOf().project,
+            fields: [
+              {
+                field: "functions",
+                function: "has_boat",
+                after: { name: "has_boat", ...declared },
+              },
+              {
+                field: "functions",
+                function: "tide",
+                before: { name: "tide", ...declared },
+              },
+            ],
+          },
+        }),
+    });
+    renderApp(
+      `/projects/${testProject.id}/releases/compare?from=${olderId}&to=${newerId}`,
+      { session: testSession },
+    );
+    const project = await screen.findByRole("region", { name: "Project" });
+    const [boat, tide] = ["has_boat", "tide"].map(
+      (name) =>
+        within(project).getByText(name).closest("dt")?.nextElementSibling
+          ?.textContent,
+    );
+    expect(boat).toContain("Before: (none)");
+    expect(boat).toContain('After: {"name":"has_boat"');
+    expect(tide).toContain('Before: {"name":"tide"');
+    expect(tide).toContain("After: (none)");
   });
 
   it("tells apart a component's attributes, and nodes that have no name", async () => {

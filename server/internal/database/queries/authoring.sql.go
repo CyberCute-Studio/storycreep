@@ -753,7 +753,7 @@ func (q *Queries) AuthoringPeople(ctx context.Context, ids []pgtype.UUID) ([]Aut
 }
 
 const authoringPlayStates = `-- name: AuthoringPlayStates :many
-SELECT id, name, state, names, created_by, created_at FROM live_play_state
+SELECT id, name, state, names, stubs, created_by, created_at FROM live_play_state
 WHERE workspace_id = $1 AND project_id = $2 ORDER BY id
 `
 
@@ -767,6 +767,7 @@ type AuthoringPlayStatesRow struct {
 	Name      string
 	State     []byte
 	Names     []byte
+	Stubs     []byte
 	CreatedBy pgtype.UUID
 	CreatedAt pgtype.Timestamptz
 }
@@ -787,6 +788,7 @@ func (q *Queries) AuthoringPlayStates(ctx context.Context, arg AuthoringPlayStat
 			&i.Name,
 			&i.State,
 			&i.Names,
+			&i.Stubs,
 			&i.CreatedBy,
 			&i.CreatedAt,
 		); err != nil {

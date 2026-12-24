@@ -1,6 +1,7 @@
 // Play mode's variable inspector (PRD FR-PLAY-02, plan note N79): every
 // variable and every runtime attribute of the snapshot that play runs, with
-// its value as the flow holds it now, grouped as valueGroups groups them,
+// its value as the flow holds it now, and every host function, with its stub,
+// which a call of it gives (FR-EXPR-05 AC2), grouped as valueGroups groups them,
 // which a filter narrows by their names, and those that the last step
 // changed marked, in words and by the play colour (AC2). Each has the field
 // of its type, a box for a bool, a choice of the options for an enum, and
@@ -132,6 +133,7 @@ export function Inspector({
               <ValueGroupView
                 key={g.id}
                 heading={g.heading}
+                note={g.note}
                 values={g.values}
                 session={session}
                 current={flow.values}
@@ -147,12 +149,14 @@ export function Inspector({
 
 function ValueGroupView({
   heading,
+  note,
   values,
   session,
   current,
   changes,
 }: {
   heading: string;
+  note: string | undefined;
   values: readonly ProjectedValue[];
   session: PlaySession;
   current: ReadonlyMap<string, Value>;
@@ -164,6 +168,7 @@ function ValueGroupView({
       <h4 id={headingId} className="text-sm font-semibold text-fg-muted">
         {heading}
       </h4>
+      {note !== undefined && <p className="text-sm">{note}</p>}
       <ul className="space-y-2">
         {values.map((v) => {
           const value = current.get(v.key);

@@ -30,6 +30,7 @@ import foldTable from "../../../../schema/unicode/fold.json" with {
   type: "json",
 };
 import {
+  AST_VERSION,
   boolValue,
   type Context,
   compareNumbers,
@@ -588,7 +589,7 @@ describe("load", () => {
   test("refuses a newer astVersion as ast_unsupported", async () => {
     const files = suite("choices", {
       "storycreep.json": (m) => {
-        m.astVersion = 2;
+        m.astVersion = AST_VERSION + 1;
       },
     });
     await expect(load(files)).rejects.toBeInstanceOf(ASTUnsupportedError);
@@ -606,7 +607,7 @@ describe("load", () => {
       load(
         suite("choices", {
           "storycreep.json": (m) => {
-            m.astVersion = 2;
+            m.astVersion = AST_VERSION + 1;
             edit(m);
           },
         }),
