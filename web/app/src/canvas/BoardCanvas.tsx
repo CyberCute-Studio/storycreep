@@ -95,7 +95,7 @@ import {
   useOwnHistory,
 } from "../project/History";
 import { loadPart } from "../project/queries";
-import { followInPage, showInPage } from "../shell/focus";
+import { focusIsNowhere, followInPage, showInPage } from "../shell/focus";
 import { Button, buttonClass, LastingButton, pressedClass } from "../ui/Button";
 import type { Opener } from "../ui/Dialog";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
@@ -896,9 +896,9 @@ function BoardCanvasOf({
   // it holds text that is not saved, which it keeps, saying why it cannot be
   // saved (TextEditor's gone), as it does once the board can no longer be
   // changed. One that the canvas never had closes it at once, and the focus
-  // that the editor had, which falls to the page's body as the editor goes,
-  // goes back to the canvas, as the editor's own close gives it, rather than
-  // leave the canvas's keys to the user's Tab.
+  // that the editor had, which no control has as the editor goes, goes back
+  // to the canvas, as the editor's own close gives it, rather than leave the
+  // canvas's keys to the user's Tab.
   const editingGone =
     editingNode === undefined ||
     editingNode.deleted_at !== undefined ||
@@ -907,7 +907,7 @@ function BoardCanvasOf({
   useEffect(() => {
     if (editingLost) {
       setEditing(undefined);
-      if (document.activeElement === document.body) {
+      if (focusIsNowhere(document)) {
         hostRef.current?.focus({ preventScroll: true });
       }
     }
@@ -927,18 +927,18 @@ function BoardCanvasOf({
   const endOffer = useCallback(() => controller.endOffer(), [controller]);
   // The editor closes, or gives way to the editor of next, whose own text
   // takes the focus as it opens. The canvas takes the focus that the editor
-  // had, or that fell to the page's body, as the Save button's while it was
-  // disabled: not the focus that the user took elsewhere meanwhile, as to
-  // the inspector's title while the save was under way, whose keys, as
-  // Backspace, would else go to the canvas, and delete the selection.
+  // had, or that no control has, as the Save button's, which it lost as it
+  // was disabled while the save was under way, and which the page's content
+  // has since (keepFocusOnPage): not the focus that the user took elsewhere
+  // meanwhile, as to the inspector's title while the save was under way,
+  // whose keys, as Backspace, would else go to the canvas, and delete the
+  // selection.
   const closeEditor = useCallback((next?: string) => {
     setEditing(next);
-    const active = document.activeElement;
     if (
       next === undefined &&
-      (active === null ||
-        active === document.body ||
-        overRef.current?.contains(active) === true)
+      (focusIsNowhere(document) ||
+        overRef.current?.contains(document.activeElement) === true)
     ) {
       hostRef.current?.focus({ preventScroll: true });
     }

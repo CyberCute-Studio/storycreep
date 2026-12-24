@@ -229,6 +229,18 @@ export function TextEditor({
     focus: () => setAsked((n) => n + 1),
   }));
   const refusal = refusalOf(commands.error, t, textField);
+  // Why the save was refused is at the box's top, which a low box, where the
+  // window shows little of the canvas, has scrolled out of the user's sight
+  // as they pressed the buttons at its end: it scrolls there, once for each
+  // refusal. What is wrong with the text itself is under the text, beside
+  // the buttons, and stays there.
+  const refusedWhole = refusal?.message !== undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the error is another for each save that was refused.
+  useEffect(() => {
+    if (refusedWhole && box.current !== null) {
+      box.current.scrollTop = 0;
+    }
+  }, [refusedWhole, commands.error]);
   const title = titleOf(shown, t);
   // The names that the text's mentions and value references show, as the
   // cards show them, and what its { and @ offer, of the node's board.
@@ -317,9 +329,16 @@ export function TextEditor({
     window.addEventListener("resize", shownChanged);
     window.addEventListener("scroll", scrolled);
     // The focus coming into the box, as the user taps its text, which
-    // opens the keyboard: of the box as it is, which a save shows anew.
+    // opens the keyboard: of the box as it is, which a save shows anew. Not
+    // that of a button that a press gave it, which the window shows, as the
+    // user pressed it: a scroll would move the button from under the pointer
+    // before it is let go, and the browser would send no click, so that a
+    // press of the Save button would save nothing. The browser matches
+    // :focus-visible to a text whatever gave it the focus, and to a button
+    // unless a press did.
     const focusIn = (event: FocusEvent) => {
-      if (box.current?.contains(event.target as Node)) {
+      const target = event.target as Element;
+      if (box.current?.contains(target) && target.matches(":focus-visible")) {
         shownChanged();
       }
     };
