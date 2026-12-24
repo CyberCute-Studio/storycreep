@@ -229,6 +229,18 @@ export function TextEditor({
     focus: () => setAsked((n) => n + 1),
   }));
   const refusal = refusalOf(commands.error, t, textField);
+  // Why the save was refused is at the box's top, which a low box, where the
+  // window shows little of the canvas, has scrolled out of the user's sight
+  // as they pressed the buttons at its end: it scrolls there, once for each
+  // refusal. What is wrong with the text itself is under the text, beside
+  // the buttons, and stays there.
+  const refusedWhole = refusal?.message !== undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the error is another for each save that was refused.
+  useEffect(() => {
+    if (refusedWhole && box.current !== null) {
+      box.current.scrollTop = 0;
+    }
+  }, [refusedWhole, commands.error]);
   const title = titleOf(shown, t);
   // The names that the text's mentions and value references show, as the
   // cards show them, and what its { and @ offer, of the node's board.

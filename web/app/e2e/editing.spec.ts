@@ -394,6 +394,50 @@ test.describe("a board's canvas, editing its nodes", () => {
     }
   });
 
+  // Verifies: NFR-A11Y-04
+  test("shows why the save of an element's text was refused where the window shows little of the canvas, and the editor's buttons alone", async ({
+    page,
+  }) => {
+    const board = await openBoard(page);
+    const canvas = canvasOf(page, board.name);
+    await page.route(
+      `**/api/v1/projects/${board.projectId}/commands`,
+      (route) =>
+        route.fulfill({
+          status: 422,
+          contentType: "application/problem+json",
+          body: JSON.stringify({
+            status: 422,
+            code: "validation_failed",
+            title: "Unprocessable Entity",
+            detail: "The text is refused.",
+          }),
+        }),
+    );
+    const at = await pointOf(canvas, middleOf(0, 0));
+    await page.mouse.click(at.x, at.y);
+    await page.keyboard.press("Enter");
+    const editor = page.getByRole("form", {
+      name: message("canvas.text_editor", { node: "Scene 1.1" }),
+    });
+    const text = editor.getByRole("textbox", {
+      name: message("canvas.text_of", { node: "Scene 1.1" }),
+    });
+    await expect(text).toBeFocused();
+    await page.keyboard.type("The lamp is lit. ");
+    await canvas.evaluate((el) => {
+      window.scrollBy(0, el.getBoundingClientRect().bottom - 200);
+    });
+    await expect
+      .poll(() => editor.evaluate((el) => el.clientHeight))
+      .toBeLessThan(200);
+    await editor.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await press(editor.getByRole("button", { name: en["canvas.text_save"] }));
+    const refusal = editor.getByRole("alert").filter({ hasText: /./ });
+    await expect(refusal).toHaveCount(1);
+    await expect(refusal).toBeInViewport({ ratio: 1 });
+  });
+
   test("closes the editor of an element's text with Escape where its text is as it was, and keeps it where the text changed", async ({
     page,
   }) => {
