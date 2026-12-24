@@ -94,6 +94,7 @@ import {
   applyCommands,
   canonical,
   changesNames,
+  expectedOf,
 } from "./apply";
 import {
   type Doc,
@@ -1000,21 +1001,6 @@ export interface CopySource {
   ): Promise<StartingCopy | undefined>;
 }
 
-/**
- * Returns the revisions that commands expect of each entity: what the
- * server had of it once it had every operation before their batch, as the
- * batch applied.
- */
-function expectedOf(commands: readonly CommandBody[]): Map<string, number> {
-  const expected = new Map<string, number>();
-  for (const command of commands) {
-    for (const [id, rev] of Object.entries(command.expected_rev ?? {})) {
-      expected.set(canonical(id), rev);
-    }
-  }
-  return expected;
-}
-
 /** Keeps value as key's in map, with the latest of what else it keeps, earlierKept in all. */
 function keepLatest<V>(map: Map<string, V>, key: string, value: V): void {
   map.set(key, value);
@@ -1179,6 +1165,15 @@ export class ProjectDocument {
    */
   private covered: Covered[] = [];
   private readonly toRead = new Set<string>();
+  /**
+   * The revision that the last operation that the document could not apply to
+   * an entity gave it, by its ID (Reconciled.behind): the document has the
+   * entity as of before that operation while it holds an earlier revision,
+   * and else as read since, or as a later operation left it.
+   */
+  private readonly behind = new Map<string, number>();
+  /** Those that the document reads now (readAll), each read again after where an operation that applies meanwhile may have changed it (confirm). */
+  private readonly beingRead = new Set<string>();
   private reading = false;
   /** The parts being read again, each with whether it is to be read once more after (reread). */
   private readonly rereads = new Map<
@@ -2651,10 +2646,12 @@ export class ProjectDocument {
       // What the batch's commands expected is what the server had of each
       // entity once it had every operation before the batch, as the batch
       // applied. What they did not expect is as the document holds it, if it
-      // holds it as of before the operation: one that it holds as of the
-      // operation or later, as read from the server since, it does not know
-      // as it was before, and leaves out, unless the operation itself tells
-      // (beforeReplacing).
+      // holds it as of before the operation, or, of one that it has yet to
+      // read for another session's change before, as that left it (behind),
+      // which no step from before that change is to be moved past: one that
+      // it holds as of the operation or later, as read from the server since,
+      // it does not know as it was before, and leaves out, unless the
+      // operation itself tells (beforeReplacing).
       const expected = new Map([
         ...beforeReplacing(op.commands, op.revisions),
         ...expectedOf(own?.commands ?? []),
@@ -2668,7 +2665,7 @@ export class ProjectDocument {
         } else if (rev === undefined) {
           captured[id] = null;
         } else if (rev < r.rev) {
-          captured[id] = rev;
+          captured[id] = Math.max(rev, this.behind.get(id) ?? rev);
         }
       }
     }
@@ -2679,7 +2676,13 @@ export class ProjectDocument {
         this.remember(id, was);
       }
     }
-    const reconciled = applyOperation(this.confirmed, op, held);
+    const reconciled = applyOperation(
+      this.confirmed,
+      op,
+      held,
+      this.behind,
+      own !== undefined,
+    );
     for (const watcher of this.watchers) {
       for (const r of op.revisions) {
         const id = canonical(r.id);
@@ -2715,6 +2718,32 @@ export class ProjectDocument {
     }
     for (const id of reconciled.toRead) {
       this.toRead.add(id);
+    }
+    for (const r of op.revisions) {
+      const id = canonical(r.id);
+      if (reconciled.behind.has(id)) {
+        this.behind.set(id, r.rev);
+      }
+    }
+    // A read under way of an entity that the operation changed may answer as
+    // of before it, which the document, as of the operation, does not take:
+    // the entity is read again after, for what it was to be read for, unless
+    // the operation took it out. So is one that the document has as of before
+    // an operation, whatever this one changed, as what the appliers derive of
+    // it as it was may be wrong, as which of a branch's outputs is the first,
+    // or which connections go with a node: the read answers the outputs too,
+    // or that the connection is gone.
+    if (this.beingRead.size > 0) {
+      const changed = new Set(op.revisions.map((r) => canonical(r.id)));
+      for (const id of this.beingRead) {
+        const now = entityOf(this.confirmed, id);
+        if (
+          now !== undefined &&
+          (changed.has(id) || now.rev < (this.behind.get(id) ?? now.rev))
+        ) {
+          this.toRead.add(id);
+        }
+      }
     }
     for (const part of reconciled.reread) {
       void this.reread(part);
@@ -3384,6 +3413,7 @@ export class ProjectDocument {
     }
     this.keptOnly.clear();
     this.took(doc);
+    this.behind.clear();
     this.generation++;
     this.partial = false;
     // What the project read anew has, it has with the server's times.
@@ -3564,6 +3594,10 @@ export class ProjectDocument {
       while (this.toRead.size > 0 && !this.disposed) {
         const ids = [...this.toRead];
         this.toRead.clear();
+        this.beingRead.clear();
+        for (const id of ids) {
+          this.beingRead.add(id);
+        }
         const since = this.confirmed.seq;
         // A folder is read with its part's folders: the part of its kind, as
         // the document holds it, or, of one that it does not hold, as one
@@ -3628,6 +3662,7 @@ export class ProjectDocument {
         await inTurns(tasks, readsAtOnce);
       }
     } finally {
+      this.beingRead.clear();
       this.reading = false;
     }
   }
@@ -5826,6 +5861,11 @@ export class ProjectDocument {
    *   named it, of a batch that expects a revision from before that for
    *   another field (ShownEntity.rev), would be refused for the same again:
    *   it is compared with what the editor was told.
+   * - One that the document has at a later revision as the form showed it, as
+   *   what the page's own batch made of it, whose answer came before the
+   *   operations before it, so that the page showed that at the revision
+   *   from before them (applyPending), would be refused for the page's own
+   *   change: it is compared with what the form showed.
    *
    * What the batch changes of any other field, as one that the page's own
    * batch changed since, which applied, is compared as before. Nothing is,
@@ -5906,8 +5946,21 @@ export class ProjectDocument {
       leftOf("server"),
     ];
     const hidden = this.hidden();
+    // What the document has since the form showed it, with the page's batches
+    // whose answers came before the operations before them.
+    const answered = entitiesOf(
+      this.entries
+        .filter((e) => e.answer?.status === "applied")
+        .reduce(
+          (on, e) => applyPending(on, e.commands, e.time, e.answer),
+          this.confirmed,
+        ),
+      ids,
+    );
     for (const f of forms) {
       const { key, id, rev, was, entity, server, form, heard } = f;
+      const now = answered.get(id);
+      const later = now !== undefined && now.rev > rev ? now : undefined;
       const left = ofForm.get(id);
       if (left === undefined) {
         continue;
@@ -5944,7 +5997,9 @@ export class ProjectDocument {
           !told.includes(field) ||
           (from !== undefined && !since.includes(field)) ||
           (heard !== undefined &&
-            equal(fieldIn(heard, field), fieldIn(form, field)))
+            equal(fieldIn(heard, field), fieldIn(form, field))) ||
+          (later !== undefined &&
+            equal(fieldIn(later, field), fieldIn(form, field)))
         ) {
           compared = withValueOf(compared, form, field);
         }

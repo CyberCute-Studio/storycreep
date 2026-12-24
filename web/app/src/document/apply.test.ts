@@ -685,6 +685,102 @@ describe("an operation held to its revisions (reconcile.ts)", () => {
   });
 });
 
+describe("an operation over an entity that the document has as of before what it applied over (reconcile.ts)", () => {
+  const typeId = id("component_type", 1);
+  const componentId = id("component", 1);
+  const held = docOf({
+    componentTypes: [componentType(1, [])],
+    components: [component(1, 1, {})],
+  });
+  const was = held.components.get(componentId) as ComponentEntry;
+  const op = {
+    seq: held.seq + 1,
+    commands: [1, 2].map((n) =>
+      command("attribute.create", {
+        id: id("attribute_def", n),
+        component_type_id: typeId,
+        name: `A${n}`,
+        key: `a${n}`,
+        order: `V${n}`,
+        type: "int",
+      }),
+    ),
+    revisions: [
+      { id: id("attribute_def", 1), rev: 1 },
+      { id: id("attribute_def", 2), rev: 1 },
+      { id: componentId, rev: was.rev + 2 },
+    ],
+    time,
+  };
+
+  it("changes the entity, with no read of it, where every operation before it is known, as of one that changes it more than once", () => {
+    // As a read brought it since an operation before left it at the revision
+    // that the document has, or an earlier one.
+    for (const left of [undefined, was.rev - 1, was.rev]) {
+      const { doc, toRead, behind } = applyOperation(
+        held,
+        op,
+        undefined,
+        new Map(left === undefined ? [] : [[componentId, left]]),
+      );
+      expect(doc.components.get(componentId)).toMatchObject({
+        attributes: {
+          [id("attribute_def", 1)]: 0,
+          [id("attribute_def", 2)]: 0,
+        },
+        rev: was.rev + 2,
+      });
+      expect([...toRead]).toEqual([]);
+      expect([...behind]).toEqual([]);
+    }
+  });
+
+  it("leaves the entity as it is, to be read, where it has yet to be read for an operation before", () => {
+    const { doc, toRead, behind } = applyOperation(
+      held,
+      op,
+      undefined,
+      new Map([[componentId, was.rev + 1]]),
+    );
+    expect(doc.components.get(componentId)).toEqual(was);
+    expect([...toRead]).toEqual([componentId]);
+    expect([...behind]).toEqual([componentId]);
+  });
+
+  it("shows what a batch of the page's own changed of such an entity, at the revision that the document has, to be read", () => {
+    const { doc, toRead, behind } = applyOperation(
+      held,
+      op,
+      undefined,
+      new Map([[componentId, was.rev + 1]]),
+      true,
+    );
+    expect(doc.components.get(componentId)).toMatchObject({
+      attributes: { [id("attribute_def", 1)]: 0, [id("attribute_def", 2)]: 0 },
+      rev: was.rev,
+    });
+    expect([...toRead]).toEqual([componentId]);
+    expect([...behind]).toEqual([componentId]);
+  });
+
+  it("is told of an entity that the operation changed in a way that the page does not know", () => {
+    const { doc, toRead, behind } = applyOperation(held, {
+      ...op,
+      commands: [
+        { type: "component.unheard_of", payload: { id: componentId } },
+      ],
+      revisions: [
+        { id: componentId, rev: was.rev + 1 },
+        { id: id("component", 2), rev: 4 },
+      ],
+    });
+    expect(doc.components.get(componentId)).toEqual(was);
+    // One that the document does not hold is read too, as of no revision.
+    expect([...toRead]).toEqual([componentId, id("component", 2)]);
+    expect([...behind]).toEqual([componentId]);
+  });
+});
+
 describe("a batch of the page's own that the server has answered (reconcile.ts)", () => {
   it("takes out the branch output that the batch deletes, where the document has the batch's change of its node already", () => {
     const doc = applyPending(
@@ -707,6 +803,90 @@ describe("a batch of the page's own that the server has answered (reconcile.ts)"
     const { title, outputs } = doc.nodes.get(id("node", 1)) as Node;
     expect(title).toBe("");
     expect(outputs?.map((o) => o.id)).toEqual([id("branch_output", 1)]);
+  });
+
+  // The answer to a batch may come before the operations before it, as while
+  // the channel is not live. What the batch changed without expecting it,
+  // another session may have changed then, which the document does not show.
+  describe("whose answer came before the operations before it", () => {
+    const definition = {
+      id: id("attribute_def", 1),
+      component_type_id: id("component_type", 1),
+      order: "V",
+      key: "might",
+      name: "Might",
+      type: "int",
+      default: 0,
+      runtime: false,
+      rev: 1,
+      created_at: time,
+      updated_at: time,
+    } as Attribute;
+    const held = docOf({
+      componentTypes: [componentType(1, [])],
+      components: [component(1, 1, {})],
+    });
+    const componentId = id("component", 1);
+    const was = held.components.get(componentId) as ComponentEntry;
+    const create = command("attribute.create", {
+      id: definition.id,
+      component_type_id: definition.component_type_id,
+      name: definition.name,
+      key: definition.key,
+      order: definition.order,
+      type: "int",
+    });
+
+    /** Returns the component as the page shows it once commands left it at rev. */
+    const shown = (commands: AnyCommand[], rev: number, doc = held) =>
+      applyPending(doc, commands, time, {
+        status: "applied",
+        revisions: [
+          { id: definition.id, rev: 1 },
+          { id: componentId, rev },
+        ],
+      }).components.get(componentId);
+
+    it("shows its change of what it did not expect at the revision that the document has, unless that is the one before the answer's", () => {
+      const attributes = { [definition.id]: 0 };
+      expect(shown([create], was.rev + 1)).toMatchObject({
+        attributes,
+        rev: was.rev + 1,
+      });
+      expect(shown([create], was.rev + 2)).toMatchObject({
+        attributes,
+        name: was.name,
+        rev: was.rev,
+      });
+    });
+
+    it("shows its change at the answer's revision over a document of before a restored database, whose revisions do not compare with it", () => {
+      expect(
+        shown([create], was.rev + 2, { ...held, outdated: true }),
+      ).toMatchObject({ rev: was.rev + 2 });
+    });
+
+    it("shows what it expected, which the server had so as it applied, at the answer's revision, however often it changed it", () => {
+      const rename = {
+        ...command("component.rename", { id: componentId, name: "Mira" }),
+        expected_rev: { [componentId]: was.rev },
+      };
+      expect(shown([rename, create], was.rev + 2)).toMatchObject({
+        name: "Mira",
+        rev: was.rev + 2,
+      });
+    });
+
+    it("shows what it expected of a later revision than the document has at the one that the document has", () => {
+      const rename = {
+        ...command("component.rename", { id: componentId, name: "Mira" }),
+        expected_rev: { [componentId.toLowerCase()]: was.rev + 1 },
+      };
+      expect(shown([rename], was.rev + 2)).toMatchObject({
+        name: "Mira",
+        rev: was.rev,
+      });
+    });
   });
 });
 

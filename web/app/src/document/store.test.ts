@@ -4,6 +4,7 @@ import {
   type BranchOutput,
   type CommandBody,
   type CommandResultBody,
+  type Connection,
   type Folder,
   NetworkError,
   type Node,
@@ -518,6 +519,425 @@ describe("the project document's reads", () => {
 });
 
 describe("an operation of another session", () => {
+  it("leaves an entity that the document has yet to read for an operation before it as the document has it, and has it read again where the read under way answers as of before it", async () => {
+    const reads: PromiseWithResolvers<unknown>[] = [];
+    const at = (rev: number, source: string, title: string): Node => ({
+      ...node("nd_a", "bd_a", rev),
+      title,
+      on_enter: { source, is_valid: true },
+    });
+    const { calls } = serve({
+      ...tree([board("bd_a", "Harbour")]),
+      listBoardNodes: () => page([at(3, "old = 1", "")]),
+      listBoardConnections: () => page([]),
+      listBoardAnnotations: () => page([]),
+      getNode: () => {
+        const read = Promise.withResolvers<unknown>();
+        reads.push(read);
+        return read.promise;
+      },
+    });
+    const { doc, deliver } = await open();
+    await doc.load(boardPart("bd_a"));
+    const held = () => doc.store.getState().view.nodes.get("nd_a");
+    // A variable that the node's script names has another key, with which the
+    // server writes the script anew.
+    deliver(
+      2,
+      [
+        {
+          type: "variable.set_key",
+          payload: { id: "var_old", key: "fresh" },
+        },
+      ],
+      [
+        { id: "var_old", rev: 2 },
+        { id: "nd_a", rev: 4 },
+      ],
+    );
+    await vi.waitFor(() => expect(reads).toHaveLength(1));
+    deliver(
+      3,
+      [{ type: "node.update", payload: { id: "nd_a", title: "Dusk" } }],
+      [{ id: "nd_a", rev: 5 }],
+    );
+    // The page shows the script as it was, at the revision at which the
+    // server had it so, which a change of it is to be refused for.
+    expect(held()).toMatchObject({
+      title: "",
+      on_enter: { source: "old = 1" },
+      rev: 3,
+    });
+    reads[0].resolve(at(4, "fresh = 1", ""));
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    reads[1].resolve(at(5, "fresh = 1", "Dusk"));
+    await vi.waitFor(() =>
+      expect(held()).toMatchObject(at(5, "fresh = 1", "Dusk")),
+    );
+    expect(calls("getNode")).toHaveLength(2);
+  });
+
+  it("leaves an entity that the document waits to read for an operation just before it as the document has it, until it has read it once", async () => {
+    const now = {
+      ...node("nd_a", "bd_a", 5),
+      title: "Dusk",
+      on_enter: { source: "fresh = 1", is_valid: true },
+    };
+    const { calls } = serve({
+      ...tree([board("bd_a", "Harbour")]),
+      listBoardNodes: () => page([node("nd_a", "bd_a")]),
+      listBoardConnections: () => page([]),
+      listBoardAnnotations: () => page([]),
+      getNode: () => now,
+    });
+    const { doc, deliver } = await open();
+    await doc.load(boardPart("bd_a"));
+    const held = () => doc.store.getState().view.nodes.get("nd_a");
+    // Of a command that the page does not know, as a later server's.
+    deliver(
+      2,
+      [{ type: "node.rescript", payload: { id: "nd_a" } }],
+      [{ id: "nd_a", rev: 4 }],
+    );
+    deliver(
+      3,
+      [{ type: "node.update", payload: { id: "nd_a", title: "Dusk" } }],
+      [{ id: "nd_a", rev: 5 }],
+    );
+    expect(held()).toMatchObject({ title: "", rev: 3 });
+    await vi.waitFor(() => expect(held()).toMatchObject(now));
+    expect(calls("getNode")).toHaveLength(1);
+  });
+
+  it("has an entity read again that it changed while the document read it for what the appliers were not sure of", async () => {
+    const reads: PromiseWithResolvers<unknown>[] = [];
+    const moved = (name: string, rev: number) => ({
+      ...board("bd_a", name, rev),
+      folder_id: "fld_a",
+      order: "X",
+    });
+    serve({
+      ...tree([board("bd_a", "Harbour")], [folder("fld_a", "Act one")]),
+      getBoard: () => {
+        const read = Promise.withResolvers<unknown>();
+        reads.push(read);
+        return read.promise;
+      },
+    });
+    const { doc, deliver } = await open();
+    // A move without a key of order, which the server picks.
+    deliver(
+      2,
+      [
+        {
+          type: "board.move",
+          payload: { id: "bd_a", folder_id: "fld_a" },
+        },
+      ],
+      [{ id: "bd_a", rev: 4 }],
+    );
+    await vi.waitFor(() => expect(reads).toHaveLength(1));
+    deliver(
+      3,
+      [{ type: "board.rename", payload: { id: "bd_a", name: "Pier" } }],
+      [{ id: "bd_a", rev: 5 }],
+    );
+    expect(shown(doc, "bd_a")).toMatchObject({ name: "Pier", rev: 5 });
+    reads[0].resolve(moved("Harbour", 4));
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    reads[1].resolve(moved("Pier", 5));
+    await vi.waitFor(() =>
+      expect(shown(doc, "bd_a")).toEqual(moved("Pier", 5)),
+    );
+    await flush();
+    // One that comes after is what the page shows, with no read.
+    deliver(
+      4,
+      [{ type: "board.rename", payload: { id: "bd_a", name: "Quay" } }],
+      [{ id: "bd_a", rev: 6 }],
+    );
+    await flush();
+    expect(shown(doc, "bd_a")).toEqual({
+      ...moved("Quay", 6),
+      updated_at: time,
+    });
+    expect(reads).toHaveLength(2);
+  });
+
+  describe("while the document reads an entity for an operation that it could not apply to it", () => {
+    /** Opens a document of a board of nodes and connections, whose reads of a node or a connection each wait in reads. */
+    const reading = async (nodes: Node[], connections: Connection[] = []) => {
+      const reads: PromiseWithResolvers<unknown>[] = [];
+      const read = () => {
+        const waiting = Promise.withResolvers<unknown>();
+        reads.push(waiting);
+        return waiting.promise;
+      };
+      serve({
+        ...tree([board("bd_a", "Harbour")]),
+        listBoardNodes: () => page(nodes),
+        listBoardConnections: () => page(connections),
+        listBoardAnnotations: () => page([]),
+        getNode: read,
+        getConnection: read,
+      });
+      const opened = await open();
+      await opened.doc.load(boardPart("bd_a"));
+      return { ...opened, reads };
+    };
+
+    it("has what it derives of the entity as it was read again too, as which branch output is the first", async () => {
+      const output = (
+        id: string,
+        kind: "if" | "elseif",
+        order: string,
+        rev: number,
+      ) => ({
+        id,
+        node_id: "nd_a",
+        kind,
+        order,
+        rev,
+        created_at: "2026-11-01T10:00:00Z",
+        updated_at: "2026-11-01T10:00:00Z",
+      });
+      const branch = (...outputs: ReturnType<typeof output>[]) => ({
+        ...node("nd_a", "bd_a"),
+        type: "branch" as const,
+        kind: undefined,
+        outputs,
+      });
+      const { doc, deliver, reads } = await reading([
+        branch(output("bo_a", "if", "P", 1), output("bo_b", "elseif", "T", 1)),
+      ]);
+      // Of a command that the page does not know, as a later server's.
+      deliver(
+        2,
+        [{ type: "branch_output.renamed", payload: { id: "bo_a" } }],
+        [{ id: "bo_a", rev: 2 }],
+      );
+      await vi.waitFor(() => expect(reads).toHaveLength(1));
+      deliver(
+        3,
+        [
+          {
+            type: "branch_output.reorder",
+            payload: { id: "bo_a", order: "X" },
+          },
+        ],
+        [
+          { id: "bo_a", rev: 3 },
+          { id: "bo_b", rev: 2 },
+        ],
+      );
+      reads[0].resolve(
+        branch(output("bo_a", "if", "P", 2), output("bo_b", "elseif", "T", 1)),
+      );
+      await vi.waitFor(() => expect(reads).toHaveLength(2));
+      deliver(
+        4,
+        [
+          {
+            type: "branch_output.reorder",
+            payload: { id: "bo_b", order: "U" },
+          },
+        ],
+        [{ id: "bo_b", rev: 3 }],
+      );
+      reads[1].resolve(
+        branch(output("bo_b", "if", "T", 2), output("bo_a", "elseif", "X", 3)),
+      );
+      await vi.waitFor(() => expect(reads).toHaveLength(3));
+      reads[2].resolve(
+        branch(output("bo_b", "if", "U", 3), output("bo_a", "elseif", "X", 3)),
+      );
+      await vi.waitFor(() =>
+        expect(
+          doc.store
+            .getState()
+            .view.nodes.get("nd_a")
+            ?.outputs?.map((o) => [o.id, o.kind, o.rev]),
+        ).toEqual([
+          ["bo_b", "if", 3],
+          ["bo_a", "elseif", 3],
+        ]),
+      );
+      await flush();
+      expect(reads).toHaveLength(3);
+    });
+
+    /** Returns the connection from nd_a to the node to. */
+    const connection = (to: string, rev: number): Connection => ({
+      id: "cn_a",
+      project_id: testProject.id,
+      board_id: "bd_a",
+      from_node_id: "nd_a",
+      from_port: "out",
+      to_node_id: to,
+      label: { type: "doc", content: [{ type: "paragraph" }] },
+      order: "V",
+      rev,
+      created_at: "2026-11-01T10:00:00Z",
+      updated_at: "2026-11-01T10:00:00Z",
+    });
+
+    it.each([
+      ["and which is gone", undefined],
+      ["and which was moved to another node before", connection("nd_a", 4)],
+    ])(
+      "has what it took out with another read again, as a connection with its node, which the document has as it was before, %s, rather than take the read under way for it",
+      async (_, now) => {
+        const { doc, deliver, reads } = await reading(
+          [node("nd_a", "bd_a"), node("nd_b", "bd_a")],
+          [connection("nd_b", 2)],
+        );
+        deliver(
+          2,
+          [{ type: "connection.renamed", payload: { id: "cn_a" } }],
+          [{ id: "cn_a", rev: 4 }],
+        );
+        await vi.waitFor(() => expect(reads).toHaveLength(1));
+        deliver(
+          3,
+          [{ type: "node.delete", payload: { id: "nd_b" } }],
+          [{ id: "nd_b", rev: 4 }],
+        );
+        expect(doc.store.getState().view.connections.has("cn_a")).toBe(false);
+        reads[0].resolve(now ?? connection("nd_b", 4));
+        await vi.waitFor(() => expect(reads).toHaveLength(2));
+        expect(doc.store.getState().view.connections.has("cn_a")).toBe(false);
+        if (now === undefined) {
+          reads[1].reject(refused(404, { code: "not_found" }));
+        } else {
+          reads[1].resolve(now);
+        }
+        await flush();
+        expect(doc.store.getState().view.connections.get("cn_a")).toEqual(now);
+        expect(reads).toHaveLength(2);
+      },
+    );
+
+    it("has nothing read again that it did not change, and that the document has as of the operations before", async () => {
+      const { doc, deliver, reads } = await reading(
+        [node("nd_a", "bd_a"), node("nd_b", "bd_a"), node("nd_c", "bd_a")],
+        [connection("nd_b", 2)],
+      );
+      // A script, which the server compiles.
+      deliver(
+        2,
+        [{ type: "node.update", payload: { id: "nd_c", on_enter: "a = 1" } }],
+        [{ id: "nd_c", rev: 4 }],
+      );
+      await vi.waitFor(() => expect(reads).toHaveLength(1));
+      deliver(
+        3,
+        [{ type: "node.delete", payload: { id: "nd_b" } }],
+        [{ id: "nd_b", rev: 4 }],
+      );
+      expect(doc.store.getState().view.connections.has("cn_a")).toBe(false);
+      const now = {
+        ...node("nd_c", "bd_a", 4),
+        on_enter: { source: "a = 1", is_valid: true },
+      };
+      reads[0].resolve(now);
+      await flush();
+      expect(doc.store.getState().view.nodes.get("nd_c")).toMatchObject(now);
+      expect(reads).toHaveLength(1);
+    });
+
+    it("has the entity read again, which it may take out with another, as a connection with its node, as the document does not know that it is of that", async () => {
+      const { doc, deliver, reads } = await reading(
+        [node("nd_a", "bd_a"), node("nd_b", "bd_a"), node("nd_c", "bd_a")],
+        [connection("nd_b", 2)],
+      );
+      deliver(
+        2,
+        [{ type: "connection.renamed", payload: { id: "cn_a" } }],
+        [{ id: "cn_a", rev: 3 }],
+      );
+      await vi.waitFor(() => expect(reads).toHaveLength(1));
+      deliver(
+        3,
+        [
+          {
+            type: "connection.reconnect",
+            payload: { id: "cn_a", to_node_id: "nd_c" },
+          },
+        ],
+        [{ id: "cn_a", rev: 4 }],
+      );
+      reads[0].resolve(connection("nd_b", 3));
+      await vi.waitFor(() => expect(reads).toHaveLength(2));
+      deliver(
+        4,
+        [{ type: "node.delete", payload: { id: "nd_c" } }],
+        [{ id: "nd_c", rev: 4 }],
+      );
+      reads[1].resolve(connection("nd_c", 4));
+      await vi.waitFor(() => expect(reads).toHaveLength(3));
+      reads[2].reject(refused(404, { code: "not_found" }));
+      await vi.waitFor(() =>
+        expect(doc.store.getState().view.connections.has("cn_a")).toBe(false),
+      );
+      expect(reads).toHaveLength(3);
+    });
+  });
+
+  it("does not have an entity read again that it took out while the document read it", async () => {
+    const read = Promise.withResolvers<unknown>();
+    const { calls } = serve({
+      ...tree([board("bd_a", "Harbour")], [folder("fld_a", "Act one")]),
+      getBoard: () => read.promise,
+    });
+    const { doc, deliver } = await open();
+    deliver(
+      2,
+      [
+        {
+          type: "board.move",
+          payload: { id: "bd_a", folder_id: "fld_a" },
+        },
+      ],
+      [{ id: "bd_a", rev: 4 }],
+    );
+    await vi.waitFor(() => expect(calls("getBoard")).toHaveLength(1));
+    deliver(
+      3,
+      [{ type: "board.delete", payload: { id: "bd_a" } }],
+      [{ id: "bd_a", rev: 5 }],
+    );
+    read.resolve(board("bd_a", "Harbour", 4));
+    await flush();
+    expect(shown(doc, "bd_a")).toBeUndefined();
+    expect(calls("getBoard")).toHaveLength(1);
+  });
+
+  it("of the page's own batch shows its change of an entity that the document has yet to read for an operation before it, at the revision that the document has, until it has read it", async () => {
+    const read = Promise.withResolvers<unknown>();
+    const now = { ...board("bd_a", "Pier", 5), description: "Theirs" };
+    const server = serve({
+      ...tree([board("bd_a", "Harbour")]),
+      getBoard: () => read.promise,
+      applyCommands: () => applied(3, [{ id: "bd_a", rev: 5 }]),
+    });
+    const { doc, deliver } = await open();
+    // Of a command that the page does not know, as a later server's.
+    deliver(
+      2,
+      [{ type: "board.redescribe", payload: { id: "bd_a" } }],
+      [{ id: "bd_a", rev: 4 }],
+    );
+    // A batch that does not say which revision it changes, as one that
+    // changes the board with another entity.
+    await doc.send([
+      { type: "board.rename", payload: { id: "bd_a", name: "Pier" } },
+    ]);
+    deliver(3, server.batches[0], [{ id: "bd_a", rev: 5 }]);
+    expect(shown(doc, "bd_a")).toMatchObject({ name: "Pier", rev: 3 });
+    read.resolve(now);
+    await vi.waitFor(() => expect(shown(doc, "bd_a")).toEqual(now));
+  });
+
   it("applies a rename without a request, at the operation's revision", async () => {
     const server = serve(
       tree([board("bd_a", "Harbour"), board("bd_b", "Lighthouse")]),
@@ -1894,6 +2314,120 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
       expect(server.batches[1][0].expected_rev).toEqual({ cmp_a: 4 });
     });
 
+    it.each([
+      ["before the channel brings either", 0],
+      ["once the channel has brought that change alone", 1],
+      ["once the channel has brought both", 2],
+    ])(
+      "is compared with what the form that it was made in showed of the page's own batch, whose answer came before the operation of what that session changed before it, %s",
+      async (_, brought) => {
+        // Another session renames the component, after which the page's retype
+        // resets its value.
+        const now = {
+          ...elara,
+          name: "Elara Finch",
+          attributes: { atr_a: "none" },
+          rev: 5,
+        };
+        let current: typeof elara = now;
+        const server = serve({
+          ...tree([]),
+          listComponentTypes: () => page([type]),
+          listComponents: () => page([elara]),
+          getComponent: () => elara,
+          applyCommands: ({ body }) => {
+            const [first] = body?.commands ?? [];
+            if (first.type === "attribute.retype") {
+              return applied(3, [
+                { id: "atr_a", rev: 2 },
+                { id: "cmp_a", rev: 5 },
+              ]);
+            }
+            const { cmp_a: expected } = first.expected_rev as { cmp_a: number };
+            if (expected !== current.rev) {
+              throw refused(409, {
+                code: "revision_conflict",
+                details: {
+                  conflicts: [
+                    {
+                      id: "cmp_a",
+                      expected_rev: expected,
+                      exists: true,
+                      current_rev: current.rev,
+                    },
+                  ],
+                  states: { cmp_a: current },
+                },
+              });
+            }
+            current = { ...current, rev: current.rev + 1 };
+            return applied(4, [{ id: "cmp_a", rev: current.rev }]);
+          },
+        });
+        const { doc, realtime, deliver } = await open();
+        realtime.hold(testProject.id);
+        await doc.load("components");
+        await doc.readComponent("cmp_a");
+        await doc.send([
+          {
+            type: "attribute.retype",
+            payload: {
+              id: "atr_a",
+              type: "text",
+              conversion: "reset",
+              default: "none",
+            },
+            expected_rev: { atr_a: 1 },
+          },
+        ]);
+        const held = () => doc.store.getState().view.components.get("cmp_a");
+        const form = held() as typeof elara;
+        expect(form).toMatchObject({
+          name: "Elara",
+          attributes: { atr_a: "none" },
+          rev: 3,
+        });
+        if (brought > 0) {
+          deliver(
+            2,
+            [
+              {
+                type: "component.rename",
+                payload: { id: "cmp_a", name: "Elara Finch" },
+              },
+            ],
+            [{ id: "cmp_a", rev: 4 }],
+          );
+        }
+        if (brought > 1) {
+          deliver(3, server.batches[0], [
+            { id: "atr_a", rev: 2 },
+            { id: "cmp_a", rev: 5 },
+          ]);
+        }
+        expect(held()).toMatchObject({
+          name: brought > 0 ? "Elara Finch" : "Elara",
+          attributes: { atr_a: "none" },
+          rev: brought > 0 ? 5 : 3,
+        });
+        await expect(
+          doc.send(
+            [
+              {
+                type: "component.set_attribute",
+                payload: { id: "cmp_a", attribute_id: "atr_a", value: "great" },
+                expected_rev: { cmp_a: form.rev },
+              },
+            ],
+            { shown: [{ id: "cmp_a", attributes: form.attributes }] },
+          ),
+        ).resolves.toMatchObject({ status: "applied" });
+        expect(
+          server.batches.slice(1).map((batch) => batch[0].expected_rev),
+        ).toEqual([{ cmp_a: 3 }, { cmp_a: 5 }]);
+      },
+    );
+
     // A guard, as it was so before such a batch was moved back.
     it("is sent as it was made where that session changed something else of it, and the batch before then fails", async () => {
       const { server } = await overtaken(
@@ -1904,6 +2438,38 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
       );
       expect(server.batches[1][0].expected_rev).toEqual({ cmp_a: 4 });
     });
+  });
+
+  // A guard, as it was so before what a form showed was compared with what
+  // the document has since.
+  it("is sent again where it was made in a form from before a batch of the page's own that has no answer yet, whose value it changes, and another session changed something else", async () => {
+    const answer = Promise.withResolvers<unknown>();
+    const now = { ...board("bd_a", "Pier", 5), description: "Theirs" };
+    const server = serve({
+      ...tree([board("bd_a", "Harbour")]),
+      applyCommands: () =>
+        [
+          () => answer.promise,
+          () => {
+            throw conflict(now, 4);
+          },
+          () => applied(4, [{ id: "bd_a", rev: 6 }]),
+        ][server.batches.length - 1](),
+    });
+    const { doc, realtime } = await open();
+    realtime.hold(testProject.id);
+    const first = doc.send([rename("bd_a", "Pier", 3)]);
+    const second = doc.send([rename("bd_a", "Quay", 3)], {
+      shown: [{ id: "bd_a", name: "Harbour" }],
+    });
+    answer.resolve(applied(2, [{ id: "bd_a", rev: 4 }]));
+    await first;
+    await expect(second).resolves.toMatchObject({ status: "applied" });
+    expect(server.batches.map((batch) => batch[0].expected_rev)).toEqual([
+      { bd_a: 3 },
+      { bd_a: 4 },
+      { bd_a: 5 },
+    ]);
   });
 
   // A guard, as it was so before a batch was moved back.
@@ -2499,6 +3065,99 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
       expect(
         (error as ConflictError).overlaps[0].fields.map((f) => f.field),
       ).toEqual(["condition"]);
+    });
+
+    /**
+     * Has the page move bo_b before bo_a, after another session changed
+     * bo_a, or, if times says so, after it moved bo_b away and back, whose
+     * operation has yet to come, and then change the condition of bo_a, as
+     * the page shows it, on a server that has it as now, and that refuses
+     * any other revision than that.
+     */
+    async function afterAnswer(now: BranchOutput, moves: Command[] = [up]) {
+      let current = now;
+      const { kind: _, text: __, ...rest } = node("nd_a", "bd_a");
+      const server = serve({
+        ...tree([board("bd_a", "Harbour")]),
+        listBoardNodes: () =>
+          page([
+            {
+              ...rest,
+              type: "branch",
+              outputs: [
+                output("bo_a", "if", "P", 1),
+                output("bo_b", "elseif", "T", 1),
+              ],
+            },
+          ]),
+        listBoardConnections: () => page([]),
+        listBoardAnnotations: () => page([]),
+        applyCommands: ({ body }) => {
+          const [first] = body?.commands ?? [];
+          if (first.type === "branch_output.reorder") {
+            return applied(3, [
+              { id: "bo_b", rev: 1 + moves.length },
+              { id: "bo_a", rev: current.rev },
+            ]);
+          }
+          const { bo_a: expected } = first.expected_rev as { bo_a: number };
+          if (expected !== current.rev) {
+            throw changed(current, expected);
+          }
+          current = { ...current, rev: current.rev + 1 };
+          return applied(4, [{ id: "bo_a", rev: current.rev }]);
+        },
+      });
+      const { doc, realtime } = await open();
+      await doc.load(boardPart("bd_a"));
+      realtime.hold(testProject.id);
+      await doc.send(moves);
+      const of = doc.store.getState().view.nodes.get("nd_a")?.outputs;
+      const shown = of?.find((o) => o.id === "bo_a") as BranchOutput;
+      const answered = await doc
+        .send([recondition("bo_a", shown.rev)])
+        .catch((e: unknown) => e);
+      return { shown, answered, server };
+    }
+
+    it("is refused for a field that changed elsewhere, rather than written over it, where the batch before it, whose answer came before the operation of that change, changed the output too, without expecting it", async () => {
+      const { shown, answered } = await afterAnswer(
+        output("bo_a", "elseif", "P", 3, "theirs"),
+      );
+      expect(shown).toMatchObject({
+        kind: "elseif",
+        condition: { source: "bo_a" },
+        rev: 1,
+      });
+      expect(answered).toBeInstanceOf(ConflictError);
+      expect(
+        (answered as ConflictError).overlaps[0].fields.map((f) => f.field),
+      ).toEqual(["condition"]);
+    });
+
+    it("is sent as the page shows the output, with no refusal, where nothing but the batch before it, whose answer came before the operations before it, changed the output, without expecting it", async () => {
+      const { shown, answered, server } = await afterAnswer(
+        output("bo_a", "elseif", "P", 2),
+      );
+      expect(shown).toMatchObject({ kind: "elseif", rev: 2 });
+      expect(answered).toMatchObject({ status: "applied" });
+      expect(server.batches).toHaveLength(2);
+    });
+
+    it("is sent again by itself where the batch before it, whose answer came before the operations before it, changed the output more than once, without expecting it", async () => {
+      // Before bo_a, after it, and before it again, each of which gives bo_a
+      // another kind.
+      const down = { ...up, payload: { id: "bo_b", order: "X" } } as Command;
+      const { shown, answered, server } = await afterAnswer(
+        output("bo_a", "elseif", "P", 4),
+        [up, down, up],
+      );
+      expect(shown).toMatchObject({ kind: "elseif", rev: 1 });
+      expect(answered).toMatchObject({ status: "applied" });
+      expect(server.batches.slice(1).map((b) => b[0].expected_rev)).toEqual([
+        { bo_a: 1 },
+        { bo_a: 4 },
+      ]);
     });
 
     it("is sent again where nothing that it changes changed elsewhere, as of a form that holds an output as the page's batch, whose operation has yet to come, left it without expecting it", async () => {
@@ -3806,6 +4465,110 @@ describe("undo and redo (FR-EDIT-08)", () => {
       expected_rev: { bd_a: 8 },
     });
     expect(shown(doc, "bd_a")).toMatchObject({ name: "Night", rev: 9 });
+  });
+
+  describe("of a batch that applied while the page had yet to read its entity for another session's change", () => {
+    /** Opens a document of a board that another session's operation, of a command that the page does not know, has the page read, which read holds, applied as answers say. */
+    const opened = async (
+      read: Promise<unknown>,
+      ...answers: CommandResultBody[]
+    ) => {
+      const server = serve({
+        ...tree([board("bd_a", "Harbour")]),
+        getBoard: () => read,
+        applyCommands: inTurn(...answers),
+      });
+      return { server, ...(await open()) };
+    };
+    const unknown = [{ type: "board.redescribe", payload: { id: "bd_a" } }];
+    /** A batch that does not say which revision of the board it changes. */
+    const unexpecting = (name: string) =>
+      ({ type: "board.rename", payload: { id: "bd_a", name } }) as const;
+
+    it("leaves a step from before that change to be refused for it, rather than undo it over the change unasked", async () => {
+      const read = Promise.withResolvers<unknown>();
+      const { server, doc, deliver } = await opened(
+        read.promise,
+        applied(
+          2,
+          [{ id: "bd_a", rev: 4 }],
+          [renameBack("bd_a", "Harbour", 4)],
+        ),
+        applied(5, [{ id: "bd_a", rev: 7 }], [renameBack("bd_a", "Pier", 7)]),
+        applied(6, [{ id: "bd_a", rev: 8 }], [renameBack("bd_a", "Quay", 8)]),
+        applied(7, [{ id: "bd_a", rev: 9 }]),
+      );
+      await doc.send([rename("bd_a", "Dusk", 3)]);
+      deliver(2, server.batches[0], [{ id: "bd_a", rev: 4 }]);
+      deliver(3, unknown, [{ id: "bd_a", rev: 5 }]);
+      deliver(
+        4,
+        [{ type: "board.rename", payload: { id: "bd_a", name: "Pier" } }],
+        [{ id: "bd_a", rev: 6 }],
+      );
+      await doc.send([unexpecting("Quay")]);
+      deliver(5, server.batches[1], [{ id: "bd_a", rev: 7 }]);
+      read.resolve(board("bd_a", "Quay", 7));
+      await vi.waitFor(() =>
+        expect(shown(doc, "bd_a")).toMatchObject({ name: "Quay", rev: 7 }),
+      );
+      await doc.undo();
+      deliver(6, server.batches[2], [{ id: "bd_a", rev: 8 }]);
+      await doc.undo();
+      expect(server.batches.slice(2).map((b) => b[0].expected_rev)).toEqual([
+        { bd_a: 7 },
+        { bd_a: 4 },
+      ]);
+    });
+
+    it("moves a step past a batch that changed the entity more than once, which none came between", async () => {
+      const { server, doc } = await opened(
+        Promise.resolve(board("bd_a", "Harbour")),
+        applied(
+          2,
+          [{ id: "bd_a", rev: 4 }],
+          [renameBack("bd_a", "Harbour", 4)],
+        ),
+        applied(3, [{ id: "bd_a", rev: 6 }], [renameBack("bd_a", "Dusk", 6)]),
+        applied(4, [{ id: "bd_a", rev: 7 }], [renameBack("bd_a", "Night", 7)]),
+        applied(5, [{ id: "bd_a", rev: 8 }]),
+      );
+      await doc.send([rename("bd_a", "Dusk", 3)]);
+      await doc.send([unexpecting("Pier"), unexpecting("Night")]);
+      await doc.undo();
+      await doc.undo();
+      expect(server.batches.slice(2).map((b) => b[0].expected_rev)).toEqual([
+        { bd_a: 6 },
+        { bd_a: 7 },
+      ]);
+    });
+
+    it("moves a step that no other session's change came after", async () => {
+      const read = Promise.withResolvers<unknown>();
+      const { server, doc, deliver } = await opened(
+        read.promise,
+        applied(3, [{ id: "bd_a", rev: 5 }], [renameBack("bd_a", "Pier", 5)]),
+        applied(4, [{ id: "bd_a", rev: 6 }], [renameBack("bd_a", "Dusk", 6)]),
+        applied(5, [{ id: "bd_a", rev: 7 }], [renameBack("bd_a", "Night", 7)]),
+        applied(6, [{ id: "bd_a", rev: 8 }]),
+      );
+      deliver(2, unknown, [{ id: "bd_a", rev: 4 }]);
+      await doc.send([unexpecting("Dusk")]);
+      deliver(3, server.batches[0], [{ id: "bd_a", rev: 5 }]);
+      await doc.send([unexpecting("Night")]);
+      deliver(4, server.batches[1], [{ id: "bd_a", rev: 6 }]);
+      read.resolve(board("bd_a", "Night", 6));
+      await vi.waitFor(() =>
+        expect(shown(doc, "bd_a")).toMatchObject({ name: "Night", rev: 6 }),
+      );
+      await doc.undo();
+      deliver(5, server.batches[2], [{ id: "bd_a", rev: 7 }]);
+      await doc.undo();
+      expect(server.batches.slice(2).map((b) => b[0].expected_rev)).toEqual([
+        { bd_a: 6 },
+        { bd_a: 7 },
+      ]);
+    });
   });
 
   it("waits, while the channel is live, until the document has the operations up to the batch that it undoes, which tell what the other steps expect", async () => {
@@ -6596,6 +7359,38 @@ describe("undo and redo, as answers and reads come", () => {
 });
 
 describe("a database restored from an older backup", () => {
+  it("shows an operation since of an entity that the page had yet to read, as of a later revision, before the restore, at once", async () => {
+    const reads: PromiseWithResolvers<unknown>[] = [];
+    serve({
+      ...tree([board("bd_a", "Harbour")]),
+      getBoard: () => {
+        const read = Promise.withResolvers<unknown>();
+        reads.push(read);
+        return read.promise;
+      },
+    });
+    const { doc, deliver, subscriber } = await open();
+    subscriber().subscribed(1);
+    subscriber().live(true);
+    // Of a command that the page does not know, as a later server's.
+    deliver(
+      2,
+      [{ type: "board.redescribe", payload: { id: "bd_a" } }],
+      [{ id: "bd_a", rev: 9 }],
+    );
+    await vi.waitFor(() => expect(reads).toHaveLength(1));
+    restored(1);
+    subscriber().subscribed(1);
+    await vi.waitFor(() => expect(doc.doc.seq).toBe(1));
+    await flush();
+    deliver(
+      2,
+      [{ type: "board.rename", payload: { id: "bd_a", name: "Pier" } }],
+      [{ id: "bd_a", rev: 4 }],
+    );
+    expect(shown(doc, "bd_a")).toMatchObject({ name: "Pier", rev: 4 });
+  });
+
   // Verifies: FR-EDIT-08/AC4
   it("forgets the history once the subscription sent anew is answered as of a seq before the one that the page's own batch, answered before it was sent, applied as, rather than take another session's batch of that seq for the page's own, and undo it over that", async () => {
     let boards = [board("bd_a", "Harbour")];

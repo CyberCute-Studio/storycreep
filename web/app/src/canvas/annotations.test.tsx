@@ -320,7 +320,7 @@ describe("the canvas's group frames and notes", () => {
       testNode("nd_far", 100_000, 0, { title: "Far" }),
     ]);
     const canvas = await openBoard();
-    const tree = screen.getByRole("tree", { name: /of Harbour$/ });
+    const tree = await screen.findByRole("tree", { name: /of Harbour$/ });
     const [near, far] = within(tree).getAllByRole("treeitem");
     act(() => near.focus());
     await user.keyboard(" ");
@@ -473,7 +473,7 @@ describe("the canvas's group frames and notes", () => {
     const user = userEvent.setup();
     const calls = boardPage();
     const canvas = await openBoard();
-    const tree = screen.getByRole("tree", {
+    const tree = await screen.findByRole("tree", {
       name: "Nodes, connections, frames, and notes of Harbour",
     });
     const names = within(tree)
@@ -509,7 +509,7 @@ describe("the canvas's group frames and notes", () => {
       note,
     ]);
     const canvas = await openBoard();
-    const tree = screen.getByRole("tree", { name: /of Harbour$/ });
+    const tree = await screen.findByRole("tree", { name: /of Harbour$/ });
     const item = within(tree).getByRole("treeitem", {
       name: /^Group frame Act one/,
     });
