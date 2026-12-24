@@ -531,3 +531,40 @@ func test_the_cache_counts_what_it_holds():
 		bytes += FileAccess.get_file_as_bytes(CACHE.path_join(path)).size()
 	assert_eq(usage.bytes, bytes)
 	assert_gt(bytes, 0)
+
+
+# Windows refuses to rename a directory while a program holds a file in it
+# open, as one that scans each new file does for a moment: the rename is tried
+# again until the file is closed, and ends with an error where it stays open.
+# Other systems rename it at once.
+func test_a_folder_whose_file_is_open_for_a_moment_is_renamed():
+	var from := ROOT.path_join("from")
+	var to := ROOT.path_join("to")
+	assert_eq(Disk.write_file(from.path_join("a.json"), "{}".to_utf8_buffer()), OK)
+	var held := [FileAccess.open(from.path_join("a.json"), FileAccess.READ)]
+	if OS.get_name() == "Windows":
+		var started := Time.get_ticks_msec()
+		assert_ne(Disk.rename_folder(from, to), OK, "the file is open")
+		assert_between(Time.get_ticks_msec() - started, 400, 5000, "it gives up")
+		assert_true(FileAccess.file_exists(from.path_join("a.json")), "and leaves the folder as it was")
+	var closes := Thread.new()
+	assert_eq(closes.start(func():
+		OS.delay_msec(100)
+		held.clear()), OK)
+	assert_eq(Disk.rename_folder(from, to), OK)
+	closes.wait_to_finish()
+	assert_eq(_left(ROOT), ["to/a.json"])
+
+
+# A rename that waiting does not help fails at once: of a folder that is not
+# there, and onto one that is.
+func test_a_rename_that_cannot_succeed_is_not_tried_again():
+	var from := ROOT.path_join("from")
+	var to := ROOT.path_join("to")
+	var started := Time.get_ticks_msec()
+	assert_ne(Disk.rename_folder(from, to), OK)
+	Disk.write_file(from.path_join("a.json"), "{}".to_utf8_buffer())
+	Disk.write_file(to.path_join("b.json"), "{}".to_utf8_buffer())
+	assert_ne(Disk.rename_folder(from, to), OK)
+	assert_lt(Time.get_ticks_msec() - started, 400)
+	assert_eq(_left(ROOT), ["from/a.json", "to/b.json"])

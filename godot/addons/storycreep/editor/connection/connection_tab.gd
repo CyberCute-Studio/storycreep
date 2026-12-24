@@ -633,13 +633,7 @@ func _color() -> void:
 
 
 func _file_problem(read: Dictionary) -> String:
-	if read.error == ConnectionSettings.FILE_INVALID:
-		return _messages.t("connection.file.invalid", {"path": _path, "detail": String(read.detail)})
-	if read.error == ConnectionSettings.FILE_NOT_OBJECT:
-		return _messages.t("connection.file.not_object", {"path": _path})
-	if read.error == ConnectionSettings.FILE_TOKEN:
-		return _messages.t("connection.file.token", {"path": _path})
-	return ""
+	return ConnectionSettings.file_problem(_messages, read, _path)
 
 
 func _write_problem(out: Dictionary) -> String:
@@ -651,17 +645,7 @@ func _write_problem(out: Dictionary) -> String:
 
 
 func _url_problem(error: String) -> String:
-	if error == ConnectionSettings.URL_EMPTY:
-		return _messages.t("connection.url.empty")
-	if error == ConnectionSettings.URL_SCHEME:
-		return _messages.t("connection.url.scheme")
-	if error == ConnectionSettings.URL_CREDENTIALS:
-		return _messages.t("connection.url.credentials")
-	if error == ConnectionSettings.URL_PORT:
-		return _messages.t("connection.url.port")
-	if error == ConnectionSettings.URL_PATH:
-		return _messages.t("connection.url.path")
-	return _messages.t("connection.url.host")
+	return ConnectionSettings.url_problem(_messages, error)
 
 
 # _error_text returns what the tab shows of a test that failed with r, of

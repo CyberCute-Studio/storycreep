@@ -5,7 +5,8 @@ extends RefCounted
 ## and FileAccess do in parts that this script puts together: the hash of
 ## bytes and of a file, as a manifest's files map writes one, whether a file
 ## is there, a file written whole, with the directories above it, a file
-## copied, and a directory removed with everything in it, its hidden files
+## copied, a directory renamed, though another program opens a file in it for
+## a moment, and a directory removed with everything in it, its hidden files
 ## too, which DirAccess's static listings leave out, and never through a
 ## link, which it removes alone, so that a link planted in the cache never
 ## has the addon remove what it points to, or with its empty directories
@@ -29,6 +30,10 @@ const CHUNK := 1024 * 1024
 ## The bytes that text_of checks between two looks at whether its caller
 ## cancelled it: 64 KiB, some milliseconds' work.
 const LOOK := 64 * 1024
+## How often rename_folder tries, and how long it waits between two tries, in
+## milliseconds: half a second in all.
+const RENAMES := 26
+const RENAME_WAIT := 20
 
 
 ## Returns the hash of bytes, as a manifest's files map writes one: sha256:
@@ -145,6 +150,24 @@ static func copy_file(from: String, to: String) -> Error:
 	var err := target.get_error()
 	target.close()
 	return err if err != OK else _whole(to, length)
+
+
+## Renames the directory at from to the path to, where nothing is, and returns
+## OK, or the error of the last try. Windows refuses to rename a directory
+## while any program holds a file in it open, as one that scans each new file
+## does for a moment, so a rename that fails there is tried again, for half a
+## second, in which the caller's thread waits. No other system refuses it for
+## that, and there it is tried once.
+static func rename_folder(from: String, to: String) -> Error:
+	var err := DirAccess.rename_absolute(from, to)
+	if OS.get_name() != "Windows":
+		return err
+	for i in RENAMES - 1:
+		if err == OK or not DirAccess.dir_exists_absolute(from) or DirAccess.dir_exists_absolute(to):
+			break
+		OS.delay_msec(RENAME_WAIT)
+		err = DirAccess.rename_absolute(from, to)
+	return err
 
 
 ## Removes what is at path, a file, a link, or a directory with everything

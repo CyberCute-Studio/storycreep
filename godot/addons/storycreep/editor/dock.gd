@@ -167,7 +167,7 @@ func setup(version: Dictionary, messages, settings = null,
 	_tabs.set_tab_title(_releases.get_index(), messages.t("dock.tab.releases"))
 	_tabs.set_tab_title(_changes.get_index(), messages.t("dock.tab.changes"))
 	_tabs.set_tab_title(_status_tab.get_index(), messages.t("dock.tab.status"))
-	var agent := "Storycreep-Godot/%s Godot/%s" % [addon_version(), GodotSupport.shown(version)]
+	var agent := GodotSupport.user_agent(_addon_dir(), version)
 	var developer = settings if settings != null else DeveloperSettings.new()
 	_connection.setup(messages, developer, _http, network_allowed, agent, connection_path)
 	_cache = SnapshotCache.new(cache_dir)
@@ -358,13 +358,15 @@ func http() -> Node:
 	return _http
 
 
-## Returns the addon's version, as its plugin.cfg declares it, in the
-## directory above this script's, wherever the addon is installed.
+## Returns the addon's version, as its plugin.cfg declares it.
 func addon_version() -> String:
-	var cfg := ConfigFile.new()
-	if cfg.load(get_script().resource_path.get_base_dir().get_base_dir().path_join("plugin.cfg")) != OK:
-		return "?"
-	return String(cfg.get_value("plugin", "version", "?"))
+	return GodotSupport.addon_version(_addon_dir())
+
+
+# _addon_dir returns the addon's directory, the one above this script's,
+# wherever the addon is installed.
+func _addon_dir() -> String:
+	return get_script().resource_path.get_base_dir().get_base_dir()
 
 
 func _notification(what: int) -> void:
