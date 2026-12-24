@@ -90,7 +90,8 @@ async function openSample(docs: Section, page: Page): Promise<void> {
 async function play(docs: Section, page: Page): Promise<void> {
   const canvas = canvasOf(page, "Harbour Intro");
   await settled(canvas);
-  await canvas.focus();
+  expect(docs.tells("On a board, click an empty place")).toBe(true);
+  await app.clickBoard(canvas);
   await page.keyboard.press(docs.says("P"));
   const panel = page.getByRole("region", {
     name: docs.says("Play"),
@@ -189,7 +190,10 @@ async function write(docs: Section, page: Page): Promise<void> {
   await expect(
     page.getByRole("button", { name: "Add", exact: true }),
   ).toBeFocused();
-  await canvas.focus();
+  expect(docs.tells("once you have clicked an empty place of the board")).toBe(
+    true,
+  );
+  await app.clickBoard(canvas);
   for (const [key, kind] of [
     ["B", "Branch"],
     ["J", "Jumper"],
@@ -250,8 +254,7 @@ async function write(docs: Section, page: Page): Promise<void> {
 
   // The first again, as a click on its card selects it, and by C a second
   // way on, to an element that E added.
-  await canvas.focus();
-  await page.keyboard.press("Escape");
+  await app.clickBoard(canvas);
   await page.keyboard.press("E");
   await expect(canvas).toHaveAttribute("data-nodes", "3");
   await app.write(page, docs, canvas, "You watch the lamps go by.");
@@ -328,8 +331,7 @@ async function write(docs: Section, page: Page): Promise<void> {
 
   // Played from there, with nothing selected: its first choice the player's
   // few coins do not pay, until the panel's Values give them more.
-  await canvas.focus();
-  await page.keyboard.press("Escape");
+  await app.clickBoard(canvas);
   await page.keyboard.press(docs.says("P"));
   const panel = page.getByRole("region", { name: "Play", exact: true });
   const pay = panel.getByRole("button", { name: "Pay the ferryman" });

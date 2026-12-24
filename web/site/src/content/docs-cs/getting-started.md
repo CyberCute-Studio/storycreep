@@ -45,7 +45,7 @@ Stránky projektu jsou v jeho navigaci, mimo jiné **Tabule**, **Proměnné**, *
 
 ## Vyzkoušení v režimu hraní
 
-Na tabuli stiskněte **P**, nebo zvolte **Hrát od vstupního uzlu tabule** v nabídce prázdného místa tabule, kterou otevřete kliknutím pravým tlačítkem, podržením prstu nebo, když není nic vybráno, klávesami Shift+F10, a projděte příběh tak, jak by ho prošla hra. Panel **Hraní** ukazuje každou repliku, nabízí jako tlačítka volby, jejichž podmínky platí, nebo **Pokračovat**, kde z repliky vede jedna cesta bez popisku, spouští skripty a sleduje skoky mezi tabulemi. Jeho **Hodnoty** ukazují všechny proměnné a běhové atributy a umožňují je měnit, takže větev vyzkoušíte, aniž byste k ní příběh znovu dohrávali. **Krok zpět** vrátí volbu, **Restartovat** začne znovu a **Zastavit**, nebo Shift+P na tabuli, hraní ukončí.
+Klikněte na prázdné místo tabule, aby tabule přijímala klávesy, a stiskněte **P**, nebo zvolte **Hrát od vstupního uzlu tabule** v nabídce prázdného místa tabule, kterou otevřete kliknutím pravým tlačítkem, podržením prstu nebo, když není nic vybráno, klávesami Shift+F10, a projděte příběh tak, jak by ho prošla hra. Panel **Hraní** ukazuje každou repliku, nabízí jako tlačítka volby, jejichž podmínky platí, nebo **Pokračovat**, kde z repliky vede jedna cesta bez popisku, spouští skripty a sleduje skoky mezi tabulemi. Jeho **Hodnoty** ukazují všechny proměnné a běhové atributy a umožňují je měnit, takže větev vyzkoušíte, aniž byste k ní příběh znovu dohrávali. **Krok zpět** vrátí volbu, **Restartovat** začne znovu a **Zastavit**, nebo Shift+P na tabuli, hraní ukončí.
 
 Chcete-li hrát od jiného uzlu, vyberte ho a stiskněte **P**, nebo zvolte **Hrát odsud** v jeho nabídce.
 
@@ -53,7 +53,7 @@ Chcete-li hrát od jiného uzlu, vyberte ho a stiskněte **P**, nebo zvolte **Hr
 
 V části **Tabule** zvolte **Nová tabule**, pojmenujte ji a zvolte **Vytvořit tabuli**. Otevřete ji ze seznamu. Na tabuli:
 
-- **Přidat** přidá uzel, stejně jako klávesy **E**, **B** a **J**: **Prvek**, tedy repliku příběhu, **Větvení**, které vybírá další cestu podle svých podmínek, nebo **Skok**, který pokračuje v uzlu jiné tabule nebo téže.
+- **Přidat** přidá uzel, stejně jako klávesy **E**, **B** a **J**, když předtím kliknete na prázdné místo tabule: **Prvek**, tedy repliku příběhu, **Větvení**, které vybírá další cestu podle svých podmínek, nebo **Skok**, který pokračuje v uzlu jiné tabule nebo téže.
 - Dvakrát klikněte na prvek, nebo ho vyberte a stiskněte Enter, napište jeho text a zvolte **Uložit text**. **Inspektor**, který otevře klávesa **I**, nastavuje **Název** uzlu, **Druh** prvku, **Dialog** nebo **Vyprávění**, a **Mluvčí** repliky dialogu, tedy komponentu projektu; u prvku, ve kterém příběh končí, zaškrtněte **Tok tady končí** a zvolte **Uložit uzel**.
 - Přetažením úchytu na pravém okraji vybraného prvku na jiný uzel je spojíte; přetažením na prázdné místo zvolíte druh uzlu, který se tam vytvoří a spojí. Z klávesnice otevře klávesa **C** v inspektoru pole **Spojit s**, kde uzel vyberete, a **Spojit** je spojí.
 - Spojení, která z prvku vycházejí, jsou volby hráče. Vyberte jedno a stisknutím Enter ho otevřete v inspektoru: jeho **Popisek** je text, který hráč vybírá, jeho **Podmínka** říká, kdy se volba nabízí, například `coins >= 10`, a jeho skript **Při průchodu** mění stav, když hráč volbu vybere, například `coins -= 10`. Zvolte **Uložit spojení**.

@@ -47,7 +47,7 @@ A project's pages are in its navigation: its **Boards**, **Variables**, **Compon
 
 ## Try it in play mode
 
-On a board, press **P**, or choose **Play from the board's entry node** in the menu of an empty place of the board, which a right-click, a long press, or, with nothing selected, Shift+F10 opens, to walk the story as a game would. The **Play** panel shows each line, offers the choices whose conditions hold, as buttons, or **Continue** where a line has one unlabelled way on, runs the scripts, and follows jumpers across boards. Its **Values** show every variable and runtime attribute, and change them, so that you can try a branch without replaying the story to reach it. **Step back** undoes a choice, **Restart** starts again, and **Stop**, or Shift+P on the board, ends play.
+On a board, click an empty place, so that the board takes the keys that you press, and press **P**, or choose **Play from the board's entry node** in the menu of an empty place of the board, which a right-click, a long press, or, with nothing selected, Shift+F10 opens, to walk the story as a game would. The **Play** panel shows each line, offers the choices whose conditions hold, as buttons, or **Continue** where a line has one unlabelled way on, runs the scripts, and follows jumpers across boards. Its **Values** show every variable and runtime attribute, and change them, so that you can try a branch without replaying the story to reach it. **Step back** undoes a choice, **Restart** starts again, and **Stop**, or Shift+P on the board, ends play.
 
 To play from another node, select it and press **P**, or choose **Play from here** in its menu.
 
@@ -55,7 +55,7 @@ To play from another node, select it and press **P**, or choose **Play from here
 
 On **Boards**, choose **New board**, give it a name, and choose **Create the board**. Open it from the list. On the board:
 
-- **Add** adds a node, as **E**, **B**, and **J** do: an **Element**, a line of the story, a **Branch**, which picks the way on by its conditions, or a **Jumper**, which goes on at a node of another board, or of the same one.
+- **Add** adds a node, as **E**, **B**, and **J** do once you have clicked an empty place of the board: an **Element**, a line of the story, a **Branch**, which picks the way on by its conditions, or a **Jumper**, which goes on at a node of another board, or of the same one.
 - Double-click an element, or select it and press Enter, to write its text, then choose **Save the text**. The **Inspector**, which **I** opens, sets the node's **Title**, an element's **Kind**, **Dialogue** or **Narration**, and a line of dialogue's **Speaker**, a component of the project; tick **The flow ends here** on an element that the story ends at, and choose **Save the node**.
 - Drag the handle on the right edge of a selected element onto another node to connect them, or onto an empty place, and choose the kind of node to create there and connect it. With the keyboard, **C** opens the Inspector's **Connect to**, where you choose the node, and **Connect** connects them.
 - The connections that leave an element are the player's choices. Select one and press Enter to open it in the Inspector: its **Label** is the text that the player picks, its **Condition** says when the choice is offered, as `coins >= 10`, and its **On traverse** script changes the state as the player takes it, as `coins -= 10`. Choose **Save the connection**.
