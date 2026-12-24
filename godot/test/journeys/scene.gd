@@ -75,7 +75,10 @@ static func _enable(place: PackedStringArray, column: String, plugin: String) ->
 		return "the project's settings have no tab %s" % place[2]
 	# The tab lists the plugins that it finds as the window gets the focus.
 	tabs[0].notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_IN)
-	var tree: Tree = tabs[0].find_children("*", "Tree", true, false)[0]
+	var trees := tabs[0].find_children("*", "Tree", true, false)
+	if trees.is_empty():
+		return "the tab %s lists no plugins" % place[2]
+	var tree: Tree = trees[0]
 	var columns := range(tree.columns).map(func(i): return tree.get_column_title(i))
 	if not column in columns:
 		return "the plugins have no column %s: %s" % [column, columns]
@@ -114,8 +117,11 @@ static func _add(type: String, button: String, name: String, parent: String) -> 
 	if dialog == null:
 		return "the editor opened no dialog that adds a node"
 	# The dialog's trees have fields of their own, hidden until one is edited.
-	var search: LineEdit = dialog.find_children("*", "LineEdit", true, false).filter(
-			func(field): return field.is_visible_in_tree())[0]
+	var fields: Array = dialog.find_children("*", "LineEdit", true, false).filter(
+			func(field): return field.is_visible_in_tree())
+	if fields.is_empty():
+		return "the dialog that adds a node has no search"
+	var search: LineEdit = fields[0]
 	search.text = type
 	search.text_changed.emit(type)
 	if not await _until(func(): return _found(dialog) == type):

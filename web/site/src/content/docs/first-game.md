@@ -35,8 +35,9 @@ The story has one board, with four lines:
 1. Choose **Boards**, and then **New board**. Enter `The Landing` as its name, choose **Create the board**, and open it from the list.
 2. Click an empty place of the board, which then takes the keys that you press. Press **E**, which adds an element, a line of the story, and then Enter, which opens its text. Type the text of *Mira waits*, and choose **Save the text**.
 3. Choose **Inspector**, above the board, which opens it. Enter the line's **Title**, choose its **Kind**, and choose Mira as its **Speaker**. Then choose **Save the node**.
-4. Add the three others in the same way, each with a click on an empty place of the board, and then **E**. They are narration, so they have no speaker. *The crossing* and *Home* end the story, so tick **The flow ends here** on both before you save them. The Inspector stays open, and shows whatever is selected. A new line may cover another: click one, which selects it, and drag it away by its card.
-5. Select *Under the pier*, and in the Inspector, under **Scripts**, enter `coins += 8` as **On enter**, and choose **Save the scripts**. The script runs as the player gets there, and gives them the coins of the purse.
+4. Add the three others in the same way, each with a click on an empty place of the board, and then **E**. They are narration, so they have no speaker. *The crossing* and *Home* end the story, so tick **The flow ends here** on both before you save them. The Inspector stays open, and shows whatever is selected.
+5. Each new line covers a part of the one before it. Choose **Tidy**, above the board, and then **Tidy the board**, which lays them out side by side, and then **Fit to content**, which shows them all.
+6. Click *Under the pier*, which selects it, and in the Inspector, under **Scripts**, enter `coins += 8` as **On enter**, and choose **Save the scripts**. The script runs as the player gets there, and gives them the coins of the purse.
 
 The lines are not connected yet. A connection from one line to another is a choice of the player's:
 
@@ -47,8 +48,8 @@ The lines are not connected yet. A connection from one line to another is a choi
 | Mira waits | Home | Walk home | | |
 | Under the pier | Mira waits | Go back to Mira | | |
 
-6. For each row, select the line that it is from, and press **C**. Choose the line that it goes to in **Connect to**, and choose **Connect**. Then select the connection, a click on its line, and press Enter. Enter its **Label**, and its **Condition** and its **On traverse** script where the table has them, and choose **Save the connection**.
-7. Select *Mira waits*, and in the Inspector, under **Entry**, choose **Make it the board's entry**, and then **Make it the project's entry**. The story now starts there, on the board and in the game.
+7. For each row, click the line that it is from, and press **C**. Choose the line that it goes to in **Connect to**, and choose **Connect**. The Inspector now lists the connection, last under **Connections**, with no label yet: choose **Edit** beside it. Enter its **Label**, and its **Condition** and its **On traverse** script where the table has them, and choose **Save the connection**.
+8. Click *Mira waits*, and in the Inspector, under **Entry**, choose **Make it the board's entry**, and then **Make it the project's entry**. The story now starts there, on the board and in the game.
 
 The condition is what gates the choice: *Pay Mira* is offered only to a player who has ten coins, and its script takes them.
 
@@ -66,25 +67,21 @@ A game plays a release, which never changes, rather than the draft that you go o
 2. Keep the **Version**, `0.1.0`, enter a **Changelog note**, such as `The first scene`, and choose **Publish**.
 3. Wait until the release is listed as **Ready**.
 
-Godot fetches the release with an API token, which stands in for your password:
-
-4. Choose your name, at the top of the page, which opens your **Account**, then **API tokens**, and then **Make a token**. Enter `Godot` as its **Name**, leave `snapshot:read` ticked, which reads releases and nothing else, and choose **Make the token**.
-5. **Copy** the token. It is shown only this once, and starts with `scp_`.
-
 ## Start a Godot project
 
 1. In Godot's Project Manager, create a new project, with any name, in an empty folder. The editor opens it.
-2. Download `storycreep-godot-<version>.zip` from the newest release named "Storycreep for Godot" on [GitHub](https://github.com/CyberCute-Studio/storycreep/releases), and unpack it. Copy the `addons` folder that it holds into your project's folder, beside `project.godot`, and go back to the editor, which finds it. [The Godot addon](/docs/godot#installing) has the other ways to install it.
+2. Download `storycreep-godot-<version>.zip` from the newest release named "Storycreep for Godot" on [GitHub](https://github.com/CyberCute-Studio/storycreep/releases), and unpack it. It holds a folder of the same name, with an `addons` folder in it: copy the `addons` folder into your project's folder, beside `project.godot`, and go back to the editor, which finds it. [The Godot addon](/docs/godot#installing) has the other ways to install it.
 3. Open **Project → Project Settings → Plugins**, and tick the box of Storycreep, under **Enabled**. A **Storycreep** panel joins the others at the bottom of the editor.
 
 ## Pull the release
 
 1. In your browser, choose **Storycreep**, at the top of the page, which leads to your **Projects**, and open *The Night Ferry*. Copy the page's address, such as `http://localhost:7777/app/projects/prj_…`.
 2. In Godot, open the **Storycreep** panel, on its **Connection** tab. Paste the address as the **Instance URL**, and choose **Save to connection.json**. The address names the project too.
-3. Paste the token in the field below, and choose **Save for this project**. It stays in your editor's settings, and never goes into the game's files.
-4. Choose **Test connection**. It says that you are connected to the project The Night Ferry, or what is wrong.
-5. On the **Releases** tab, choose **Refresh**, select `0.1.0`, and choose **Review changes**. The **Changes** tab lists what the release brings, which for the first one is everything.
-6. Choose **Apply…**, and then **Apply release 0.1.0**. The story is now in the game, in `res://storycreep/`.
+3. Godot fetches the release with an API token, which stands in for your password. In your browser, choose your name, at the top of the page, which opens your **Account**, and then **API tokens**. If you are a member of more than one workspace, choose the project's as the **Workspace**. Choose **Make a token**, enter `Godot` as its **Name**, leave `snapshot:read` ticked, which reads releases and nothing else, and choose **Make the token**.
+4. **Copy** the token, which starts with `scp_`. It is shown only this once, so paste it in Godot, in the field below **Save to connection.json**, before you choose **Done** in the browser.
+5. In Godot, choose **Save for this project**. The token stays in your editor's settings, and never goes into the game's files. Then choose **Test connection**. It says that you are connected to the project The Night Ferry, or what is wrong.
+6. On the **Releases** tab, choose **Refresh**, select `0.1.0`, and choose **Review changes**. The **Changes** tab lists what the release brings, which for the first one is everything.
+7. Choose **Apply…**, and then **Apply release 0.1.0**. The story is now in the game, in `res://storycreep/`.
 
 ## Build the scene
 
@@ -152,7 +149,7 @@ The game shows Mira's line, and the same two choices as play mode did. Find the 
 
 Writers go on writing while the game stays at the release that it has, until you pull the next one.
 
-1. In your browser, open *The Landing* from **Boards**, select *Home*, and press Enter. Add a sentence to the end of its text, `Behind you, a bell rings once.`, and choose **Save the text**.
+1. In your browser, choose **Storycreep**, at the top of the page, and open *The Night Ferry*. Open *The Landing* from **Boards**, click *Home*, and press Enter. Add a sentence to the end of its text, `Behind you, a bell rings once.`, and choose **Save the text**.
 2. On **Releases**, choose **Publish** again. Keep the **Version** that it proposes, enter a **Changelog note**, and choose **Publish**.
 3. In Godot, on the **Releases** tab of the **Storycreep** panel, choose **Refresh**, select the new release, and choose **Review changes**. The **Changes** tab lists one change, on *The Landing*: open that row, and select *Home*, to see the words that were added.
 4. Choose **Apply…**, confirm it, and run the game again. Walk home, and the bell rings.

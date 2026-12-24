@@ -30,11 +30,13 @@ test("a clean host reaches a running Godot scene, and follows a change of its st
   page,
   context,
 }) => {
-  // CI sets it, and fails without it.
+  // CI sets it, and fails without it, before the browser's part of the page
+  // rather than after it.
   test.skip(
     godot === undefined && process.env.CI === undefined,
     "STORYCREEP_E2E_GODOT names no Godot editor",
   );
+  expect(godot, "STORYCREEP_E2E_GODOT names CI's Godot editor").toBeDefined();
   // The first start of the instance, which may pull its images, and the runs
   // of Godot, each of 3 minutes at the most (e2e/godot.ts).
   test.setTimeout(35 * 60_000);
@@ -49,11 +51,11 @@ test("a clean host reaches a running Godot scene, and follows a change of its st
   await makeProject(guide("Make the project"), page);
   await writeScene(guide("Write the scene"), page);
   await play(guide("Play it"), page);
-  const token = await publish(guide("Publish it"), page);
+  await publish(guide("Publish it"), page);
 
   const game = await newProject("Night ferry");
   try {
-    await buildScene(guide, page, game, token);
+    await buildScene(guide, page, game);
     await runGame(guide("Run the game"), game);
     await changeStory(guide("Change the story"), page, game);
   } finally {
@@ -111,19 +113,25 @@ async function writeScene(docs: Section, page: Page): Promise<void> {
     await page.keyboard.press(docs.says("E"));
     await expect(canvas).toHaveAttribute("data-nodes", String(i + 1));
     await app.write(page, docs, canvas, line.Text);
-    if (i === 0) {
-      // It stays open for the others.
-      await pressButton(page, docs.says("Inspector"));
-    }
-    await app.describe(page, docs, canvas, line.Title, line.Kind, {
+    // The first opens the Inspector, which stays open for the others.
+    await app.describe(page, docs, line.Title, line.Kind, {
       speaker: line.Kind === "Dialogue" ? "Mira" : undefined,
       ends: ["The crossing", "Home"].includes(line.Title),
     });
   }
   expect(docs.tells("*The crossing* and *Home* end the story")).toBe(true);
 
+  // Each beside the others, and all of them in view, so that a click on any
+  // card, and on none that covers it, selects it.
+  await pressButton(page, docs.says("Tidy"));
+  await page
+    .getByRole("menuitem", { name: docs.says("Tidy the board"), exact: true })
+    .click();
+  await expect(page.getByText(/^Tidied \d+ nodes\./)).toBeVisible();
+  await pressButton(page, docs.says("Fit to content"));
+
   // The script of the purse.
-  await app.select(page, canvas, "Under the pier");
+  await app.clickCard(page, canvas, "Under the pier");
   const scripts = page.getByRole("region", {
     name: docs.says("Scripts"),
     exact: true,
@@ -138,17 +146,23 @@ async function writeScene(docs: Section, page: Page): Promise<void> {
     pressButton(scripts, docs.says("Save the scripts")),
   );
 
-  // The choices, row by row, each connected, and then opened and filled in.
+  // The choices, row by row, each connected, and then opened from the list of
+  // the Inspector, which still shows the line that it is from, and filled in.
   const kinds = new Map(lines.map((line) => [line.Title, line.Kind]));
   for (const row of docs.table("From")) {
-    await app.connect(
-      page,
-      docs,
-      canvas,
-      row.From,
-      `${row.To} (${kinds.get(row.To)})`,
+    await app.clickCard(page, canvas, row.From);
+    await app.connect(page, docs, canvas, `${row.To} (${kinds.get(row.To)})`);
+    expect(docs.says("Connections")).toBe(en["inspector.choices"]);
+    const added = page
+      .getByRole("region", { name: row.From, exact: true })
+      .getByRole("list", { name: en["inspector.element_choices"], exact: true })
+      .getByRole("listitem")
+      .last();
+    await expect(added).toContainText(
+      `${en["inspector.choice_unlabelled"]} → ${row.To}`,
     );
-    await app.choose(page, docs, canvas, row.From, row.To, {
+    await added.getByText(docs.says("Edit"), { exact: true }).click();
+    await app.choose(page, docs, {
       label: row.Label,
       condition: row.Condition || undefined,
       script: row["On traverse"] || undefined,
@@ -156,7 +170,7 @@ async function writeScene(docs: Section, page: Page): Promise<void> {
   }
 
   // The entry of the board, and of the project.
-  await app.select(page, canvas, "Mira waits");
+  await app.clickCard(page, canvas, "Mira waits");
   const entry = page.getByRole("region", {
     name: docs.says("Entry"),
     exact: true,
@@ -203,8 +217,8 @@ async function play(docs: Section, page: Page): Promise<void> {
   expect(docs.left()).toEqual([]);
 }
 
-/** "Publish it": the first release, and a token that reads it, which it returns. */
-async function publish(docs: Section, page: Page): Promise<string> {
+/** "Publish it": the first release. */
+async function publish(docs: Section, page: Page): Promise<void> {
   await goTo(page, docs, "Releases");
   // Where the draft has errors, which it does not here.
   expect(docs.says("Open the project's validation")).toBe(
@@ -219,8 +233,12 @@ async function publish(docs: Section, page: Page): Promise<string> {
     docs.gives("The first scene"),
     (dialog) => expect(dialog.getByText("0 errors, 0 warnings")).toBeVisible(),
   );
+  expect(docs.left()).toEqual([]);
+}
 
-  expect(docs.tells("Choose your name, at the top of the page")).toBe(true);
+/** Makes the token that reads the release, as "Pull the release" says, and returns what its button copies. */
+async function makeToken(docs: Section, page: Page): Promise<string> {
+  expect(docs.tells("choose your name, at the top of the page")).toBe(true);
   await page
     .getByRole("banner")
     .getByRole("link", { name: "Nora Reader" })
@@ -229,6 +247,8 @@ async function publish(docs: Section, page: Page): Promise<string> {
     page.getByRole("navigation", { name: docs.says("Account"), exact: true }),
   ).toBeVisible();
   await goTo(page, docs, "API tokens");
+  // For a member of more than one, which the reader here is not.
+  expect(docs.says("Workspace")).toBe(en["tokens.workspace"]);
   await pressButton(page, docs.says("Make a token"));
   const dialog = page.getByRole("dialog");
   await dialog
@@ -244,9 +264,22 @@ async function publish(docs: Section, page: Page): Promise<string> {
   await expect(dialog.getByText(en["tokens.copied"])).toBeVisible();
   const token = await page.evaluate(() => navigator.clipboard.readText());
   expect(token.startsWith(docs.gives("scp_"))).toBe(true);
-  await pressButton(dialog, en["tokens.done"]);
-  expect(docs.left()).toEqual([]);
+  await pressButton(dialog, docs.says("Done"));
   return token;
+}
+
+/** Goes to the project from whatever page of the app the reader is on. */
+async function openProject(docs: Section, page: Page): Promise<void> {
+  expect(docs.tells(`open *${project}*`)).toBe(true);
+  await page
+    .getByRole("banner")
+    .getByRole("link", { name: docs.says("Storycreep"), exact: true })
+    .click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    en["projects.title"],
+  );
+  await page.getByRole("link", { name: project, exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(project);
 }
 
 /** "Start a Godot project", "Pull the release", and "Build the scene", in one session of the editor, as the reader has it open throughout. */
@@ -254,7 +287,6 @@ async function buildScene(
   guide: (title: string) => Section,
   page: Page,
   game: Game,
-  token: string,
 ): Promise<void> {
   const steps: Step[] = [];
   /** Adds step, and returns its place among what the editor showed. */
@@ -270,15 +302,8 @@ async function buildScene(
   expect(start.left()).toEqual([]);
 
   const pull = guide("Pull the release");
-  await page
-    .getByRole("banner")
-    .getByRole("link", { name: pull.says("Storycreep"), exact: true })
-    .click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    pull.says("Projects"),
-  );
-  await page.getByRole("link", { name: project, exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(project);
+  pull.says("Projects");
+  await openProject(pull, page);
   const address = page.url();
   expect(address).toMatch(/^http:\/\/localhost:7777\/app\/projects\/prj_/);
   expect(pull.gives("http://localhost:7777/app/projects/prj_…")).toBeTruthy();
@@ -286,8 +311,10 @@ async function buildScene(
   at("tab", pull.says("Connection"));
   at("fill", pull.says("Instance URL"), address);
   at("press", pull.says("Save to connection.json"));
-  expect(pull.tells("Paste the token in the field below")).toBe(true);
-  at("fill", "Paste an API token", token);
+  expect(
+    pull.tells("in the field below **Save to connection.json**, before you"),
+  ).toBe(true);
+  at("fill", "Paste an API token", await makeToken(pull, page));
   at("press", pull.says("Save for this project"));
   const tested = at("press", pull.says("Test connection"));
   at("tab", pull.says("Releases"));
@@ -366,6 +393,7 @@ async function changeStory(
   page: Page,
   game: Game,
 ): Promise<void> {
+  await openProject(docs, page);
   await goTo(page, docs, "Boards");
   const canvas = await app.openBoard(page, board);
   await app.select(page, canvas, "Home");
@@ -376,7 +404,6 @@ async function changeStory(
     expect(dialog.getByText("0 errors, 0 warnings")).toBeVisible(),
   );
 
-  docs.says("Storycreep");
   docs.says("Changes");
   const shown = await game.develop([
     ["open"],

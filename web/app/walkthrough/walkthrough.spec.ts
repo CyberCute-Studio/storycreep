@@ -223,7 +223,16 @@ async function write(docs: Section, page: Page): Promise<void> {
   for (const kind of ["Dialogue", "Narration"]) {
     docs.says(kind);
   }
-  await app.describe(page, docs, canvas, "Ferryman", "Dialogue", {
+  // The new element is in the middle of the board, where a click on its card
+  // has the board take the keys again, which the save of its text ended.
+  expect(docs.tells("or **I** once you have clicked the node")).toBe(true);
+  await canvas.click();
+  await expect(canvas).toHaveAttribute("data-selected", "1");
+  await page.keyboard.press(docs.says("I"));
+  await expect(
+    page.getByRole("button", { name: docs.says("Inspector"), exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await app.describe(page, docs, "Ferryman", "Dialogue", {
     speaker: "Mira",
   });
 
@@ -248,9 +257,7 @@ async function write(docs: Section, page: Page): Promise<void> {
   };
   await next(60, -120, 2);
   await app.write(page, docs, canvas, "The boat noses out into the fog.");
-  await app.describe(page, docs, canvas, "Crossing", "Narration", {
-    ends: true,
-  });
+  await app.describe(page, docs, "Crossing", "Narration", { ends: true });
 
   // The first again, as a click on its card selects it, and by C a second
   // way on, to an element that E added.
@@ -258,8 +265,9 @@ async function write(docs: Section, page: Page): Promise<void> {
   await page.keyboard.press("E");
   await expect(canvas).toHaveAttribute("data-nodes", "3");
   await app.write(page, docs, canvas, "You watch the lamps go by.");
-  await app.describe(page, docs, canvas, "Ashore", "Narration", { ends: true });
-  await app.connect(page, docs, canvas, "Ferryman", "Ashore (Narration)");
+  await app.describe(page, docs, "Ashore", "Narration", { ends: true });
+  await app.select(page, canvas, "Ferryman");
+  await app.connect(page, docs, canvas, "Ashore (Narration)");
   await expect(canvas).toHaveAttribute("data-connections", "2");
 
   // The choices, each opened from its connection: their labels, and what the
@@ -270,17 +278,20 @@ async function write(docs: Section, page: Page): Promise<void> {
   for (const source of ["coins >= 10", "coins -= 10"]) {
     expect(docs.runs(source)).toBe(source);
   }
-  await app.choose(page, docs, canvas, "Ferryman", "Crossing", {
+  await app.openConnection(page, canvas, "Ferryman", "Crossing");
+  await app.choose(page, docs, {
     label: "Pay the ferryman",
     condition: "coins >= 10 and not ferry_paid",
     script: "coins -= 10\nferry_paid = true",
   });
-  await app.choose(page, docs, canvas, "Ferryman", "Ashore", {
-    label: "Stay ashore",
-  });
+  await app.openConnection(page, canvas, "Ferryman", "Ashore");
+  await app.choose(page, docs, { label: "Stay ashore" });
 
   // The shortcuts, the commands, and the screenplay.
-  await canvas.focus();
+  expect(docs.tells("Click an empty place of a board and press **?**")).toBe(
+    true,
+  );
+  await app.clickBoard(canvas);
   await page.keyboard.press(docs.says("?"));
   const shortcuts = page.getByRole("dialog", { name: en["shortcuts.title"] });
   await expect(shortcuts).toBeVisible();
@@ -322,7 +333,7 @@ async function write(docs: Section, page: Page): Promise<void> {
   await expect(first).toHaveAccessibleName(
     new RegExp(`^Ferryman, ${docs.says("Board entry")} · Dialogue`),
   );
-  await app.inspect(page, docs, canvas);
+  await app.inspect(page, docs);
   await expect(
     page
       .getByRole("region", { name: docs.says("Entry"), exact: true })

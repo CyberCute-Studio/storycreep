@@ -4,7 +4,7 @@
 // gives the controls (guide.ts).
 
 import type { Locator, Page } from "@playwright/test";
-import { canvasOf, drawn, settled } from "../e2e/boards.ts";
+import { canvasOf, drawn, pointOf, settled } from "../e2e/boards.ts";
 import { en, expect, message } from "../e2e/fixtures.ts";
 import type { Section } from "./guide.ts";
 
@@ -24,8 +24,14 @@ export async function goTo(
 ): Promise<void> {
   await page.getByRole("link", { name: docs.says(name), exact: true }).click();
   // The page's own heading, but that of the boards, whose page is headed by
-  // the project's name.
-  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  // the project's name, and has them under it.
+  await expect(
+    page.getByRole("heading", {
+      name,
+      exact: true,
+      level: name === "Boards" ? 2 : 1,
+    }),
+  ).toBeVisible();
 }
 
 /** Opens the dialog of the button opens, has fill fill it in, and sends it by the button sends, both of which docs names. */
@@ -84,6 +90,31 @@ export async function select(
 }
 
 /**
+ * Selects the node of canvas titled title by a click on its card, whose place
+ * the Inspector, which is open, says of the node: near the card's lower left
+ * corner, where no other card may cover it.
+ */
+export async function clickCard(
+  page: Page,
+  canvas: Locator,
+  title: string,
+): Promise<void> {
+  await select(page, canvas, title);
+  const panel = page.getByRole("region", { name: title, exact: true });
+  const place = async (name: string) =>
+    Number(await panel.getByLabel(name, { exact: true }).inputValue());
+  const card = await pointOf(canvas, {
+    x: (await place(en["inspector.x"])) + 24,
+    y: (await place(en["inspector.y"])) + 108,
+  });
+  await clickBoard(canvas);
+  await page.mouse.click(card.x, card.y);
+  await expect(panel).toBeVisible();
+  await expect(canvas).toHaveAttribute("data-selected", "1");
+  await expect(canvas).toBeFocused();
+}
+
+/**
  * Clicks an empty place of canvas, as a reader does before a key that acts
  * on the board: the canvas takes the focus, without which it takes no key,
  * and nothing is selected any more. The place is the canvas's corner, which
@@ -120,33 +151,27 @@ export async function write(
   await expect(editor).toBeHidden();
 }
 
-/** Opens the Inspector, by its key, unless it is open. */
-export async function inspect(
-  page: Page,
-  docs: Section,
-  canvas: Locator,
-): Promise<void> {
+/** Opens the Inspector, by its button above the board, unless it is open. */
+export async function inspect(page: Page, docs: Section): Promise<void> {
   const toggle = page.getByRole("button", {
     name: docs.says("Inspector"),
     exact: true,
   });
   if ((await toggle.getAttribute("aria-pressed")) !== "true") {
-    await canvas.focus();
-    await page.keyboard.press(docs.says("I"));
+    await toggle.click();
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
   }
 }
 
-/** Gives the selected element of canvas, a new one, its title, its kind, its speaker, if any, and its end of the flow, in the Inspector. */
+/** Gives the selected element of the board, a new one, its title, its kind, its speaker, if any, and its end of the flow, in the Inspector. */
 export async function describe(
   page: Page,
   docs: Section,
-  canvas: Locator,
   title: string,
   kind: string,
   { speaker, ends = false }: { speaker?: string; ends?: boolean } = {},
 ): Promise<void> {
-  await inspect(page, docs, canvas);
+  await inspect(page, docs);
   // The fields in one save: the form is shown anew once a save is answered,
   // without what was changed in it since.
   const panel = page.getByRole("region", { name: "Untitled", exact: true });
@@ -170,16 +195,14 @@ export async function describe(
   ).toBeVisible();
 }
 
-/** Connects the element of canvas titled from to the node that Connect to lists as to, by the key C. */
+/** Connects the selected element of canvas to the node that Connect to lists as to, by the key C. */
 export async function connect(
   page: Page,
   docs: Section,
   canvas: Locator,
-  from: string,
   to: string,
 ): Promise<void> {
   const connections = Number(await canvas.getAttribute("data-connections"));
-  await select(page, canvas, from);
   await page.keyboard.press(docs.says("C"));
   const field = page.getByLabel(docs.says("Connect to"), { exact: true });
   await expect(field).toBeFocused();
@@ -198,14 +221,12 @@ export interface Choice {
   script?: string;
 }
 
-/** Makes the connection of canvas from the element titled from to the node titled to the player's choice, which Enter opens in the Inspector. */
-export async function choose(
+/** Opens the connection of canvas from the element titled from to the node titled to in the Inspector, by the key Enter, as a click on its line selects it. */
+export async function openConnection(
   page: Page,
-  docs: Section,
   canvas: Locator,
   from: string,
   to: string,
-  { label, condition, script }: Choice,
 ): Promise<void> {
   // The canvas's tree lists the connections under the element that they
   // leave, once it is expanded.
@@ -213,7 +234,7 @@ export async function choose(
   if ((await node.getAttribute("aria-expanded")) !== "true") {
     await node.press("ArrowRight");
   }
-  await page
+  await node
     .getByRole("treeitem", {
       name: message("canvas.tree.connection", { target: to }),
       exact: true,
@@ -222,13 +243,28 @@ export async function choose(
     .press("Space");
   await canvas.focus();
   await page.keyboard.press("Enter");
-  const panel = page.getByRole("region", {
+  // The Inspector is open already, and shows what is selected, so that the
+  // focus alone, which it takes as it opens, tells what the key did.
+  await expect(
+    connectionPanel(page).getByRole("heading", { level: 2 }),
+  ).toBeFocused();
+}
+
+/** Returns the Inspector of a connection. */
+function connectionPanel(page: Page): Locator {
+  return page.getByRole("region", {
     name: en["inspector.connection"],
     exact: true,
   });
-  // The Inspector is open already, and shows what is selected, so that the
-  // focus alone, which it takes as it opens, tells what the key did.
-  await expect(panel.getByRole("heading", { level: 2 })).toBeFocused();
+}
+
+/** Makes the connection that the Inspector shows the player's choice. */
+export async function choose(
+  page: Page,
+  docs: Section,
+  { label, condition, script }: Choice,
+): Promise<void> {
+  const panel = connectionPanel(page);
   for (const [name, value] of [
     ["Label", label],
     ["Condition", condition],

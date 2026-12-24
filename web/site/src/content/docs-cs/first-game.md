@@ -5,7 +5,7 @@ description: Tutoriál od úplného začátku až k běžící scéně v Godotu.
 
 Tento tutoriál vás provede od úplného začátku až k malé hře, která běží v Godotu. Ve Storycreep napíšete krátký příběh o převozu, který stojí víc mincí, než kolik má hráč, publikujete ho, stáhnete do nového projektu v Godotu a sestavíte scénu, která ukazuje jeho repliky a nabízí volby. Nakonec příběh změníte a hra se změní s ním. Tutoriál uvádí každý krok a nečeká, že znáte Storycreep nebo Godot.
 
-Chcete-li se nejdřív rozhlédnout, aniž byste cokoli instalovali, otevřete [ukázku](/docs/getting-started#vyzkoušení-ukázky), která nepotřebuje účet. Ovládací prvky nástroje a doplňku uvádí tato stránka tak, jak je ukazují česky, a ovládací prvky Godotu samotného anglicky.
+Chcete-li se nejdřív rozhlédnout, aniž byste cokoli instalovali, otevřete [ukázku](/docs/getting-started#vyzkoušení-ukázky), která nepotřebuje účet. Ovládací prvky nástroje a doplňku uvádí tato stránka česky a ovládací prvky Godotu samotného anglicky. Doplněk ale mluví jazykem editoru Godot: v anglickém editoru mají jeho ovládací prvky názvy, které uvádí anglická verze této stránky, a v českém editoru jsou česky i ovládací prvky Godotu.
 
 ## Co potřebujete
 
@@ -33,8 +33,9 @@ Příběh má jednu tabuli se čtyřmi replikami:
 1. Zvolte **Tabule** a pak **Nová tabule**. Jako název zadejte `Přístaviště`, zvolte **Vytvořit tabuli** a otevřete ji ze seznamu.
 2. Klikněte na prázdné místo tabule, která pak přijímá klávesy, které stisknete. Stiskněte **E**, které přidá prvek, tedy repliku příběhu, a pak Enter, který otevře jeho text. Napište text uzlu *Mira čeká* a zvolte **Uložit text**.
 3. Nad tabulí zvolte **Inspektor**, čímž ho otevřete. Zadejte **Název** repliky, zvolte její **Druh** a jako **Mluvčí** zvolte Miru. Pak zvolte **Uložit uzel**.
-4. Stejně přidejte tři zbývající, každou kliknutím na prázdné místo tabule a pak klávesou **E**. Jsou to vyprávění, takže mluvčího nemají. *Plavba* a *Domů* příběh ukončují, proto u obou před uložením zaškrtněte **Tok tady končí**. Inspektor zůstává otevřený a ukazuje, co je právě vybrané. Nová replika může zakrýt jinou: na jednu z nich klikněte, čímž ji vyberete, a odtáhněte ji za její kartu.
-5. Vyberte *Pod molem*, v inspektoru v části **Skripty** zadejte do pole **Při vstupu** `coins += 8` a zvolte **Uložit skripty**. Skript se spustí, když tam hráč dojde, a dá mu mince z měšce.
+4. Stejně přidejte tři zbývající, každou kliknutím na prázdné místo tabule a pak klávesou **E**. Jsou to vyprávění, takže mluvčího nemají. *Plavba* a *Domů* příběh ukončují, proto u obou před uložením zaškrtněte **Tok tady končí**. Inspektor zůstává otevřený a ukazuje, co je právě vybrané.
+5. Každá nová replika zakrývá část té předchozí. Nad tabulí zvolte **Uspořádat** a pak **Uspořádat tabuli**, což je rozmístí vedle sebe, a nakonec **Zobrazit vše**, což je ukáže všechny.
+6. Klikněte na *Pod molem*, čímž repliku vyberete, a v inspektoru v části **Skripty** zadejte do pole **Při vstupu** `coins += 8` a zvolte **Uložit skripty**. Skript se spustí, když tam hráč dojde, a dá mu mince z měšce.
 
 Repliky zatím nejsou spojené. Spojení z jedné repliky do druhé je volba hráče:
 
@@ -45,8 +46,8 @@ Repliky zatím nejsou spojené. Spojení z jedné repliky do druhé je volba hr�
 | Mira čeká | Domů | Jít domů | | |
 | Pod molem | Mira čeká | Vrátit se k Miře | | |
 
-6. Pro každý řádek vyberte repliku, ze které spojení vede, a stiskněte **C**. V poli **Spojit s** zvolte repliku, do které vede, a zvolte **Spojit**. Pak spojení vyberte kliknutím na jeho čáru a stiskněte Enter. Vyplňte pole **Popisek**, a kde je tabulka má, i pole **Podmínka** a **Při průchodu**, a zvolte **Uložit spojení**.
-7. Vyberte *Mira čeká* a v inspektoru v části **Vstup** zvolte **Nastavit jako vstup tabule** a pak **Nastavit jako vstup projektu**. Příběh teď začíná tady, na tabuli i ve hře.
+7. Pro každý řádek klikněte na repliku, ze které spojení vede, a stiskněte **C**. V poli **Spojit s** zvolte repliku, do které vede, a zvolte **Spojit**. Inspektor teď spojení uvádí jako poslední v části **Spojení**, zatím bez popisku: zvolte vedle něj **Upravit**. Vyplňte pole **Popisek**, a kde je tabulka má, i pole **Podmínka** a **Při průchodu**, a zvolte **Uložit spojení**.
+8. Klikněte na *Mira čeká* a v inspektoru v části **Vstup** zvolte **Nastavit jako vstup tabule** a pak **Nastavit jako vstup projektu**. Příběh teď začíná tady, na tabuli i ve hře.
 
 Volbu podmiňuje právě podmínka: *Zaplatit Miře* se nabídne jen hráči, který má deset mincí, a její skript mu je vezme.
 
@@ -64,25 +65,21 @@ Hra hraje vydání, které se nikdy nemění, ne koncept, který píšete dál.
 2. V poli **Verze** ponechte `0.1.0`, do pole **Poznámka k vydání** napište například `První scéna` a zvolte **Publikovat**.
 3. Počkejte, až bude vydání uvedeno jako **Připraveno**.
 
-Godot vydání stahuje s tokenem API, který zastupuje vaše heslo:
-
-4. Zvolte v záhlaví stránky své jméno, které otevře váš **Účet**, pak **Tokeny API** a **Vytvořit token**. Jako **Název** zadejte `Godot`, ponechte zaškrtnuté `snapshot:read`, které čte vydání a nic jiného, a zvolte **Vytvořit token**.
-5. Token zkopírujte tlačítkem **Kopírovat**. Zobrazí se jen tentokrát a začíná `scp_`.
-
 ## Založení projektu v Godotu
 
 1. Ve správci projektů Godotu (<span lang="en">Project Manager</span>) vytvořte nový projekt s libovolným názvem v prázdné složce. Otevře se v editoru.
-2. Stáhněte `storycreep-godot-<verze>.zip` z nejnovějšího vydání s názvem „<span lang="en">Storycreep for Godot</span>“ na [GitHubu](https://github.com/CyberCute-Studio/storycreep/releases) a rozbalte ho. Složku `addons`, kterou obsahuje, zkopírujte do složky svého projektu vedle `project.godot` a vraťte se do editoru, který ji najde. Další způsoby instalace popisuje [<span lang="en">The Godot addon</span>](/docs/godot#installing).
+2. Stáhněte `storycreep-godot-<verze>.zip` z nejnovějšího vydání s názvem „<span lang="en">Storycreep for Godot</span>“ na [GitHubu](https://github.com/CyberCute-Studio/storycreep/releases) a rozbalte ho. Obsahuje složku stejného názvu a v ní složku `addons`: tu zkopírujte do složky svého projektu vedle `project.godot` a vraťte se do editoru, který ji najde. Další způsoby instalace popisuje [<span lang="en">The Godot addon</span>](/docs/godot#installing).
 3. Otevřete **<span lang="en">Project → Project Settings → Plugins</span>** a ve sloupci **<span lang="en">Enabled</span>** zaškrtněte políčko doplňku Storycreep. K panelům v dolní části editoru přibude panel **Storycreep**.
 
 ## Stažení vydání
 
 1. V prohlížeči zvolte v záhlaví stránky **Storycreep**, což vede na vaše **Projekty**, a otevřete *Noční přívoz*. Zkopírujte adresu stránky, například `http://localhost:7777/app/projects/prj_…`.
 2. V Godotu otevřete panel **Storycreep** na jeho kartě **Připojení**. Adresu vložte jako **URL instance** a zvolte **Uložit do connection.json**. Adresa určuje i projekt.
-3. Do pole pod tím vložte token a zvolte **Uložit pro tento projekt**. Zůstane v nastavení vašeho editoru a do souborů hry se nikdy nedostane.
-4. Zvolte **Otestovat připojení**. Panel řekne, že jste připojeni k projektu Noční přívoz, nebo co je špatně.
-5. Na kartě **Vydání** zvolte **Obnovit**, vyberte `0.1.0` a zvolte **Prohlédnout změny**. Karta **Změny** vypíše, co vydání přináší, což je u prvního všechno.
-6. Zvolte **Použít…** a pak **Použít vydání 0.1.0**. Příběh je teď ve hře, v `res://storycreep/`.
+3. Godot vydání stahuje s tokenem API, který zastupuje vaše heslo. V prohlížeči zvolte v záhlaví stránky své jméno, které otevře váš **Účet**, a pak **Tokeny API**. Jste-li členem více pracovních prostorů, zvolte jako **Pracovní prostor** ten, ve kterém je projekt. Zvolte **Vytvořit token**, jako **Název** zadejte `Godot`, ponechte zaškrtnuté `snapshot:read`, které čte vydání a nic jiného, a zvolte **Vytvořit token**.
+4. Token, který začíná `scp_`, zkopírujte tlačítkem **Kopírovat**. Zobrazí se jen tentokrát, proto ho v Godotu vložte do pole pod tlačítkem **Uložit do connection.json** dřív, než v prohlížeči zvolíte **Hotovo**.
+5. V Godotu zvolte **Uložit pro tento projekt**. Token zůstane v nastavení vašeho editoru a do souborů hry se nikdy nedostane. Pak zvolte **Otestovat připojení**. Panel řekne, že jste připojeni k projektu Noční přívoz, nebo co je špatně.
+6. Na kartě **Vydání** zvolte **Obnovit**, vyberte `0.1.0` a zvolte **Prohlédnout změny**. Karta **Změny** vypíše, co vydání přináší, což je u prvního všechno.
+7. Zvolte **Použít…** a pak **Použít vydání 0.1.0**. Příběh je teď ve hře, v `res://storycreep/`.
 
 ## Sestavení scény
 
@@ -150,7 +147,7 @@ Hra ukáže Miřinu repliku a tytéž dvě volby jako režim hraní. Najděte m�
 
 Autoři píšou dál, zatímco hra zůstává u vydání, které má, dokud nestáhnete další.
 
-1. V prohlížeči otevřete z části **Tabule** tabuli *Přístaviště*, vyberte *Domů* a stiskněte Enter. Na konec textu přidejte větu `Za vámi jednou zazvoní zvon.` a zvolte **Uložit text**.
+1. V prohlížeči zvolte v záhlaví stránky **Storycreep** a otevřete *Noční přívoz*. Z části **Tabule** otevřete *Přístaviště*, klikněte na *Domů* a stiskněte Enter. Na konec textu přidejte větu `Za vámi jednou zazvoní zvon.` a zvolte **Uložit text**.
 2. V části **Vydání** zvolte znovu **Publikovat**. Ponechte navrženou hodnotu pole **Verze**, vyplňte pole **Poznámka k vydání** a zvolte **Publikovat**.
 3. V Godotu na kartě **Vydání** panelu **Storycreep** zvolte **Obnovit**, vyberte nové vydání a zvolte **Prohlédnout změny**. Karta **Změny** vypíše jednu změnu, na tabuli *Přístaviště*: otevřete její řádek a vyberte *Domů*, a uvidíte, co v textu přibylo.
 4. Zvolte **Použít…**, potvrďte to a hru znovu spusťte. Jděte domů a zvon zazvoní.
