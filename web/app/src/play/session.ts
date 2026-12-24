@@ -16,7 +16,13 @@
 // snapshot's values (FR-PLAY-04, plan note N79). Play starts at a saved play
 // state too, which it loads as the start's step, with what loading it could
 // not keep, as the draft changed since it was saved (FR-PLAY-05, N80), and
-// gives what the flow holds as a state to save.
+// gives what the flow holds as a state to save. No game runs in play mode to
+// answer the calls of the project's host functions, so the session does, each
+// with the function's stub (FR-EXPR-05 AC2, plan note N150): a value of its
+// type, its zero value until the author sets another in the inspector, which
+// the session keeps from start to start, as the expressions of a start's own
+// node call a function before the author could set it, and which a saved play
+// state keeps with it, and brings back as it loads.
 
 import {
   type Node as ExprNode,
@@ -36,13 +42,14 @@ import type {
 } from "@storycreep/shared/flow";
 import type { SaveState } from "@storycreep/shared/save-state";
 import { createStore, type StoreApi } from "zustand/vanilla";
-import { boardPart, type Doc, expressionFields } from "../document/doc";
+import { type Doc, expressionFields } from "../document/doc";
 import { equal } from "../document/reconcile";
-import { inTurns, type ProjectDocument } from "../document/store";
-import { unreadBoard, unreadComponent } from "../document/whole";
+import type { ProjectDocument } from "../document/store";
+import { readWhole, unreadBoard } from "../document/whole";
 import type { FailedPart } from "./explain";
 import type { ExpressionOwner, ProjectedValue, Projection } from "./projection";
 import type { LoadReport, SavedNames } from "./saved";
+import { type SavedStubs, savedStubs } from "./stubs";
 
 // What play runs a draft with, the projection, the shared flow's loader,
 // and its runtime, with the JSON Schemas that the loader checks a snapshot
@@ -83,6 +90,8 @@ export interface SavedStart {
   readonly state: SaveState;
   /** The names of its values, as play named them as it saved it. */
   readonly names: SavedNames;
+  /** The stubs that it was saved with, by the host functions' names. */
+  readonly stubs: SavedStubs;
 }
 
 /**
@@ -177,7 +186,11 @@ export interface PlayFlow {
   readonly board: string;
   readonly node: string;
   readonly phase: Phase | "";
-  /** The current node's text, its values resolved, as a game shows it. */
+  /**
+   * The current node's text, its values resolved, as a game shows it, which
+   * reads it at node_ready (§8.4.3), before the on-exit of a node that the
+   * flow ends at: with the values of shown.
+   */
   readonly text: string;
   /** The current element's speaker's name, or "" for none. */
   readonly speaker: string;
@@ -194,8 +207,17 @@ export interface PlayFlow {
   readonly traversed: ReadonlySet<string>;
   /** The runtime errors of every step, in order. */
   readonly errors: readonly PlayError[];
-  /** The value of each variable and runtime attribute, by its key (ProjectedValue's). */
+  /** The value of each variable and runtime attribute, and each host function's stub, by its key (ProjectedValue's). */
   readonly values: ReadonlyMap<string, Value>;
+  /**
+   * The values that the text shows, by their keys: values, but, of a node
+   * that the flow ended at, as they were once it was ready there, before the
+   * node's on-exit changed them, or, where a choice into a jumper without a
+   * target ended it, as they were before that choice, with those that the
+   * author set by hand since. Of a saved play state whose flow had ended,
+   * which holds the values from after the on-exit alone, they are values.
+   */
+  readonly shown: ReadonlyMap<string, Value>;
   /**
    * The keys of the values that the last step changed (FR-PLAY-02 AC2), of
    * the start's, those that differ from the snapshot's; an edit by hand
@@ -242,11 +264,19 @@ export interface PlayedProjection {
   readonly sources: ReadonlyMap<string, string>;
   /** Each condition's AST, as the compiler gave it, with where its parts are, by its entity's ID (Projection's). */
   readonly conditions: ReadonlyMap<string, ExprNode>;
-  /** The snapshot's variables and runtime attributes, which the inspector lists (Projection's), and each by its key. */
+  /** The snapshot's variables, runtime attributes, and host functions, which the inspector lists (Projection's), and each by its key. */
   readonly values: readonly ProjectedValue[];
   readonly valueByKey: ReadonlyMap<string, ProjectedValue>;
   /** The components' names, by their IDs, as the snapshot holds them. */
   readonly componentNames: ReadonlyMap<string, string>;
+}
+
+/** What the runtime told the session's observer within one call (PlaySession's observed). */
+interface Told {
+  /** The choices that it hid as it built the current node's, or undefined where it built none. */
+  readonly hidden?: readonly HiddenChoice[];
+  /** The values as the flow was ready at the node that it came to, by their keys, or undefined where it came to none. */
+  readonly ready?: ReadonlyMap<string, Value>;
 }
 
 /** What of a turn a board's page shows once (PlaySession's firstShown). */
@@ -301,9 +331,6 @@ export interface PlayView {
   readonly filter: string;
 }
 
-/** How many reads play makes at once as it starts, of boards and components, within the account's limit of reads. */
-export const parallelReads = 4;
-
 /** A project's play session, and what moves it. */
 export class PlaySession {
   readonly store: StoreApi<PlayState> = createStore<PlayState>(() => ({
@@ -325,13 +352,20 @@ export class PlaySession {
   // What runs the snapshot, once play has read it, which Reset makes a new
   // runtime with.
   private modules: Engine | undefined;
-  // The state and the flow before each step but the start's, in order,
-  // which Step back restores the last of (FR-PLAY-04).
-  private back: { readonly state: SaveState; readonly flow: PlayFlow }[] = [];
-  // The choices that the runtime hid as it built the current node's in the
-  // call that runs, which its observer tells, or undefined where it built
-  // none, which observed alone reads.
-  private hidden: HiddenChoice[] | undefined;
+  // The state, the stubs, and the flow before each step but the start's, in
+  // order, which Step back restores the last of (FR-PLAY-04).
+  private back: {
+    readonly state: SaveState;
+    readonly stubs: ReadonlyMap<string, Value>;
+    readonly flow: PlayFlow;
+  }[] = [];
+  // The stub of each host function of the snapshot that play runs, or ran
+  // last, by its name, which a call of the function gives: a map that
+  // nothing changes, so that what keeps one keeps it as it was.
+  private stubs: ReadonlyMap<string, Value> = new Map();
+  // What the runtime has told its observer in the call that runs, which
+  // observed alone reads.
+  private told: Told = {};
   private unwatch: (() => void) | undefined;
   private turns = 0;
   // The last turn that a board's page showed, by what of it (firstShown).
@@ -467,22 +501,23 @@ export class PlaySession {
     // The state before the step is kept once the step has run, so that a
     // call that threw keeps none that no step of the history follows.
     const state = r.saveState();
-    const { result: events, hidden } = this.observed(() => r.choose(id));
-    this.back.push({ state, flow: s.flow });
+    const stubs = this.stubs;
+    const { result: events, told } = this.observed(() => r.choose(id));
+    this.back.push({ state, stubs, flow: s.flow });
     this.store.setState({
       ...s,
-      flow: this.flowAfter(s.flow, s.projection, events, hidden, choice),
+      flow: this.flowAfter(s.flow, s.projection, events, told, choice),
       turn: ++this.turns,
     });
   }
 
   /**
    * Returns the flow to where it was before its last step, with the state
-   * that it had then, exactly: the values, those that the author set by
-   * hand before the step among them, the visit counts, the choices, and
-   * the history and the runtime errors as they were (FR-PLAY-04 AC1). The
-   * start's step has none before it. It is a turn, so that the board's page
-   * shows the board that the flow is on again.
+   * that it had then, exactly: the values, and the host functions' stubs,
+   * those that the author set by hand before the step among them, the visit
+   * counts, the choices, and the history and the runtime errors as they were
+   * (FR-PLAY-04 AC1). The start's step has none before it. It is a turn, so
+   * that the board's page shows the board that the flow is on again.
    */
   stepBack(): void {
     const s = this.state;
@@ -496,8 +531,16 @@ export class PlaySession {
     // of the same values, and so are the choices hidden, which the flow
     // kept holds. It is taken off the states kept once it has loaded, so
     // that a load that threw would keep it, with the flow that the history
-    // still shows, rather than leave the next step back a step short.
-    this.observed(() => r.loadState(last.state));
+    // still shows, rather than leave the next step back a step short. The
+    // stubs go back before it, as the conditions that it evaluates call them.
+    const stubs = this.stubs;
+    this.stubs = last.stubs;
+    try {
+      this.observed(() => r.loadState(last.state));
+    } catch (error) {
+      this.stubs = stubs;
+      throw error;
+    }
     this.back.pop();
     this.store.setState({ ...s, flow: last.flow, turn: ++this.turns });
   }
@@ -506,8 +549,10 @@ export class PlaySession {
    * Starts the flow anew where play started, with the snapshot's values and
    * no node visited, or with the saved play state that it started at, loaded
    * again, on the snapshot that play runs, rather than on the draft projected
-   * anew, as Restart does, and clears the history (FR-PLAY-04). It is a
-   * turn, as a start is.
+   * anew, as Restart does, and clears the history (FR-PLAY-04). The host
+   * functions' stubs stay as the author set them, which are no part of the
+   * flow, but for the start at a saved play state, which brings its own. It
+   * is a turn, as a start is.
    */
   reset(): void {
     const s = this.state;
@@ -523,21 +568,24 @@ export class PlaySession {
 
   /**
    * Sets the variable or the runtime attribute of key to v by hand
-   * (FR-PLAY-02), as the runtime's setVariable or setAttribute take it, so
+   * (FR-PLAY-02), as the runtime's setVariable or setAttribute take it, or
+   * the stub of the host function of key (FR-EXPR-05 AC2), so
    * that the next evaluation reads it, without a restart (AC1): the current
-   * node's text shows it, and, while the flow awaits a choice and strict
-   * mode has not halted it, its choices are built again of it, as loading a
-   * state builds them, so that a choice whose condition the value makes
-   * true is offered, and one that it makes false is hidden; where it hides
-   * them all, the flow awaits a choice of none, as loading a state leaves
-   * it, rather than ends, which the panel says, until a value set offers
-   * one again, or Step back, Reset, or Restart. It changes no value's mark
-   * of the last step, and the history lists it after the step, with the
+   * node's text shows it, but, once the flow has ended, nothing else that the
+   * node's on-exit changed (shown), so that setting the very value that the
+   * on-exit left changes the text too, and, while the flow awaits a choice
+   * and strict mode has not halted it, its choices are built again of it, as
+   * loading a state builds them, so that a choice whose condition the value
+   * makes true is offered, and one that it makes false is hidden; where it
+   * hides them all, the flow awaits a choice of none, as loading a state
+   * leaves it, rather than ends, which the panel says, until a value set
+   * offers one again, or Step back, Reset, or Restart. It changes no value's
+   * mark of the last step, and the history lists it after the step, with the
    * runtime errors of the choices built again of it after it. Halted, the
    * flow stays halted, until Step back, Reset, or Restart, as strict mode
-   * halts it until a start or a load (§5.8.7). It returns false, and
-   * changes nothing, of a value that the runtime does not take of the type
-   * (AC3), as a string of more than 4,096 characters.
+   * halts it until a start or a load (§5.8.7). It returns false, and changes
+   * nothing, of a value that the runtime does not take of the type (AC3), as
+   * a string of more than 4,096 characters.
    */
   edit(key: string, v: Value): boolean {
     const s = this.state;
@@ -556,28 +604,41 @@ export class PlaySession {
     if (target === undefined) {
       return false;
     }
-    const before = valueIn(r, target);
-    try {
-      if (target.kind === "variable") {
-        r.setVariable(target.variable, v);
-      } else {
-        r.setAttribute(target.component, target.attribute, v);
-      }
-    } catch (error) {
-      if (error instanceof m[1].ValueError) {
+    const before = valueIn(r, this.stubs, target);
+    if (target.kind === "function") {
+      const stub = m[1].resultOf(v, target.type);
+      if (stub === undefined) {
         return false;
       }
-      throw error;
+      this.stubs = new Map(this.stubs).set(target.function, stub);
+    } else {
+      try {
+        if (target.kind === "variable") {
+          r.setVariable(target.variable, v);
+        } else {
+          r.setAttribute(target.component, target.attribute, v);
+        }
+      } catch (error) {
+        if (error instanceof m[1].ValueError) {
+          return false;
+        }
+        throw error;
+      }
     }
-    const value = valueIn(r, target);
-    if (sameValue(before, value)) {
+    const value = valueIn(r, this.stubs, target);
+    const flow = s.flow;
+    // Once the flow has ended, the text may show another value than the one
+    // that the node's on-exit left, which setting that one changes.
+    if (
+      sameValue(before, value) &&
+      sameValue(flow.shown.get(key) ?? NONE, value)
+    ) {
       return true;
     }
-    const flow = s.flow;
-    const { result: events, hidden } =
+    const { result: events, told } =
       r.current().phase === "awaiting_choice" && !r.halted()
         ? this.observed(() => r.loadState(r.saveState()).events)
-        : { result: [], hidden: undefined };
+        : { result: [], told: {} };
     const last = flow.history.at(-1);
     // The value's index among the step's edits, after which the history
     // lists the runtime errors of the choices built again of it.
@@ -598,17 +659,22 @@ export class PlaySession {
             ...flow.history.slice(0, -1),
             { ...last, edits: [...last.edits, { key, value }] },
           ];
-    const { node } = r.current();
+    const values = valuesOf(r, this.stubs, s.projection, flow.values);
+    const shown =
+      r.current().phase === "ended"
+        ? new Map(flow.shown).set(key, value)
+        : values;
     this.store.setState({
       ...s,
       flow: {
         ...flow,
-        text: node === "" ? "" : r.text(),
+        text: r.text(shown),
         choices: r.choices(),
-        hidden: hidden ?? flow.hidden,
+        hidden: told.hidden ?? flow.hidden,
         halted: r.halted(),
         errors,
-        values: valuesOf(r, s.projection, flow.values),
+        values,
+        shown,
         history,
       },
     });
@@ -640,12 +706,17 @@ export class PlaySession {
   /**
    * Returns what the flow holds as a play state to save (FR-PLAY-05): its
    * save state, of the values as the runtime holds them now, those set by
-   * hand among them, its visit counts, and its cursor, and the names of its
+   * hand among them, its visit counts, and its cursor, the names of its
    * values, as the inspector names them, which the report of a later load
-   * names a value that it drops by; or undefined while play does not play.
+   * names a value that it drops by, and the host functions' stubs
+   * (FR-EXPR-05 AC2); or undefined while play does not play.
    */
   saving():
-    | { readonly state: SaveState; readonly names: SavedNames }
+    | {
+        readonly state: SaveState;
+        readonly names: SavedNames;
+        readonly stubs: SavedStubs;
+      }
     | undefined {
     const s = this.state;
     const r = this.runtime;
@@ -660,12 +731,19 @@ export class PlaySession {
         if (state.variables[v.variable] !== undefined) {
           variables[v.variable] = v.name;
         }
-      } else if (state.attributes[v.component]?.[v.attribute] !== undefined) {
+      } else if (
+        v.kind === "attribute" &&
+        state.attributes[v.component]?.[v.attribute] !== undefined
+      ) {
         attributes[v.component] ??= {};
         attributes[v.component][v.attribute] = v.name;
       }
     }
-    return { state, names: { variables, attributes } };
+    return {
+      state,
+      names: { variables, attributes },
+      stubs: savedStubs(this.stubs),
+    };
   }
 
   /** Ends play. */
@@ -675,7 +753,8 @@ export class PlaySession {
   }
 
   // begin ends what the session ran, the hashing and the loading of a start
-  // under way among it, and returns the next generation.
+  // under way among it, but for the stubs, which the next start keeps, and
+  // returns the next generation.
   private begin(): number {
     this.unwatch?.();
     this.unwatch = undefined;
@@ -688,86 +767,21 @@ export class PlaySession {
     return ++this.generation;
   }
 
-  // readAll reads what the document does not hold of the project yet: the
-  // tree, the variables, and the components, then every board's content
-  // and every component whole, of a type, neither in the trash, that the
-  // projection reads, parallelReads at a time, telling the store how many
-  // it has read, while current reports that the start is still the
-  // session's, and no more once a read has failed.
-  private async readAll(current: () => boolean): Promise<void> {
-    const doc = this.doc;
-    await Promise.all([
-      doc.load("tree"),
-      doc.load("variables"),
-      doc.load("components"),
-    ]);
-    if (!current()) {
-      return;
-    }
-    // Each board whose content the document has read already, as one that
-    // it holds for the device's copy of the project alone, is asked for as
-    // the boards that play reads are (load), so that a reading anew of the
-    // project reads it again with them, rather than let it go, which would
-    // take it from the draft that play projected (ProjectDocument.load's
-    // kept, offline/keeper.ts).
-    for (const b of doc.store.getState().view.boards.values()) {
-      if (b.deleted_at === undefined && doc.hasRead(boardPart(b.id))) {
-        void doc.load(boardPart(b.id)).catch(() => undefined);
-      }
-    }
-    const reads: (() => Promise<void>)[] = [];
-    // addUnread adds the reads of what the document holds now and has not
-    // read: each board's content, and each component whole.
-    const addUnread = () => {
-      const view = doc.store.getState().view;
-      for (const b of view.boards.values()) {
-        if (unreadBoard(doc, b)) {
-          reads.push(() => doc.load(boardPart(b.id)));
+  // readAll reads what the document does not hold of the project yet that
+  // the projection reads, parallelReads at a time (readWhole), telling the
+  // store how many it has read, while current reports that the start is
+  // still the session's.
+  private readAll(current: () => boolean): Promise<void> {
+    return readWhole(this.doc, {
+      parts: ["tree", "variables", "components"],
+      current,
+      onProgress: (done, total) => {
+        const s = this.state;
+        if (current() && s.status === "loading") {
+          this.store.setState({ ...s, done, total });
         }
-      }
-      for (const c of view.components.values()) {
-        if (unreadComponent(view, c)) {
-          reads.push(() => doc.readComponent(c.id));
-        }
-      }
-    };
-    addUnread();
-    let done = 0;
-    const progress = () => {
-      const s = this.state;
-      if (current() && s.status === "loading") {
-        this.store.setState({ ...s, done, total: reads.length });
-      }
-    };
-    // inTurn makes the reads from the first of from on, parallelReads at a
-    // time, as the document makes its own (inTurns), and none once the
-    // start is no longer the session's.
-    const inTurn = (from: number) => {
-      progress();
-      return inTurns(
-        reads.slice(from).map((read) => async () => {
-          if (!current()) {
-            return;
-          }
-          await read();
-          done++;
-          progress();
-        }),
-        parallelReads,
-      );
-    };
-    await inTurn(0);
-    // A component that a read of the components' list took the values of
-    // since, as it answers them without them, is read whole again, as the
-    // others are, and a board that came back from the trash since, whose
-    // content the document took out with it, is read too.
-    if (current()) {
-      const before = reads.length;
-      addUnread();
-      if (reads.length > before) {
-        await inTurn(before);
-      }
-    }
+      },
+    });
   }
 
   // watch marks the session changed once the draft that it projected, of
@@ -808,14 +822,19 @@ export class PlaySession {
   }
 
   // startFlow makes a new runtime of the snapshot that play runs, which
-  // tells the session of the choices that it hides, and returns the flow of
-  // its start at start, with no step before it: of a saved play state, the
-  // state loaded, as the runtime reads it onto the snapshot, and the flow
-  // started where its cursor did not load, as a board entry, as any start
-  // there is, which resets the board's resetOnEnter variables of what the
-  // state held and runs the entry's on-enter (loadReport). Where the start throws, as a
-  // load does of a state that the runtime does not load, it keeps the
-  // runtime and the states kept before the steps that the session had, and
+  // tells the session of the choices that it hides, and of the values that
+  // the flow is ready at a node with, and returns the flow of its start at
+  // start, with no step before it: of a saved play state, the state loaded,
+  // as the runtime reads it onto the snapshot, and the flow started where its
+  // cursor did not load, as a board entry, as any start there is, which
+  // resets the board's resetOnEnter variables of what the state held and runs
+  // the entry's on-enter (loadReport). The calls of the snapshot's host
+  // functions give their stubs: those that the saved play state was saved
+  // with, or else those that the session has, each of a function that the
+  // snapshot declares still, and of a type that it reads still, and otherwise
+  // the type's zero value (stubsOf). Where the start throws, as a load does
+  // of a state that the runtime does not load, it keeps the runtime, the
+  // stubs, and the states kept before the steps that the session had, and
   // throws.
   private startFlow(played: PlayedProjection, start: PlayStart): PlayFlow {
     const m = this.modules;
@@ -823,7 +842,7 @@ export class PlaySession {
     if (m === undefined || snapshot === undefined) {
       return emptyFlow(new Map());
     }
-    const [, { Runtime }, { failedParts }, { loadReport }] = m;
+    const [, { Runtime }, { failedParts }, saves] = m;
     // hide explains each choice that the runtime r hid, as it builds them,
     // while what r holds is what their conditions read, with its text as
     // the runtime renders a choice's.
@@ -834,19 +853,45 @@ export class PlaySession {
         id: c.id,
         text: c.text,
         source,
-        failed: tree === undefined ? undefined : failedParts(tree, source, r),
+        failed:
+          tree === undefined
+            ? undefined
+            : failedParts(tree, source, {
+                variable: (id) => r.variable(id),
+                attribute: (component, id) => r.attribute(component, id),
+                visits: (node) => r.visits(node),
+                function: (name) => snapshot.functions.get(name),
+                call: (name) => this.stubs.get(name) ?? NONE,
+              }),
       };
     };
     const r: Runtime = new Runtime(snapshot, true, {
       choices: (_, hidden) => {
-        this.hidden = hidden.map((c) => hide(r, c));
+        this.told = { ...this.told, hidden: hidden.map((c) => hide(r, c)) };
+      },
+      ready: () => {
+        this.told = { ...this.told, ready: valuesOf(r, this.stubs, played) };
       },
     });
-    const was = { runtime: this.runtime, back: this.back };
+    // A call reads the stub as it is then, as one that the author has set
+    // since the flow started.
+    for (const name of snapshot.functions.keys()) {
+      r.registerFunction(name, () => this.stubs.get(name));
+    }
+    const was = {
+      runtime: this.runtime,
+      back: this.back,
+      stubs: this.stubs,
+    };
+    const saved = start.saved;
+    const stubs =
+      saved === undefined
+        ? saves.stubsOf(snapshot.functions, this.stubs)
+        : saves.loadStubs(snapshot.functions, saved.stubs);
     this.runtime = r;
     this.back = [];
-    const before = valuesOf(r, played);
-    const saved = start.saved;
+    this.stubs = stubs.stubs;
+    const before = valuesOf(r, this.stubs, played);
     try {
       // The start's call of r, at the node, or, of a saved play state, its
       // load, with the start where its cursor did not load, and what it
@@ -858,55 +903,55 @@ export class PlaySession {
           const { events, report } = r.loadState(saved.state);
           loaded = {
             name: saved.name,
-            report: loadReport(saved.state, saved.names, report),
+            report: saves.loadReport(saved.state, saved.names, report, stubs),
           };
           return events;
         };
       }
-      const { result: events, hidden } = this.observed(call);
+      const { result: events, told } = this.observed(call);
       return this.flowAfter(
         emptyFlow(before),
         played,
         events,
-        hidden,
+        told,
         undefined,
         loaded,
       );
     } catch (error) {
       this.runtime = was.runtime;
       this.back = was.back;
+      this.stubs = was.stubs;
       throw error;
     }
   }
 
   // observed runs call, a call of the runtime that may build the current
-  // node's choices, and returns what it returns, with the choices that the
-  // runtime hid as it built them, which its observer told meanwhile, or
-  // undefined where it built none: the one place that reads what the
-  // observer tells, so that no call reads what another's told.
+  // node's choices, or come to a node, and returns what it returns, with what
+  // the runtime told its observer meanwhile: the one place that reads what
+  // the observer tells, so that no call reads what another's told.
   private observed<T>(call: () => T): {
     readonly result: T;
-    readonly hidden: readonly HiddenChoice[] | undefined;
+    readonly told: Told;
   } {
-    this.hidden = undefined;
+    this.told = {};
     try {
       const result = call();
-      return { result, hidden: this.hidden };
+      return { result, told: this.told };
     } finally {
-      this.hidden = undefined;
+      this.told = {};
     }
   }
 
   // flowAfter returns flow after the events of a call of the runtime that
-  // is a step, a start's, or a choice's of choice, of which the runtime hid
-  // the choices hidden (observed): a start's that loaded a saved play state
+  // is a step, a start's, or a choice's of choice, of which the runtime told
+  // what told holds (observed): a start's that loaded a saved play state
   // where loaded is what it loaded, whose step came to the node where the
   // loaded flow is, which it entered no more than once.
   private flowAfter(
     flow: PlayFlow,
     projection: PlayedProjection,
     events: readonly Event[],
-    hidden: readonly HiddenChoice[] | undefined,
+    told: Told,
     choice: Choice | undefined,
     loaded?: PlayLoaded,
   ): PlayFlow {
@@ -963,8 +1008,17 @@ export class PlaySession {
     if (loaded !== undefined && phase === "ended" && ended === undefined) {
       ended = "saved";
     }
-    const shown = projection.nodes.get(node);
-    const values = valuesOf(r, projection, flow.values);
+    const labels = projection.nodes.get(node);
+    const values = valuesOf(r, this.stubs, projection, flow.values);
+    // Of a flow that the call ended, the text shows the values as they were
+    // once it was ready at the node, before the node's on-exit. A choice into
+    // a jumper without a target ends it at the node where it was at rest, at
+    // which it is not ready anew, and whose text stays as it is. A state that
+    // had ended holds only the values from after the on-exit.
+    const shown =
+      phase === "ended"
+        ? (told.ready ?? (choice === undefined ? values : flow.shown))
+        : values;
     const changes = new Set<string>();
     for (const [key, v] of values) {
       if (!sameValue(flow.values.get(key) ?? NONE, v)) {
@@ -982,9 +1036,9 @@ export class PlaySession {
       board,
       node,
       phase,
-      text: node === "" ? "" : r.text(),
-      speaker: shown?.speaker ?? "",
-      title: shown?.title ?? "",
+      text: r.text(shown),
+      speaker: labels?.speaker ?? "",
+      title: labels?.title ?? "",
       choices: r.choices(),
       ended: phase === "ended" ? (ended ?? flow.ended) : undefined,
       halted: r.halted(),
@@ -992,8 +1046,9 @@ export class PlaySession {
       traversed,
       errors,
       values,
+      shown,
       changes,
-      hidden: hidden ?? [],
+      hidden: told.hidden ?? [],
       history: [...flow.history, taken],
     };
   }
@@ -1028,33 +1083,45 @@ function emptyFlow(values: ReadonlyMap<string, Value>): PlayFlow {
     traversed: new Set(),
     errors: [],
     values,
+    shown: values,
     changes: new Set(),
     hidden: [],
     history: [],
   };
 }
 
-// valueIn returns the value of target that r holds.
-function valueIn(r: Runtime, target: ProjectedValue): Value {
-  return target.kind === "variable"
-    ? r.variable(target.variable)
-    : r.attribute(target.component, target.attribute);
+// valueIn returns the value of target that r holds, or, of a host function,
+// its stub of stubs.
+function valueIn(
+  r: Runtime,
+  stubs: ReadonlyMap<string, Value>,
+  target: ProjectedValue,
+): Value {
+  switch (target.kind) {
+    case "variable":
+      return r.variable(target.variable);
+    case "attribute":
+      return r.attribute(target.component, target.attribute);
+  }
+  return stubs.get(target.function) ?? NONE;
 }
 
 // valuesOf returns the value of each variable and runtime attribute of
-// projection that r holds, by its key, as the very object that previous
+// projection that r holds, and each host function's stub of stubs, by its
+// key, as the very object that previous
 // holds of it where that is the same value, so that the inspector's row of
 // a value that did not change draws nothing again (ValueRow), though
 // loading a state, as Step back and a value set by hand do, makes each of
 // the runtime's values anew.
 function valuesOf(
   r: Runtime,
+  stubs: ReadonlyMap<string, Value>,
   projection: PlayedProjection,
   previous?: ReadonlyMap<string, Value>,
 ): ReadonlyMap<string, Value> {
   return new Map(
     projection.values.map((v): [string, Value] => {
-      const now = valueIn(r, v);
+      const now = valueIn(r, stubs, v);
       const was = previous?.get(v.key);
       return [v.key, was !== undefined && sameValue(was, now) ? was : now];
     }),

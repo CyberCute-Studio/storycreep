@@ -253,7 +253,8 @@ func (s *snap) project(t *testing.T) *expr.Project {
 	for _, b := range s.boards {
 		nodes = append(nodes, b.Nodes...)
 	}
-	p, err := published.ExprProject(s.variables.Variables, s.types.ComponentTypes, s.components.Components, nodes)
+	p, err := published.ExprProject(s.variables.Variables, s.types.ComponentTypes, s.components.Components, nodes,
+		s.settings.Functions...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -513,6 +514,41 @@ var corpusSets = []corpusSet{
 			Connections: []published.Connection{}})
 		return s
 	}},
+	// functions declares four host functions, and calls two of them: in a
+	// condition, and in a script that names a variable too, which makes the
+	// snapshot one of version 2 of the AST.
+	{"functions", func(t *testing.T, sets map[string]*snap) *snap {
+		s := of(t, sets, "base")
+		s.manifest.ASTVersion = expr.ASTVersion
+		item := []published.Parameter{{Name: "item", Type: value.String}}
+		s.settings.Functions = []published.Function{
+			{Name: "give_item", Parameters: append(slices.Clone(item), published.Parameter{Name: "count",
+				Type: value.Int}), Returns: value.Int},
+			{Name: "has_item", Description: "Whether the player has the item.", Parameters: item, Pure: true,
+				Returns: value.Bool},
+			{Name: "roll", Parameters: []published.Parameter{{Name: "sides", Type: value.Int}}, Returns: value.Int},
+			{Name: "weather", Pure: true, Returns: value.String},
+		}
+		s.connection(t, b1, k3).Condition = s.condition(t, `has_item("lantern")`, b1)
+		hall, _ := s.node(t, b1, n2)
+		hall.(*published.Branch).OnEnter = s.script(t, "give_item(\"coin\", 2)\nluck = luck + 0.0000001", b1)
+		return s
+	}},
+	// redeclared changes the declarations of functions: one has another
+	// return type and no parameter, one no description, one is declared no
+	// more, and another is new, which the condition calls in its place.
+	{"redeclared", func(t *testing.T, sets map[string]*snap) *snap {
+		s := of(t, sets, "functions")
+		fs := s.settings.Functions
+		fs[0].Parameters, fs[0].Returns = nil, value.Bool
+		fs[1].Description = ""
+		fs[3] = published.Function{Name: "holds", Parameters: fs[1].Parameters, Pure: true, Returns: value.Bool}
+		slices.SortFunc(fs, func(a, b published.Function) int { return cmp.Compare(a.Name, b.Name) })
+		s.connection(t, b1, k3).Condition = s.condition(t, `holds("lantern")`, b1)
+		hall, _ := s.node(t, b1, n2)
+		hall.(*published.Branch).OnEnter = s.script(t, "give_item()\nluck = luck + 0.0000001", b1)
+		return s
+	}},
 	// ignored is base with keys that the format does not define, which a
 	// consumer ignores, in an object of every kind of entity and in a
 	// node's position, one of which differs from a key that the format defines
@@ -534,6 +570,7 @@ func ignoredKeys(path string, file map[string]any) {
 		member(file, "boards", b3)["colour"] = "teal"
 	case published.SettingsPath:
 		file["theme"] = map[string]any{"dark": true}
+		file["Functions"] = []any{map[string]any{"name": "has_item"}}
 	case published.VariablesPath:
 		member(file, "variables", v1)["KEY"] = "met_someone"
 		member(file, "variables", v9)["resetOnEnter"] = false

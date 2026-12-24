@@ -46,6 +46,7 @@ const (
 	PlayState
 	Notification
 	Annotation
+	PlaytestLink
 )
 
 var kinds = [...]struct{ name, prefix string }{
@@ -73,6 +74,7 @@ var kinds = [...]struct{ name, prefix string }{
 	PlayState:     {"play_state", "pst"},
 	Notification:  {"notification", "ntf"},
 	Annotation:    {"annotation", "ann"},
+	PlaytestLink:  {"playtest_link", "ptl"},
 }
 
 // Kinds returns every entity type, in declaration order.

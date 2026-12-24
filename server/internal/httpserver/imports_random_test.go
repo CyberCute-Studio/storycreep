@@ -114,9 +114,9 @@ func elseFirst(t *testing.T, r randomDraft) {
 // TestImportKeepsStoredTexts checks that a project whose stored texts break
 // the text rules of the commands that set them, as a newer rule leaves them
 // (commands.Spec.CheckNew), still imports from its export, each text as it is:
-// the project's, and those of its folders, boards, variables, component types,
-// attribute definitions, components, and nodes, defaults, values, and an
-// enum's options among them.
+// the project's, and those of its host functions, folders, boards, variables,
+// component types, attribute definitions, components, and nodes, defaults,
+// values, and an enum's options among them.
 //
 // Verifies: FR-DATA-01/AC1
 func TestImportKeepsStoredTexts(t *testing.T) {
@@ -126,10 +126,14 @@ func TestImportKeepsStoredTexts(t *testing.T) {
 	t.Parallel()
 	// A seed whose project has a row for each of the statements below, as the
 	// test checks.
-	r := randomProject(t, 20)
+	r := randomProject(t, 37)
 	mark := string(rune(0x202e))
 	for _, sql := range []string{
 		`UPDATE project SET name = name || $2, description = ' ' || description || $2 WHERE id = $1`,
+		`UPDATE project SET settings = jsonb_set(settings, '{functions}', (SELECT jsonb_agg(f ||
+			jsonb_build_object('description', 'Asks' || $2) ORDER BY n)
+			FROM jsonb_array_elements(settings->'functions') WITH ORDINALITY AS a(f, n)))
+			WHERE id = $1 AND jsonb_array_length(settings->'functions') > 0`,
 		`UPDATE folder SET name = name || $2 WHERE project_id = $1`,
 		`UPDATE board SET name = name || $2, description = description || $2 WHERE project_id = $1`,
 		`UPDATE variable SET description = description || $2 WHERE project_id = $1`,
@@ -162,6 +166,11 @@ func TestImportKeepsStoredTexts(t *testing.T) {
 	}
 	if !strings.HasSuffix(held.Name, mark) {
 		t.Errorf("the export holds the project's name as %q", held.Name)
+	}
+	for _, f := range held.Functions {
+		if f.Description != "Asks"+mark {
+			t.Errorf("the export holds the description of the function %s as %q", f.Name, f.Description)
+		}
 	}
 }
 

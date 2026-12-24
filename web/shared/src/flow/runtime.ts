@@ -12,7 +12,10 @@ import {
   type Env,
   type EvaluationError,
   equalValue,
+  type FunctionType,
   floatValue,
+  type HostFunction,
+  intValue,
   isJsonObject,
   JsonError,
   type JsonValue,
@@ -27,6 +30,7 @@ import {
   semantics,
   type Value,
   valueString,
+  zeroOf,
 } from "../expr";
 import type { SaveState } from "../save-state";
 import {
@@ -112,9 +116,12 @@ export interface Choice {
 export type Phase = "awaiting_choice" | "ended";
 
 /**
- * What a runtime tells, beyond its events, of the choices that it builds,
- * which play mode's author view shows (PRD FR-PLAY-03, plan note N79). No
- * event reports it, as none reports taken, and the Godot runtime has none.
+ * What a runtime tells within a call, beyond the events that the call
+ * returns: of the choices that it builds, which play mode's author view shows
+ * (PRD FR-PLAY-03, plan note N79), and that the flow is ready at a node,
+ * at which play mode and the page of a playtest link read what the node's
+ * text shows (FR-PLAY-01, FR-PLAY-07).
+ * The Godot runtime has none, as its signals come within the call.
  */
 export interface Observer {
   /**
@@ -128,8 +135,25 @@ export interface Observer {
    * meanwhile, as variable, attribute, and visits, is what those conditions
    * read. It must not call what moves the flow.
    */
-  choices(node: string, hidden: readonly Choice[]): void;
+  choices?(node: string, hidden: readonly Choice[]): void;
+  /**
+   * Called as the call reports the ready event of the node, whose text and
+   * choices are final then (§8.4.3), so that what the observer reads of the
+   * runtime, as text, is what a game's handler of node_ready reads: before
+   * the on-exit of a node that the flow ends at, which may change the values
+   * that its text shows. It must not call what moves the flow.
+   */
+  ready?(node: string): void;
 }
+
+/**
+ * What a game registers for a host function that its project declares
+ * (FR-EXPR-05), and play mode, whose author answers its calls: it gives the
+ * function's value of args, a value of each of its parameters' types, or
+ * undefined for none. It calls nothing of the Runtime that calls it, and
+ * throws nothing.
+ */
+export type HostCallable = (args: readonly Value[]) => Value | undefined;
 
 /**
  * The most branches that the flow passes through in one call, so that a
@@ -231,7 +255,8 @@ export function interpolate(v: Value, decimals: number | undefined): string {
  * start, goto, reset, choose, advance, and loadState, returns the events that
  * it emits, in order, once it has run to its end, as the Godot runtime emits
  * its signals one after another within the call (§8.4.3); nothing runs
- * within a call but the call itself, so that between two calls the flow is
+ * within a call but the call itself, and the host functions that its
+ * expressions call (registerFunction), so that between two calls the flow is
  * always at rest: before it starts, awaiting a choice, or ended.
  *
  * In strict mode, as play mode always runs and the Godot runtime in a debug
@@ -274,6 +299,9 @@ export class Runtime {
   // evaluates, which its runtime errors are of.
   private at = "";
   private expression: ExpressionField | "" = "";
+  // callables are the registered host functions, by their names, which are
+  // no state of the flow: no call that moves it changes them.
+  private readonly callables = new Map<string, HostCallable>();
   // env is the evaluator's Env of the runtime's state.
   private readonly env: Env;
 
@@ -281,7 +309,7 @@ export class Runtime {
    * Returns a runtime of the snapshot s, its variables and its runtime
    * attributes their values in the snapshot, no node visited, and the flow
    * not started, in strict mode if strict is set, which tells observer, if
-   * it is given one, of the choices that it builds.
+   * it is given one, what it does within a call.
    */
   constructor(s: Snapshot, strict: boolean, observer?: Observer) {
     this.s = s;
@@ -300,6 +328,8 @@ export class Runtime {
       signal: (name, value) => {
         this.emit({ kind: "signal", name, value });
       },
+      function: (name) => this.s.functions.get(name),
+      call: (f, args, statement) => this.callHost(f, args, statement),
       error: (code) => {
         this.errored = true;
         this.emit({
@@ -311,6 +341,49 @@ export class Runtime {
       },
     };
     this.defaults();
+  }
+
+  /**
+   * Registers f for the host function of the name, instead of what is
+   * registered for it, if anything, or nothing for it if f is undefined, as
+   * register_function() does (§8.4.2). A name that the snapshot declares no
+   * function by is registered all the same, and is never called. The
+   * registrations stay as they are whatever the flow does, a reset and a
+   * loadState too. The choices of the current node stay as they are
+   * (choices).
+   */
+  registerFunction(name: string, f: HostCallable | undefined): void {
+    if (f === undefined) {
+      this.callables.delete(name);
+    } else {
+      this.callables.set(name, f);
+    }
+  }
+
+  // callHost calls what is registered for the host function f, and returns
+  // its value as one of f's type (resultOf), or reports why there is none,
+  // and returns the type's zero value. It drops the value of a statement's
+  // call, whatever it is.
+  private callHost(
+    f: HostFunction,
+    args: readonly Value[],
+    statement: boolean,
+  ): Value {
+    const callable = this.callables.get(f.name);
+    if (callable === undefined) {
+      this.env.error("function_unregistered");
+      return zeroOf(f.returns);
+    }
+    const given = callable(args);
+    if (statement) {
+      return NONE;
+    }
+    const v = resultOf(given, f.returns);
+    if (v === undefined) {
+      this.env.error("function_result_invalid");
+      return zeroOf(f.returns);
+    }
+    return v;
   }
 
   // defaults sets every value to its snapshot's, and clears the visit counts
@@ -632,20 +705,20 @@ export class Runtime {
       return;
     }
     this.phase = "awaiting_choice";
-    this.emit({ kind: "ready", node: n.id });
+    this.ready();
   }
 
   // hold returns the connections of cs, which leave the element node, whose
   // conditions hold, in order, a connection without one among them, once it
   // has told the observer of the others, as choices offers a choice, which
-  // it renders the labels of only where it has an observer.
+  // it renders the labels of only where it has an observer of them.
   private hold(node: string, cs: readonly Connection[]): Connection[] {
     const held: Connection[] = [];
     const hidden: Connection[] = [];
     for (const c of cs) {
       (this.holds(c.id, c.condition) ? held : hidden).push(c);
     }
-    this.observer?.choices(
+    this.observer?.choices?.(
       node,
       hidden.map((c) => this.choiceOf(c)),
     );
@@ -679,8 +752,15 @@ export class Runtime {
   // end ends the flow at the current node, for the reason (§5.8.5): its
   // ready, its choices none, then its on-exit, its exit, and the end.
   private end(reason: Reason): void {
-    this.emit({ kind: "ready", node: this.node });
+    this.ready();
     this.finish(reason);
+  }
+
+  // ready reports that the flow is at rest at the current node, and tells the
+  // observer, which reads the node's text as it is then.
+  private ready(): void {
+    this.emit({ kind: "ready", node: this.node });
+    this.observer?.ready?.(this.node);
   }
 
   // finish ends the flow at the current node, for the reason, as end does,
@@ -780,26 +860,32 @@ export class Runtime {
    * (FR-TEXT-02), as a StorycreepNode's text() does: its plain text, each
    * value as to_string writes it, or a number with its decimals rounded half
    * away from zero, and "" of a branch, of an element without text, and
-   * before the flow starts.
+   * before the flow starts. A value that values holds, by its variable's ID
+   * or by attributeKey, is shown in place of the runtime's own, as play mode
+   * shows the text of a node that the flow ended at with the values from
+   * before its on-exit (FR-PLAY-01).
    */
-  text(): string {
+  text(values?: ReadonlyMap<string, Value>): string {
     if (this.node === "") {
       return "";
     }
     const n = this.nodeOf(this.node);
     return n.type === "element" && n.text !== undefined
-      ? this.render(n.text)
+      ? this.render(n.text, values)
       : "";
   }
 
-  // render returns the text of the segments, their values resolved.
-  private render(segments: Parameters<typeof render>[0]): string {
+  // render returns the text of the segments, their values resolved, those of
+  // values in place of the runtime's own.
+  private render(
+    segments: Parameters<typeof render>[0],
+    values?: ReadonlyMap<string, Value>,
+  ): string {
     return render(segments, (s) => {
-      const v =
-        s.attribute === undefined
-          ? this.vars.get(s.ref)
-          : this.attrs.get(attributeKey(s.ref, s.attribute));
-      return interpolate(v ?? NONE, s.decimals);
+      const key =
+        s.attribute === undefined ? s.ref : attributeKey(s.ref, s.attribute);
+      const own = s.attribute === undefined ? this.vars : this.attrs;
+      return interpolate(values?.get(key) ?? own.get(key) ?? NONE, s.decimals);
     });
   }
 
@@ -988,6 +1074,37 @@ export class Runtime {
       }
     });
     return { events, report: read.report };
+  }
+}
+
+/**
+ * Returns v, which a host function of the type typ gave, as a value of the
+ * type, as the Godot runtime reads one (§8.4.2): an int for a float, and a
+ * whole float within ±(2^53 − 1) for an int, which a game's language may
+ * write alike, a -0 as 0, and undefined of any other, as none, or as no value
+ * of the language is, as a string of more than 4,096 characters.
+ */
+export function resultOf(
+  v: Value | undefined,
+  typ: FunctionType,
+): Value | undefined {
+  if (v === undefined) {
+    return undefined;
+  }
+  let given = v;
+  if (typ === "int" && v.type === "float") {
+    if (!Number.isSafeInteger(v.float)) {
+      return undefined;
+    }
+    given = intValue(v.float);
+  }
+  try {
+    return asSaved(typed(given, typ), typ, []);
+  } catch (e) {
+    if (e instanceof ValueError) {
+      return undefined;
+    }
+    throw e;
   }
 }
 

@@ -2195,6 +2195,432 @@
       "to": "boards"
     },
     {
+      "description": "A host function that only the to side declares is a change of the project's field functions, with its name, and its declaration after and none before; and an expression that calls one names no other variable, attribute, or node for it.",
+      "diff": {
+        "boards": [
+          {
+            "board": {
+              "id": "bd_000000000000000000000000B1",
+              "name": "Harbour Intro\u2028Part one",
+              "slug": "harbour-intro"
+            },
+            "changes": [
+              {
+                "change": "modified",
+                "fields": [
+                  {
+                    "after": "give_item(\"coin\", 2)\nluck = luck + 0.0000001",
+                    "before": "luck = luck + 0.0000001",
+                    "field": "onEnter",
+                    "refsChanged": false
+                  }
+                ],
+                "id": "nd_000000000000000000000000N2",
+                "kind": "node",
+                "type": "branch"
+              },
+              {
+                "change": "modified",
+                "fields": [
+                  {
+                    "after": "has_item(\"lantern\")",
+                    "field": "condition",
+                    "refsChanged": false
+                  }
+                ],
+                "from": "nd_000000000000000000000000N1",
+                "id": "cn_000000000000000000000000K3",
+                "kind": "connection",
+                "label": "Jump",
+                "to": "nd_000000000000000000000000N4"
+              }
+            ],
+            "omitted": 0
+          }
+        ],
+        "from": {
+          "contentHash": "sha256:480b80148da485f70504cd601949d117d90f2ad70b83cf1c59604d3b4fe9c599",
+          "id": "snp_000000000000000000000000G1",
+          "kind": "snapshot",
+          "version": "1.4.0"
+        },
+        "project": {
+          "attributes": [],
+          "componentTypes": [],
+          "components": [],
+          "fields": [
+            {
+              "after": {
+                "name": "give_item",
+                "parameters": [
+                  {
+                    "name": "item",
+                    "type": "string"
+                  },
+                  {
+                    "name": "count",
+                    "type": "int"
+                  }
+                ],
+                "pure": false,
+                "returns": "int"
+              },
+              "field": "functions",
+              "function": "give_item"
+            },
+            {
+              "after": {
+                "description": "Whether the player has the item.",
+                "name": "has_item",
+                "parameters": [
+                  {
+                    "name": "item",
+                    "type": "string"
+                  }
+                ],
+                "pure": true,
+                "returns": "bool"
+              },
+              "field": "functions",
+              "function": "has_item"
+            },
+            {
+              "after": {
+                "name": "roll",
+                "parameters": [
+                  {
+                    "name": "sides",
+                    "type": "int"
+                  }
+                ],
+                "pure": false,
+                "returns": "int"
+              },
+              "field": "functions",
+              "function": "roll"
+            },
+            {
+              "after": {
+                "name": "weather",
+                "parameters": [],
+                "pure": true,
+                "returns": "string"
+              },
+              "field": "functions",
+              "function": "weather"
+            }
+          ],
+          "omitted": 0,
+          "variables": []
+        },
+        "schemaVersion": 1,
+        "summary": {
+          "added": 0,
+          "cosmetic": 0,
+          "kinds": {
+            "attribute": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 0,
+              "moved": 0,
+              "removed": 0
+            },
+            "board": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 0,
+              "moved": 0,
+              "removed": 0
+            },
+            "branch_output": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 0,
+              "moved": 0,
+              "removed": 0
+            },
+            "component": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 0,
+              "moved": 0,
+              "removed": 0
+            },
+            "component_type": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 0,
+              "moved": 0,
+              "removed": 0
+            },
+            "connection": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 1,
+              "moved": 0,
+              "removed": 0
+            },
+            "node": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 1,
+              "moved": 0,
+              "removed": 0
+            },
+            "project": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 1,
+              "moved": 0,
+              "removed": 0
+            },
+            "variable": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 0,
+              "moved": 0,
+              "removed": 0
+            }
+          },
+          "modified": 3,
+          "moved": 0,
+          "removed": 0
+        },
+        "to": {
+          "contentHash": "sha256:7b2c99897efc0114d535a8816ce2fcd90280c7a76099a51f0aac766146013a9f",
+          "id": "snp_000000000000000000000000G1",
+          "kind": "snapshot",
+          "version": "1.4.0"
+        },
+        "truncated": false
+      },
+      "from": "base",
+      "name": "functions",
+      "to": "functions"
+    },
+    {
+      "description": "A host function whose declaration changed has it whole on both sides, one that the to side declares no more has none after, and one that neither changed is no change; the changes are in the order of the functions' names, and all of them are one change of the project's.",
+      "diff": {
+        "boards": [
+          {
+            "board": {
+              "id": "bd_000000000000000000000000B1",
+              "name": "Harbour Intro\u2028Part one",
+              "slug": "harbour-intro"
+            },
+            "changes": [
+              {
+                "change": "modified",
+                "fields": [
+                  {
+                    "after": "give_item()\nluck = luck + 0.0000001",
+                    "before": "give_item(\"coin\", 2)\nluck = luck + 0.0000001",
+                    "field": "onEnter",
+                    "refsChanged": false
+                  }
+                ],
+                "id": "nd_000000000000000000000000N2",
+                "kind": "node",
+                "type": "branch"
+              },
+              {
+                "change": "modified",
+                "fields": [
+                  {
+                    "after": "holds(\"lantern\")",
+                    "before": "has_item(\"lantern\")",
+                    "field": "condition",
+                    "refsChanged": false
+                  }
+                ],
+                "from": "nd_000000000000000000000000N1",
+                "id": "cn_000000000000000000000000K3",
+                "kind": "connection",
+                "label": "Jump",
+                "to": "nd_000000000000000000000000N4"
+              }
+            ],
+            "omitted": 0
+          }
+        ],
+        "from": {
+          "contentHash": "sha256:7b2c99897efc0114d535a8816ce2fcd90280c7a76099a51f0aac766146013a9f",
+          "id": "snp_000000000000000000000000G1",
+          "kind": "snapshot",
+          "version": "1.4.0"
+        },
+        "project": {
+          "attributes": [],
+          "componentTypes": [],
+          "components": [],
+          "fields": [
+            {
+              "after": {
+                "name": "give_item",
+                "parameters": [],
+                "pure": false,
+                "returns": "bool"
+              },
+              "before": {
+                "name": "give_item",
+                "parameters": [
+                  {
+                    "name": "item",
+                    "type": "string"
+                  },
+                  {
+                    "name": "count",
+                    "type": "int"
+                  }
+                ],
+                "pure": false,
+                "returns": "int"
+              },
+              "field": "functions",
+              "function": "give_item"
+            },
+            {
+              "after": {
+                "name": "has_item",
+                "parameters": [
+                  {
+                    "name": "item",
+                    "type": "string"
+                  }
+                ],
+                "pure": true,
+                "returns": "bool"
+              },
+              "before": {
+                "description": "Whether the player has the item.",
+                "name": "has_item",
+                "parameters": [
+                  {
+                    "name": "item",
+                    "type": "string"
+                  }
+                ],
+                "pure": true,
+                "returns": "bool"
+              },
+              "field": "functions",
+              "function": "has_item"
+            },
+            {
+              "after": {
+                "name": "holds",
+                "parameters": [
+                  {
+                    "name": "item",
+                    "type": "string"
+                  }
+                ],
+                "pure": true,
+                "returns": "bool"
+              },
+              "field": "functions",
+              "function": "holds"
+            },
+            {
+              "before": {
+                "name": "weather",
+                "parameters": [],
+                "pure": true,
+                "returns": "string"
+              },
+              "field": "functions",
+              "function": "weather"
+            }
+          ],
+          "omitted": 0,
+          "variables": []
+        },
+        "schemaVersion": 1,
+        "summary": {
+          "added": 0,
+          "cosmetic": 0,
+          "kinds": {
+            "attribute": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 0,
+              "moved": 0,
+              "removed": 0
+            },
+            "board": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 0,
+              "moved": 0,
+              "removed": 0
+            },
+            "branch_output": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 0,
+              "moved": 0,
+              "removed": 0
+            },
+            "component": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 0,
+              "moved": 0,
+              "removed": 0
+            },
+            "component_type": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 0,
+              "moved": 0,
+              "removed": 0
+            },
+            "connection": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 1,
+              "moved": 0,
+              "removed": 0
+            },
+            "node": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 1,
+              "moved": 0,
+              "removed": 0
+            },
+            "project": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 1,
+              "moved": 0,
+              "removed": 0
+            },
+            "variable": {
+              "added": 0,
+              "cosmetic": 0,
+              "modified": 0,
+              "moved": 0,
+              "removed": 0
+            }
+          },
+          "modified": 3,
+          "moved": 0,
+          "removed": 0
+        },
+        "to": {
+          "contentHash": "sha256:149c18a595afd06716e0b880777d008a009a47b44a46a8df9d04093e9cdc817a",
+          "id": "snp_000000000000000000000000G1",
+          "kind": "snapshot",
+          "version": "1.4.0"
+        },
+        "truncated": false
+      },
+      "from": "functions",
+      "name": "redeclared-functions",
+      "to": "redeclared"
+    },
+    {
       "description": "Keys that the format does not define, which a consumer ignores, in an object of every kind of entity and at any depth, one that differs from a key that the format defines only by its case among them, and optional fields written with the value that the format leaves out, a board variable's resetOnEnter of false and an element's tags of [], are no change.",
       "diff": {
         "boards": [],
@@ -2286,7 +2712,7 @@
           "removed": 0
         },
         "to": {
-          "contentHash": "sha256:9ebd1cf8b6ff6ab12d663fb8ccd2d2d9465fff99ce3346e209c00b18c4dcab40",
+          "contentHash": "sha256:6678b79d16aa267b610f3ce28a9aced628ba270369e78514e4f59e41c7311309",
           "id": "snp_000000000000000000000000G1",
           "kind": "snapshot",
           "version": "1.4.0"

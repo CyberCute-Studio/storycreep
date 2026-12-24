@@ -34,6 +34,7 @@ import {
   ExprError,
   type Node as ExprNode,
   encode,
+  type FunctionType,
   Project,
   UsageError,
   versionOf,
@@ -73,9 +74,11 @@ import {
   tryParseRichTextOfAnySize,
 } from "@storycreep/shared/richtext";
 import { byCodePoints } from "../canvas/edit";
+import { canonical } from "../document/apply";
 import type { Doc } from "../document/doc";
 import { hundredths } from "../document/hundredths";
 import { compareChildren } from "../project/orderkey";
+import { functionKey, functionLabel } from "./stubs";
 
 /** What the projection reads of the document. */
 export type ProjectionSources = Pick<
@@ -200,12 +203,15 @@ export type StandIn = {
 
 /**
  * A variable, or a component's runtime attribute, of the snapshot, which
- * play mode's inspector lists with its value (FR-PLAY-02, plan note N79).
+ * play mode's inspector lists with its value (FR-PLAY-02, plan note N79), or
+ * a host function that the project declares, which it lists with its stub,
+ * the value that play mode answers every call of it with (FR-EXPR-05 AC2,
+ * plan note N150).
  */
 export type ProjectedValue = {
-  /** Its key of the runtime's state: the variable's ID, or attributeKey of the component and the attribute definition. */
+  /** Its key: of the runtime's state, the variable's ID, or attributeKey of the component and the attribute definition; and of a host function functionKey of its name, which no ID is. */
   readonly key: string;
-  /** Its name as an expression of its board names it: the variable's key, or the component's and the attribute's keys, as elara.trust. */
+  /** Its name as an expression of its board names it: the variable's key, or the component's and the attribute's keys, as elara.trust; and a host function's as functionLabel shows it, as has_item(). */
   readonly name: string;
   /** Its type, of which an enum's value is one of its options. */
   readonly type: "bool" | "int" | "float" | "string" | "enum";
@@ -222,6 +228,12 @@ export type ProjectedValue = {
       readonly kind: "attribute";
       readonly component: string;
       readonly attribute: string;
+    }
+  | {
+      readonly kind: "function";
+      readonly type: FunctionType;
+      /** The host function's name. */
+      readonly function: string;
     }
 );
 
@@ -243,7 +255,7 @@ export interface Projection {
    * (FR-PLAY-03).
    */
   readonly conditions: ReadonlyMap<string, ExprNode>;
-  /** The snapshot's variables, in the order of their IDs, and then each component's runtime attributes, in the order of the components' IDs and of their type's definitions, as the runtime holds them. */
+  /** The snapshot's variables, in the order of their IDs, and then each component's runtime attributes, in the order of the components' IDs and of their type's definitions, as the runtime holds them, and then each host function, by its name, whose stub the play session holds. */
   readonly values: readonly ProjectedValue[];
 }
 
@@ -381,6 +393,10 @@ export async function projectDraft(
   }
   const componentById = new Map(components.map((c) => [c.id, c]));
 
+  // The host functions that the project declares, sorted by name, as the
+  // server keeps them (FR-EXPR-05).
+  const functions = project.functions ?? [];
+
   // What the snapshot's expressions can name, as the server compiles them.
   let names: Project;
   try {
@@ -408,6 +424,7 @@ export async function projectDraft(
         id: n.id,
         jumper: n.type === "jumper",
       })),
+      functions,
     );
   } catch (e) {
     if (e instanceof UsageError) {
@@ -807,8 +824,13 @@ export async function projectDraft(
   }
 
   // The project's entry: its node, of its board, or its board's entry node.
+  // The project keeps it as it was sent, its IDs' letters in either case (the
+  // document's appliers), so its IDs are read as the server writes them.
   let entry: Entry | undefined;
-  const e = project.entry;
+  const e = {
+    board_id: canonical(project.entry.board_id),
+    node_id: canonical(project.entry.node_id),
+  };
   if (e.node_id !== undefined) {
     const n = nodes.get(e.node_id);
     if (
@@ -841,6 +863,21 @@ export async function projectDraft(
 
   const settings: Settings = {
     ...(entry === undefined ? {} : { entry }),
+    ...(functions.length === 0
+      ? {}
+      : {
+          functions: functions.map(
+            ({ description, name, parameters, pure, returns }) => ({
+              ...(description === undefined || description === ""
+                ? {}
+                : { description }),
+              name,
+              parameters,
+              pure,
+              returns,
+            }),
+          ),
+        }),
     schemaVersion: 1,
     signals: [...signals].sort(byCodePoints),
   };
@@ -917,7 +954,9 @@ export async function projectDraft(
     all += `${path} ${sums[i]}\n`;
   });
   const manifest: Manifest = {
-    astVersion: versionOf(asts),
+    astVersion: versionOf(asts, (name) =>
+      functions.some((f) => f.name === name),
+    ),
     // In the order of the boards' IDs, as the boards are.
     boards: index,
     counts: {
@@ -971,6 +1010,16 @@ export async function projectDraft(
         });
       }
     }
+  }
+  for (const f of functions) {
+    values.push({
+      kind: "function",
+      key: functionKey(f.name),
+      function: f.name,
+      name: functionLabel(f.name),
+      type: f.returns,
+      options: [],
+    });
   }
   return {
     files,

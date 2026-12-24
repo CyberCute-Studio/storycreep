@@ -12,7 +12,7 @@ import (
 )
 
 const commentAny = `-- name: CommentAny :one
-SELECT c.id, c.workspace_id, c.project_id, c.parent_id, c.thread_id, c.thread_at, c.node_id, c.connection_id, c.board_id, c.variable_id, c.body, c.rev, c.resolved_at, c.resolved_by, c.edited_at, c.deleted_at, c.created_by, c.created_at, c.updated_at, t.target_live::boolean AS target_live,
+SELECT c.id, c.workspace_id, c.project_id, c.parent_id, c.thread_id, c.thread_at, c.node_id, c.connection_id, c.board_id, c.variable_id, c.body, c.rev, c.resolved_at, c.resolved_by, c.edited_at, c.deleted_at, c.created_by, c.created_at, c.updated_at, c.playtest_version, c.playtest_link_name, c.tester_name, t.target_live::boolean AS target_live,
     EXISTS (SELECT 1 FROM comment k WHERE k.workspace_id = c.workspace_id AND k.project_id = c.project_id
         AND k.thread_id = c.thread_id AND k.deleted_at IS NULL) AS thread_kept
 FROM comment c
@@ -61,6 +61,9 @@ func (q *Queries) CommentAny(ctx context.Context, arg CommentAnyParams) (Comment
 		&i.Comment.CreatedBy,
 		&i.Comment.CreatedAt,
 		&i.Comment.UpdatedAt,
+		&i.Comment.PlaytestVersion,
+		&i.Comment.PlaytestLinkName,
+		&i.Comment.TesterName,
 		&i.TargetLive,
 		&i.ThreadKept,
 	)
@@ -282,7 +285,8 @@ func (q *Queries) CommentTarget(ctx context.Context, arg CommentTargetParams) (C
 
 const comments = `-- name: Comments :many
 SELECT c.id, c.project_id, c.thread_id, c.parent_id, c.body, c.rev, c.resolved_at, c.resolved_by, c.edited_at,
-    c.deleted_at, c.created_by, c.created_at, c.updated_at, c.thread_at, t.target_type::text AS target_type,
+    c.deleted_at, c.created_by, c.playtest_version, c.playtest_link_name, c.tester_name, c.created_at, c.updated_at,
+    c.thread_at, t.target_type::text AS target_type,
     t.target_id::uuid AS target_id, b.id AS target_board_id, b.name AS board_name, tn.id AS target_node_id,
     tn.title AS node_title, a.display_name AS author_name, rb.display_name AS resolver_name
 FROM comment c
@@ -330,28 +334,31 @@ type CommentsParams struct {
 }
 
 type CommentsRow struct {
-	ID            pgtype.UUID
-	ProjectID     pgtype.UUID
-	ThreadID      pgtype.UUID
-	ParentID      pgtype.UUID
-	Body          []byte
-	Rev           int64
-	ResolvedAt    pgtype.Timestamptz
-	ResolvedBy    pgtype.UUID
-	EditedAt      pgtype.Timestamptz
-	DeletedAt     pgtype.Timestamptz
-	CreatedBy     pgtype.UUID
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
-	ThreadAt      pgtype.Timestamptz
-	TargetType    string
-	TargetID      pgtype.UUID
-	TargetBoardID pgtype.UUID
-	BoardName     pgtype.Text
-	TargetNodeID  pgtype.UUID
-	NodeTitle     pgtype.Text
-	AuthorName    pgtype.Text
-	ResolverName  pgtype.Text
+	ID               pgtype.UUID
+	ProjectID        pgtype.UUID
+	ThreadID         pgtype.UUID
+	ParentID         pgtype.UUID
+	Body             []byte
+	Rev              int64
+	ResolvedAt       pgtype.Timestamptz
+	ResolvedBy       pgtype.UUID
+	EditedAt         pgtype.Timestamptz
+	DeletedAt        pgtype.Timestamptz
+	CreatedBy        pgtype.UUID
+	PlaytestVersion  pgtype.Text
+	PlaytestLinkName pgtype.Text
+	TesterName       pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	ThreadAt         pgtype.Timestamptz
+	TargetType       string
+	TargetID         pgtype.UUID
+	TargetBoardID    pgtype.UUID
+	BoardName        pgtype.Text
+	TargetNodeID     pgtype.UUID
+	NodeTitle        pgtype.Text
+	AuthorName       pgtype.Text
+	ResolverName     pgtype.Text
 }
 
 // Comments returns at most max_rows of the comments of the project's threads
@@ -406,6 +413,9 @@ func (q *Queries) Comments(ctx context.Context, arg CommentsParams) ([]CommentsR
 			&i.EditedAt,
 			&i.DeletedAt,
 			&i.CreatedBy,
+			&i.PlaytestVersion,
+			&i.PlaytestLinkName,
+			&i.TesterName,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.ThreadAt,
@@ -430,7 +440,8 @@ func (q *Queries) Comments(ctx context.Context, arg CommentsParams) ([]CommentsR
 
 const commentsByID = `-- name: CommentsByID :many
 SELECT c.id, c.project_id, c.thread_id, c.parent_id, c.body, c.rev, c.resolved_at, c.resolved_by, c.edited_at,
-    c.deleted_at, c.created_by, c.created_at, c.updated_at, c.thread_at, t.target_type::text AS target_type,
+    c.deleted_at, c.created_by, c.playtest_version, c.playtest_link_name, c.tester_name, c.created_at, c.updated_at,
+    c.thread_at, t.target_type::text AS target_type,
     t.target_id::uuid AS target_id, b.id AS target_board_id, b.name AS board_name, tn.id AS target_node_id,
     tn.title AS node_title, a.display_name AS author_name, rb.display_name AS resolver_name
 FROM comment c
@@ -450,28 +461,31 @@ type CommentsByIDParams struct {
 }
 
 type CommentsByIDRow struct {
-	ID            pgtype.UUID
-	ProjectID     pgtype.UUID
-	ThreadID      pgtype.UUID
-	ParentID      pgtype.UUID
-	Body          []byte
-	Rev           int64
-	ResolvedAt    pgtype.Timestamptz
-	ResolvedBy    pgtype.UUID
-	EditedAt      pgtype.Timestamptz
-	DeletedAt     pgtype.Timestamptz
-	CreatedBy     pgtype.UUID
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
-	ThreadAt      pgtype.Timestamptz
-	TargetType    string
-	TargetID      pgtype.UUID
-	TargetBoardID pgtype.UUID
-	BoardName     pgtype.Text
-	TargetNodeID  pgtype.UUID
-	NodeTitle     pgtype.Text
-	AuthorName    pgtype.Text
-	ResolverName  pgtype.Text
+	ID               pgtype.UUID
+	ProjectID        pgtype.UUID
+	ThreadID         pgtype.UUID
+	ParentID         pgtype.UUID
+	Body             []byte
+	Rev              int64
+	ResolvedAt       pgtype.Timestamptz
+	ResolvedBy       pgtype.UUID
+	EditedAt         pgtype.Timestamptz
+	DeletedAt        pgtype.Timestamptz
+	CreatedBy        pgtype.UUID
+	PlaytestVersion  pgtype.Text
+	PlaytestLinkName pgtype.Text
+	TesterName       pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	ThreadAt         pgtype.Timestamptz
+	TargetType       string
+	TargetID         pgtype.UUID
+	TargetBoardID    pgtype.UUID
+	BoardName        pgtype.Text
+	TargetNodeID     pgtype.UUID
+	NodeTitle        pgtype.Text
+	AuthorName       pgtype.Text
+	ResolverName     pgtype.Text
 }
 
 // CommentsByID returns the project's comments whose IDs are among ids,
@@ -500,6 +514,9 @@ func (q *Queries) CommentsByID(ctx context.Context, arg CommentsByIDParams) ([]C
 			&i.EditedAt,
 			&i.DeletedAt,
 			&i.CreatedBy,
+			&i.PlaytestVersion,
+			&i.PlaytestLinkName,
+			&i.TesterName,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.ThreadAt,
@@ -558,25 +575,29 @@ const insertComment = `-- name: InsertComment :exec
 
 WITH posted AS (SELECT clock_timestamp() AS at)
 INSERT INTO comment (id, workspace_id, project_id, parent_id, node_id, connection_id, board_id, variable_id, body,
-    created_by, created_at, updated_at, thread_at)
+    created_by, playtest_version, playtest_link_name, tester_name, created_at, updated_at, thread_at)
 SELECT $1, $2, $3, $4, $5, $6,
-    $7, $8, $9, $10, posted.at, posted.at,
+    $7, $8, $9, $10, $11,
+    $12, $13, posted.at, posted.at,
     coalesce((SELECT p.thread_at FROM comment p WHERE p.workspace_id = $2 AND p.project_id = $3
         AND p.id = $4), posted.at)
 FROM posted
 `
 
 type InsertCommentParams struct {
-	ID           pgtype.UUID
-	WorkspaceID  pgtype.UUID
-	ProjectID    pgtype.UUID
-	ParentID     pgtype.UUID
-	NodeID       pgtype.UUID
-	ConnectionID pgtype.UUID
-	BoardID      pgtype.UUID
-	VariableID   pgtype.UUID
-	Body         []byte
-	CreatedBy    pgtype.UUID
+	ID               pgtype.UUID
+	WorkspaceID      pgtype.UUID
+	ProjectID        pgtype.UUID
+	ParentID         pgtype.UUID
+	NodeID           pgtype.UUID
+	ConnectionID     pgtype.UUID
+	BoardID          pgtype.UUID
+	VariableID       pgtype.UUID
+	Body             []byte
+	CreatedBy        pgtype.UUID
+	PlaytestVersion  pgtype.Text
+	PlaytestLinkName pgtype.Text
+	TesterName       pgtype.Text
 }
 
 // Threaded comments (package comment, PRD FR-COMMENT-01). comment is a tenant
@@ -599,7 +620,9 @@ type InsertCommentParams struct {
 // (now()), before it waited for that lock behind the project's other
 // batches, so that of two comments of the project's batches the one posted
 // later is later, as a reply after another of its thread, and in the pages
-// of the list after it.
+// of the list after it. The feedback of a playtest has no author, but the
+// version that was played, the name of the link that it came through, and the
+// tester's name, if they gave one (FR-PLAY-07).
 func (q *Queries) InsertComment(ctx context.Context, arg InsertCommentParams) error {
 	_, err := q.db.Exec(ctx, insertComment,
 		arg.ID,
@@ -612,6 +635,9 @@ func (q *Queries) InsertComment(ctx context.Context, arg InsertCommentParams) er
 		arg.VariableID,
 		arg.Body,
 		arg.CreatedBy,
+		arg.PlaytestVersion,
+		arg.PlaytestLinkName,
+		arg.TesterName,
 	)
 	return err
 }

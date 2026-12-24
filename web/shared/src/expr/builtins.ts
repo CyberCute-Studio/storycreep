@@ -20,6 +20,43 @@ export const TY_NUMBER = TY_INT | TY_FLOAT;
 /** The types of the language's values. */
 export const TY_VALUE = TY_BOOL | TY_INT | TY_FLOAT | TY_STRING;
 
+/**
+ * The types of a host function's parameters, and of what it gives: those of
+ * the language's values.
+ */
+export type FunctionType = "bool" | "int" | "float" | "string";
+
+/** A parameter of a host function. */
+export interface FunctionParameter {
+  readonly name: string;
+  readonly type: FunctionType;
+}
+
+/**
+ * A host function (FR-EXPR-05): one that the project declares and the game
+ * that plays it registers, which its expressions call by its name, as they
+ * call a built-in. A project's declaration comes before a built-in of the
+ * same name, which only a later version of the language can add, as no
+ * project declares a function by the name of one that the language has
+ * (isBuiltin), so that a project keeps its meaning.
+ */
+export interface HostFunction {
+  readonly name: string;
+  /**
+   * The function's parameters, in order, at most MAX_ARGUMENTS, all of which
+   * a call gives.
+   */
+  readonly parameters: readonly FunctionParameter[];
+  /** The type of what the function gives. */
+  readonly returns: FunctionType;
+  /**
+   * Whether the function has no effect, so that a condition may call it; one
+   * that is not pure is called only in a script, as a value or as a
+   * statement, which drops what it gives.
+   */
+  readonly pure: boolean;
+}
+
 // typeNames name each type, in the order that an error's expected lists
 // them.
 const typeNames: readonly [TypeSet, TypeName][] = [
@@ -153,11 +190,25 @@ export function builtins(): string[] {
 }
 
 /**
+ * Reports whether name is a built-in function's, or node, whose call is a
+ * node reference rather than a function's (§5.8.4): a name that a project
+ * declares no host function by (FR-EXPR-05).
+ */
+export function isBuiltin(name: string): boolean {
+  return BUILTINS.has(name) || name === "node";
+}
+
+/**
  * The ast_version of this module's language (FR-EXPR-04): the highest of its
  * constructs', the newest that check accepts and that a runtime must support
  * to evaluate every AST that it accepts.
  */
-export const AST_VERSION = 1;
+export const AST_VERSION = 2;
+
+// The ast_version that introduced the call of a host function (FR-EXPR-05),
+// a function that the project declares: a runtime of an older one takes each
+// call that is not of a built-in for an unknown construct.
+const HOST_VERSION = 2;
 
 // The ast_version that introduced each node kind and operator, or last
 // changed what it does (FR-EXPR-04).
@@ -200,15 +251,22 @@ const assignVersions: Record<AssignOp, number> = {
 /**
  * Returns the ast_version of the ASTs, as a snapshot's manifest declares it
  * of its expressions' ASTs (FR-EXPR-04, PRD §6.4): the highest of the node
- * kinds, the operators, and the built-ins that they use, or 1, the first, for
- * none. A node that is none of an AST's at its place counts for nothing, nor
- * do its children, a list of a node's that is no list holds none
- * (eachChild), and a node that it reaches twice counts once, so that it
- * never reads without end. It takes the ASTs as an array, as the Go
- * function takes a slice, so that a snapshot's, however many, are never a
- * call's arguments, of which an engine takes some hundred thousand at most.
+ * kinds, the operators, the built-ins, and the calls of host functions that
+ * they use, or 1, the first, for none. declares reports whether the project
+ * declares a host function of a name, whose call is one of it though a later
+ * version of the language has a built-in of the name (Project.function); a
+ * call of what neither has counts as one of a host function. A node that is
+ * none of an AST's at its place counts for nothing, nor do its children, a
+ * list of a node's that is no list holds none (eachChild), and a node that it
+ * reaches twice counts once, so that it never reads without end. It takes the
+ * ASTs as an array, as the Go function takes a slice, so that a snapshot's,
+ * however many, are never a call's arguments, of which an engine takes some
+ * hundred thousand at most.
  */
-export function versionOf(asts: readonly Node[]): number {
+export function versionOf(
+  asts: readonly Node[],
+  declares: (name: string) => boolean,
+): number {
   let v = 1;
   const seen = new Set<Node>();
   const stack: [Node, Place][] = asts.map((n) => [n, "root"]);
@@ -218,15 +276,19 @@ export function versionOf(asts: readonly Node[]): number {
       continue;
     }
     seen.add(n);
-    v = Math.max(v, constructVersion(n));
+    v = Math.max(v, constructVersion(n, declares));
     eachChild(n, (c, place) => stack.push([c, place]));
   }
   return v;
 }
 
 // constructVersion returns the ast_version of n's own construct: of its
-// kind, and of its operator or its function, if it has one.
-function constructVersion(n: Node): number {
+// kind, and of its operator or its function, if it has one, a host
+// function's where declares has its name (versionOf).
+function constructVersion(
+  n: Node,
+  declares: (name: string) => boolean,
+): number {
   const v = versionIn(kindVersions, n.kind);
   switch (n.kind) {
     case "unary":
@@ -236,7 +298,11 @@ function constructVersion(n: Node): number {
     case "assign":
       return Math.max(v, versionIn(assignVersions, n.op));
     case "call":
-      return Math.max(v, BUILTINS.get(n.function)?.version ?? 0);
+      return Math.max(
+        v,
+        (declares(n.function) ? undefined : BUILTINS.get(n.function))
+          ?.version ?? HOST_VERSION,
+      );
   }
   return v;
 }

@@ -333,6 +333,10 @@
           "description": "The field's name, as its file has it, as key or condition; componentType and order for an attribute definition's component type and its place among the type's, from 0; and branch for a branch output's branch.",
           "type": "string"
         },
+        "function": {
+          "description": "Of the project's functions, the name of the host function whose declaration this is.",
+          "type": "string"
+        },
         "refsChanged": {
           "description": "Of an expression, whether the variables, the components' attributes, and the nodes that it names differ between the two sides.",
           "type": "boolean"
@@ -419,7 +423,7 @@
           "type": "array"
         },
         "fields": {
-          "description": "The changes of the project's own fields, its name and slug, as its manifest has them, and its entry and signals, as its settings have them, sorted by field, [] for none.",
+          "description": "The changes of the project's own fields, its name and slug, as its manifest has them, and its entry, its signals, and each host function that it declares, as its settings have them, sorted by field, the functions by their names, [] for none.",
           "items": {
             "$ref": "#/$defs/FieldChange"
           },

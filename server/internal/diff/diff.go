@@ -82,7 +82,7 @@ type ProjectChanges struct {
 	Attributes     []EntityChange `json:"attributes" nullable:"false" doc:"The changes of the component types' attribute definitions, sorted by ID, [] for none."`
 	ComponentTypes []EntityChange `json:"componentTypes" nullable:"false" doc:"The changes of the component types, sorted by ID, [] for none."`
 	Components     []EntityChange `json:"components" nullable:"false" doc:"The changes of the components, sorted by ID, [] for none."`
-	Fields         []FieldChange  `json:"fields" nullable:"false" doc:"The changes of the project's own fields, its name and slug, as its manifest has them, and its entry and signals, as its settings have them, sorted by field, [] for none."`
+	Fields         []FieldChange  `json:"fields" nullable:"false" doc:"The changes of the project's own fields, its name and slug, as its manifest has them, and its entry, its signals, and each host function that it declares, as its settings have them, sorted by field, the functions by their names, [] for none."`
 	Omitted        int            `json:"omitted" minimum:"0" doc:"How many changes of the project's variables, component types, attribute definitions, and components were left out to size the diff, 0 for none."`
 	Variables      []EntityChange `json:"variables" nullable:"false" doc:"The changes of the variables, global and of each board, sorted by ID, [] for none."`
 }
@@ -152,6 +152,7 @@ type FieldChange struct {
 	Attribute   string    `json:"attribute,omitempty" doc:"Of a component's attributes, the attribute definition's ID whose value this is."`
 	Before      any       `json:"before,omitempty" doc:"The field's value on the from side, as after has it. Without it, the from side does not have the field."`
 	Field       string    `json:"field" doc:"The field's name, as its file has it, as key or condition; componentType and order for an attribute definition's component type and its place among the type's, from 0; and branch for a branch output's branch."`
+	Function    string    `json:"function,omitempty" doc:"Of the project's functions, the name of the host function whose declaration this is."`
 	RefsChanged *bool     `json:"refsChanged,omitempty" doc:"Of an expression, whether the variables, the components' attributes, and the nodes that it names differ between the two sides."`
 	Words       []WordRun `json:"words,omitempty" nullable:"false" doc:"Of a rich text, the word-level diff of its plain texts, before into after, in order."`
 

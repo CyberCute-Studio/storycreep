@@ -171,7 +171,7 @@ func (q *Queries) AuthoringBoards(ctx context.Context, arg AuthoringBoardsParams
 
 const authoringComments = `-- name: AuthoringComments :many
 SELECT c.id, c.parent_id, c.thread_id, c.body, c.resolved_at, c.resolved_by, c.edited_at, c.deleted_at, c.created_by,
-    c.created_at, t.target_type::text AS target_type, t.target_id::uuid AS target_id
+    c.playtest_version, c.playtest_link_name, c.tester_name, c.created_at, t.target_type::text AS target_type, t.target_id::uuid AS target_id
 FROM comment c
 JOIN comment_thread_target t ON t.workspace_id = c.workspace_id AND t.project_id = c.project_id
     AND t.thread_id = c.thread_id
@@ -188,18 +188,21 @@ type AuthoringCommentsParams struct {
 }
 
 type AuthoringCommentsRow struct {
-	ID         pgtype.UUID
-	ParentID   pgtype.UUID
-	ThreadID   pgtype.UUID
-	Body       []byte
-	ResolvedAt pgtype.Timestamptz
-	ResolvedBy pgtype.UUID
-	EditedAt   pgtype.Timestamptz
-	DeletedAt  pgtype.Timestamptz
-	CreatedBy  pgtype.UUID
-	CreatedAt  pgtype.Timestamptz
-	TargetType string
-	TargetID   pgtype.UUID
+	ID               pgtype.UUID
+	ParentID         pgtype.UUID
+	ThreadID         pgtype.UUID
+	Body             []byte
+	ResolvedAt       pgtype.Timestamptz
+	ResolvedBy       pgtype.UUID
+	EditedAt         pgtype.Timestamptz
+	DeletedAt        pgtype.Timestamptz
+	CreatedBy        pgtype.UUID
+	PlaytestVersion  pgtype.Text
+	PlaytestLinkName pgtype.Text
+	TesterName       pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	TargetType       string
+	TargetID         pgtype.UUID
 }
 
 // AuthoringComments returns the comments of the project's threads that are
@@ -224,6 +227,9 @@ func (q *Queries) AuthoringComments(ctx context.Context, arg AuthoringCommentsPa
 			&i.EditedAt,
 			&i.DeletedAt,
 			&i.CreatedBy,
+			&i.PlaytestVersion,
+			&i.PlaytestLinkName,
+			&i.TesterName,
 			&i.CreatedAt,
 			&i.TargetType,
 			&i.TargetID,
@@ -747,7 +753,7 @@ func (q *Queries) AuthoringPeople(ctx context.Context, ids []pgtype.UUID) ([]Aut
 }
 
 const authoringPlayStates = `-- name: AuthoringPlayStates :many
-SELECT id, name, state, names, created_by, created_at FROM live_play_state
+SELECT id, name, state, names, stubs, created_by, created_at FROM live_play_state
 WHERE workspace_id = $1 AND project_id = $2 ORDER BY id
 `
 
@@ -761,6 +767,7 @@ type AuthoringPlayStatesRow struct {
 	Name      string
 	State     []byte
 	Names     []byte
+	Stubs     []byte
 	CreatedBy pgtype.UUID
 	CreatedAt pgtype.Timestamptz
 }
@@ -781,6 +788,7 @@ func (q *Queries) AuthoringPlayStates(ctx context.Context, arg AuthoringPlayStat
 			&i.Name,
 			&i.State,
 			&i.Names,
+			&i.Stubs,
 			&i.CreatedBy,
 			&i.CreatedAt,
 		); err != nil {

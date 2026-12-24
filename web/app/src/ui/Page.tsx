@@ -86,11 +86,21 @@ export function RefusalAlert({ refusal }: { refusal?: Refusal }) {
 }
 
 /** Where a form says that what it asked for was done, as a live region. */
-export function Status({ message }: { message?: string }) {
+export function Status({
+  message,
+  of,
+}: {
+  message?: string;
+  /** What the message is of, as the ID of what was revoked, for messages that may follow one another with the same text: one of another thing is an element of its own, so that a screen reader reads it too. */
+  of?: string;
+}) {
   return (
     <div role="status">
       {message !== undefined && (
-        <p className="rounded-md border border-border bg-surface px-4 py-3">
+        <p
+          key={of}
+          className="rounded-md border border-border bg-surface px-4 py-3"
+        >
           {message}
         </p>
       )}

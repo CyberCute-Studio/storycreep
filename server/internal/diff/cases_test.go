@@ -215,6 +215,41 @@ var corpusCases = []corpusCase{
 		],
 		"summary": {"added": 2, "modified": 1, "removed": 1, "kinds": {"board": {"added": 1, "modified": 1, "removed": 1}, "node": {"added": 1}}}
 	}`},
+	{"functions", "A host function that only the to side declares is a change of the project's field functions, " +
+		"with its name, and its declaration after and none before; and an expression that calls one names no " +
+		"other variable, attribute, or node for it.", "base", "functions", `{
+		"boards": [
+			{"board": <@B1>, "changes": [
+				{"change": "modified", "fields": [{"after": "give_item(\"coin\", 2)\nluck = luck + 0.0000001", "before": "luck = luck + 0.0000001", "field": "onEnter", "refsChanged": false}], "id": "<N2>", "kind": "node", "type": "branch"},
+				{"change": "modified", "fields": [{"after": "has_item(\"lantern\")", "field": "condition", "refsChanged": false}], "from": "<N1>", "id": "<K3>", "kind": "connection", "label": "Jump", "to": "<N4>"}
+			]}
+		],
+		"project": {"fields": [
+			{"after": {"name": "give_item", "parameters": [{"name": "item", "type": "string"}, {"name": "count", "type": "int"}], "pure": false, "returns": "int"}, "field": "functions", "function": "give_item"},
+			{"after": {"description": "Whether the player has the item.", "name": "has_item", "parameters": [{"name": "item", "type": "string"}], "pure": true, "returns": "bool"}, "field": "functions", "function": "has_item"},
+			{"after": {"name": "roll", "parameters": [{"name": "sides", "type": "int"}], "pure": false, "returns": "int"}, "field": "functions", "function": "roll"},
+			{"after": {"name": "weather", "parameters": [], "pure": true, "returns": "string"}, "field": "functions", "function": "weather"}
+		]},
+		"summary": {"modified": 3, "kinds": {"connection": {"modified": 1}, "node": {"modified": 1}, "project": {"modified": 1}}}
+	}`},
+	{"redeclared-functions", "A host function whose declaration changed has it whole on both sides, one that the to " +
+		"side declares no more has none after, and one that neither changed is no change; the changes are in the " +
+		"order of the functions' names, and all of them are one change of the project's.", "functions",
+		"redeclared", `{
+		"boards": [
+			{"board": <@B1>, "changes": [
+				{"change": "modified", "fields": [{"after": "give_item()\nluck = luck + 0.0000001", "before": "give_item(\"coin\", 2)\nluck = luck + 0.0000001", "field": "onEnter", "refsChanged": false}], "id": "<N2>", "kind": "node", "type": "branch"},
+				{"change": "modified", "fields": [{"after": "holds(\"lantern\")", "before": "has_item(\"lantern\")", "field": "condition", "refsChanged": false}], "from": "<N1>", "id": "<K3>", "kind": "connection", "label": "Jump", "to": "<N4>"}
+			]}
+		],
+		"project": {"fields": [
+			{"after": {"name": "give_item", "parameters": [], "pure": false, "returns": "bool"}, "before": {"name": "give_item", "parameters": [{"name": "item", "type": "string"}, {"name": "count", "type": "int"}], "pure": false, "returns": "int"}, "field": "functions", "function": "give_item"},
+			{"after": {"name": "has_item", "parameters": [{"name": "item", "type": "string"}], "pure": true, "returns": "bool"}, "before": {"description": "Whether the player has the item.", "name": "has_item", "parameters": [{"name": "item", "type": "string"}], "pure": true, "returns": "bool"}, "field": "functions", "function": "has_item"},
+			{"after": {"name": "holds", "parameters": [{"name": "item", "type": "string"}], "pure": true, "returns": "bool"}, "field": "functions", "function": "holds"},
+			{"before": {"name": "weather", "parameters": [], "pure": true, "returns": "string"}, "field": "functions", "function": "weather"}
+		]},
+		"summary": {"modified": 3, "kinds": {"connection": {"modified": 1}, "node": {"modified": 1}, "project": {"modified": 1}}}
+	}`},
 	{"ignored", "Keys that the format does not define, which a consumer ignores, in an object of every kind of " +
 		"entity and at any depth, one that differs from a key that the format defines only by its case among " +
 		"them, and optional fields written with the value that the format leaves out, a board variable's " +

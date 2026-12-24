@@ -231,7 +231,8 @@ func TestRouteClassification(t *testing.T) {
 // the probes, the instance's own description and the API's document, first-
 // run setup, and what a user without a session does: registering, signing
 // in, resetting a password, verifying an address, cancelling the deletion of
-// their account with its link, and looking up and accepting an invitation.
+// their account with its link, looking up and accepting an invitation, and
+// playing a snapshot with a playtest link and leaving feedback with it.
 // Every other route needs a session or an API token, which
 // TestEveryRouteNeedsCredentials checks, so that a route that loses its
 // credentials, as one that a change declares public, fails here.
@@ -256,6 +257,8 @@ var publicRoutes = map[api.Route]bool{
 	{Method: http.MethodPost, Pattern: "/api/v1/auth/verify-email"}:            true,
 	{Method: http.MethodPost, Pattern: "/api/v1/invites/lookup"}:               true,
 	{Method: http.MethodPost, Pattern: "/api/v1/invites/register"}:             true,
+	{Method: http.MethodPost, Pattern: "/api/v1/playtests/content"}:            true,
+	{Method: http.MethodPost, Pattern: "/api/v1/playtests/feedback"}:           true,
 	{Method: http.MethodPost, Pattern: "/api/v1/setup"}:                        true,
 }
 
@@ -397,8 +400,8 @@ var guardedFirst = map[api.Route]api.Code{
 
 // authRoutes are the routes that count in the auth bucket (plan notes N23,
 // N35), each of which authLimitDoc names, as the description of every one of
-// them says: signing in and the other requests about credentials, and
-// making, listing, and revoking API tokens, in which no request made with a
+// them says: signing in and the other requests about credentials, making a
+// playtest link, and making, listing, and revoking API tokens, in which no request made with a
 // token counts, so that a token whose requests use up its owner's limits of
 // reading and of changing something cannot keep its owner from finding and
 // revoking it (TestTokenCannotLockOutItsOwner). Signing out and the routes of
@@ -430,10 +433,18 @@ var authRoutes = map[api.Route]bool{
 	{Method: http.MethodPost, Pattern: "/api/v1/invites/register"}:                                     true,
 	{Method: http.MethodPost, Pattern: "/api/v1/workspaces/{workspace_id}/tokens"}:                     true,
 	{Method: http.MethodPost, Pattern: "/api/v1/projects/{project_id}/tokens"}:                         true,
+	{Method: http.MethodPost, Pattern: "/api/v1/projects/{project_id}/playtest-links"}:                 true,
 	{Method: http.MethodGet, Pattern: "/api/v1/workspaces/{workspace_id}/tokens"}:                      true,
 	{Method: http.MethodGet, Pattern: "/api/v1/projects/{project_id}/tokens"}:                          true,
 	{Method: http.MethodDelete, Pattern: "/api/v1/workspaces/{workspace_id}/tokens/{token_id}"}:        true,
 	{Method: http.MethodDelete, Pattern: "/api/v1/projects/{project_id}/tokens/{token_id}"}:            true,
+}
+
+// playtestRoutes are the routes that whoever holds a playtest link plays with,
+// without an account, which count in a bucket of their own (PRD FR-PLAY-07).
+var playtestRoutes = map[api.Route]bool{
+	{Method: http.MethodPost, Pattern: "/api/v1/playtests/content"}:  true,
+	{Method: http.MethodPost, Pattern: "/api/v1/playtests/feedback"}: true,
 }
 
 // exportRoutes are the routes that count in the export bucket (PRD
@@ -465,8 +476,8 @@ var exportRoutes = map[api.Route]bool{
 
 // TestEveryRouteRateLimited checks that a rate limit counts every route of
 // the API (PRD FR-API-04, NFR-SEC-06): each counts in the auth bucket if it
-// is one of authRoutes, in the export bucket if it is one of exportRoutes,
-// and otherwise in the read bucket if it is a GET and
+// is one of authRoutes, in the export bucket if it is one of exportRoutes, in
+// the playtest bucket if it is one of playtestRoutes, and otherwise in the read bucket if it is a GET and
 // in the write bucket if it is not, and only the health and readiness
 // probes, /version, and the pages count in none. The description of each
 // route of the auth bucket says what its limit is (authLimitDoc), as the
@@ -500,6 +511,8 @@ func TestEveryRouteRateLimited(t *testing.T) {
 			want = api.BucketConnect
 		case exportRoutes[r]:
 			want = api.BucketExport
+		case playtestRoutes[r]:
+			want = api.BucketPlaytest
 		case r.Method == http.MethodGet:
 			want = api.BucketRead
 		}
@@ -557,6 +570,7 @@ func TestEveryRouteRateLimited(t *testing.T) {
 		{http.MethodGet, workspaceTokensPath(f.ws)},
 		{http.MethodGet, realtimePath},
 		{http.MethodGet, projectPath(project) + "/draft/export"},
+		{http.MethodPost, playtestContentPath},
 	} {
 		if res := send(f.s.main, r.method, r.path, []byte("{}"), "", with(owner.header(true), client)); res.status ==
 			http.StatusTooManyRequests {

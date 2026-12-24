@@ -11,11 +11,15 @@
 // nodes that no longer are, or that are jumpers, dropped, and a cursor at a
 // node where the flow can no longer rest replaced by a start at the entry of
 // its board, or of the project; this names what it reports as the panel
-// says it. Play imports it once play starts, as it imports the runtime
-// (session.ts).
+// says it. The stubs that the state was saved with, which are no part of the
+// save state, are read by the same rules (loadStubs). Play imports it once
+// play starts, as it imports the runtime (session.ts).
 
-import type { StateReport } from "@storycreep/shared/flow";
+import { zeroOf } from "@storycreep/shared/expr";
+import type { HostFunction, Value } from "@storycreep/shared/expr/compile";
+import { resultOf, type StateReport } from "@storycreep/shared/flow";
 import type { SaveState } from "@storycreep/shared/save-state";
+import { functionKey, functionLabel, type SavedStubs, stubOf } from "./stubs";
 
 /** The names of a saved state's values, as play named them as it saved the state (PlayStateNames of the API). */
 export interface SavedNames {
@@ -29,7 +33,7 @@ export interface SavedNames {
 
 /** A value of a saved state that loading dropped, as its entity no longer is one of the snapshot's. */
 export interface DroppedValue {
-  /** Its key of the runtime's state: the variable's ID, or attributeKey of the component and the attribute definition. */
+  /** Its key: the variable's ID, attributeKey of the component and the attribute definition, or functionKey of the host function's name. */
   readonly key: string;
   /** Its name as play named it as it saved the state, or undefined for none. */
   readonly name: string | undefined;
@@ -46,20 +50,73 @@ export type CursorFallback =
 
 /**
  * What loading a saved state could not keep as it was saved (PRD §8.5,
- * FR-PLAY-05 AC2), each list of the variables' values first and then the
- * attributes', each in the order of their keys.
+ * FR-PLAY-05 AC2), each list of the variables' values first, then the
+ * attributes', and then the host functions' stubs, each in the order of their
+ * keys.
  */
 export interface LoadReport {
-  /** The values of the variables and the runtime attributes that the snapshot no longer has, which loading dropped. */
+  /** The values of the variables and the runtime attributes, and the stubs of the host functions, that the snapshot no longer has, which loading dropped. */
   readonly dropped: readonly DroppedValue[];
   /** How many visit counts of the nodes that the snapshot no longer has, or that are jumpers, which the flow counts no visit of, loading dropped. */
   readonly droppedVisits: number;
-  /** The keys of the snapshot's values that the state holds none of, as those added since it was saved, which loading gave their values in the snapshot. */
+  /** The keys of the snapshot's values that the state holds none of, as those added since it was saved, which loading gave their values in the snapshot, and a host function's stub its type's zero value. */
   readonly defaulted: readonly string[];
-  /** The keys of the snapshot's values whose saved value their declarations no longer read, as of a type or the options that changed, which loading gave their values in the snapshot. */
+  /** The keys of the snapshot's values whose saved value their declarations no longer read, as of a type or the options that changed, which loading gave their values in the snapshot, and a host function's stub its type's zero value. */
   readonly retyped: readonly string[];
   /** Where play started instead, of a cursor at a node that the snapshot no longer has, or where the flow can no longer rest; absent where the state's cursor loaded, or it has none. */
   readonly cursor?: CursorFallback;
+}
+
+/** The stubs that a flow starts with, and the names of the host functions whose stub, of those that it was given, it could not keep, each list sorted. */
+export interface LoadedStubs {
+  /** The stub of each host function of the snapshot, by its name. */
+  readonly stubs: ReadonlyMap<string, Value>;
+  /** The functions that a stub was given of, and that the snapshot does not declare. */
+  readonly dropped: readonly string[];
+  /** The functions of the snapshot that no stub was given of, whose stub is their type's zero value. */
+  readonly defaulted: readonly string[];
+  /** The functions of the snapshot whose stub given is no value of their type, whose stub is their type's zero value. */
+  readonly retyped: readonly string[];
+}
+
+/**
+ * Returns the stubs of functions, the snapshot's host functions by their
+ * names, that given holds, each as a value of its function's type, as the
+ * runtime reads what a game's callable gives (resultOf), and the type's zero
+ * value of each function that given holds none of.
+ */
+export function stubsOf(
+  functions: ReadonlyMap<string, HostFunction>,
+  given: ReadonlyMap<string, Value>,
+): LoadedStubs {
+  const stubs = new Map<string, Value>();
+  const defaulted: string[] = [];
+  const retyped: string[] = [];
+  for (const [name, f] of functions) {
+    const was = given.get(name);
+    const v = resultOf(was, f.returns);
+    if (v === undefined) {
+      (was === undefined ? defaulted : retyped).push(name);
+    }
+    stubs.set(name, v ?? zeroOf(f.returns));
+  }
+  return {
+    stubs,
+    dropped: [...given.keys()].filter((name) => !functions.has(name)).sort(),
+    defaulted: defaulted.sort(),
+    retyped: retyped.sort(),
+  };
+}
+
+/** Returns the stubs of functions that a play state was saved with, read as stubsOf reads them. */
+export function loadStubs(
+  functions: ReadonlyMap<string, HostFunction>,
+  saved: SavedStubs,
+): LoadedStubs {
+  return stubsOf(
+    functions,
+    new Map(Object.entries(saved).map(([name, json]) => [name, stubOf(json)])),
+  );
 }
 
 /**
@@ -69,12 +126,15 @@ export interface LoadReport {
  * dropped values, each with the name that play saved it with, the
  * variables' first and then the attributes', each in the order of their
  * keys, as the defaulted and the retyped are, how many visit counts it
- * dropped, and where it started the flow instead of at saved's cursor.
+ * dropped, and where it started the flow instead of at saved's cursor; with
+ * what loading the stubs that the state was saved with could not keep
+ * (loadStubs), after the values of each list.
  */
 export function loadReport(
   saved: SaveState,
   names: SavedNames | undefined,
   report: StateReport,
+  stubs: LoadedStubs,
 ): LoadReport {
   // byKind returns the keys of the values of keys, the variables' and then
   // the attributes', each in the runtime's order, which is their keys'.
@@ -99,10 +159,19 @@ export function loadReport(
         ? undefined
         : { at: report.cursor };
   return {
-    dropped,
+    dropped: [
+      ...dropped,
+      ...stubs.dropped.map((name) => ({
+        key: functionKey(name),
+        name: functionLabel(name),
+      })),
+    ],
     droppedVisits: report.dropped.length - values.length,
-    defaulted: byKind(report.defaulted),
-    retyped: byKind(report.retyped),
+    defaulted: [
+      ...byKind(report.defaulted),
+      ...stubs.defaulted.map(functionKey),
+    ],
+    retyped: [...byKind(report.retyped), ...stubs.retyped.map(functionKey)],
     ...(cursor === undefined ? {} : { cursor }),
   };
 }

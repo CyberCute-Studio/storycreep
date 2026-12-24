@@ -75,6 +75,8 @@ var _schema := 0
 var _boards := {}
 var _slugs := {}
 var _settings := {}
+# _functions are the declarations of the project's host functions, by name.
+var _functions := {}
 # _variables, _component_types, and _components are what Loader's
 # variables, component_types, and components return of their files.
 var _variables := {}
@@ -171,6 +173,21 @@ func list_signals() -> PackedStringArray:
 	return out
 
 
+## Returns the host functions that the project declares (FR-EXPR-05), sorted
+## by their names, each as project/settings.json holds it, {"name",
+## "parameters": each {"name", "type"}, in order, "returns": the type of its
+## value, "pure", and "description" where it has one}, read-only: what the
+## game registers with StorycreepRuntime.register_function().
+func list_functions() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var names := _functions.keys()
+	names.sort()
+	for name in names:
+		out.append(_functions[name])
+	out.make_read_only()
+	return out
+
+
 # _load is load, of the files that reader reads, at the versions of its
 # registry, which a test gives.
 static func _load(path: String, error: Dictionary, reader) -> StorycreepProject:
@@ -230,11 +247,13 @@ func _open(path: String, error: Dictionary, reader) -> bool:
 	_locks = locks
 	_kept = kept
 	_settings = settings
+	for f in settings.functions:
+		_functions[f.name] = f
 	_variables = variables
 	_component_types = types
 	_components = components
 	_references = {"variables": variables.by_id, "components": components.by_id, "definitions": types.definitions,
-		"boards": boards, "release": snapshot.channel == "release"}
+		"functions": _functions, "boards": boards, "release": snapshot.channel == "release"}
 	schema_version = schema
 	project_id = manifest.project.id
 	is_draft = snapshot.channel == "draft"

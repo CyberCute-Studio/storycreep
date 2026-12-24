@@ -8,7 +8,11 @@
 // and its body, read-only, with Reply and Resolve, or Reopen, on the thread,
 // which anyone whose role allows "Create/resolve comments" uses (§5.6), and
 // Edit and Delete on the user's own comments, which only their author may
-// (the server refuses anyone else with author_required). A viewer, and every
+// (the server refuses anyone else with author_required). The feedback of a
+// playtest (FR-PLAY-07, note N151), which has no author, says that a tester
+// left it, by the name that they gave, if any, with the link that it came
+// through and the version that they played, and whoever manages the
+// project's playtest links deletes it. A viewer, and every
 // role on an archived project, reads them with no form. A comment's actions
 // are no steps of the page's undo (sendComments): a deleted comment offers an
 // Undo of its own where it was deleted, a line of its thread, or of the
@@ -39,6 +43,7 @@ import {
   ApiError,
   type CommentBody,
   type CommentMention,
+  type CommentPlaytest,
   type RichTextDoc,
   type UndoCommandBody,
 } from "@storycreep/shared/api";
@@ -77,6 +82,7 @@ import {
   type ProjectDocument,
 } from "../document/store";
 import { useServerReachable } from "../offline/pending";
+import { managesPlaytests } from "../playtest/queries";
 import { conflictOf, projectQuery } from "../project/queries";
 import type { MemberChoice } from "../richtext/choices";
 import type { RichTextValue } from "../richtext/convert";
@@ -684,7 +690,7 @@ interface Deleted {
 /** Sends a batch of the list's commands of comments, as sendComments does, which the list knows of (ThreadList's send). */
 type Send = (commands: Command[]) => Promise<UndoCommandBody[]>;
 
-/** The line of a deletion's Undo (Deleted), which says what was deleted, with the Undo. */
+/** The line of a deletion's Undo (Deleted), which says what was deleted, the user's own comment or reply, or a tester's comment, with the Undo. */
 function UndoLine({
   deleted,
   id,
@@ -701,9 +707,11 @@ function UndoLine({
   return (
     <div className="flex flex-wrap items-center gap-2">
       <p className="text-fg-muted italic">
-        {deleted.comment.parent_id === undefined
-          ? t("comments.deleted_line")
-          : t("comments.reply_deleted_line")}
+        {deleted.comment.playtest !== undefined
+          ? t("comments.tester_deleted_line")
+          : deleted.comment.parent_id === undefined
+            ? t("comments.deleted_line")
+            : t("comments.reply_deleted_line")}
       </p>
       <LastingButton
         id={id}
@@ -840,6 +848,11 @@ export function ThreadList({
 }) {
   const { t } = useTranslation();
   const userId = useQuery(sessionQuery).data?.user_id;
+  // Whether the user deletes the feedback of playtests, which nobody wrote
+  // as a user.
+  const moderates = managesPlaytests(
+    useSuspenseQuery(projectQuery(doc.projectId)).data,
+  );
   const ids = useId();
   const [deleted, setDeleted] = useState<Deleted>();
   // What the threads say of their last press, as that a deletion has an
@@ -1030,6 +1043,7 @@ export function ThreadList({
               thread={thread}
               writable={writable}
               userId={userId}
+              moderates={moderates}
               busy={press.isPending}
               idOf={idOf}
               undo={
@@ -1058,6 +1072,7 @@ function ThreadItem({
   thread,
   writable,
   userId,
+  moderates,
   busy,
   idOf,
   undo,
@@ -1074,6 +1089,8 @@ function ThreadItem({
   thread: Thread;
   writable: boolean;
   userId: string | undefined;
+  /** Whether the user deletes the feedback of the project's playtests. */
+  moderates: boolean;
   /** Whether a press of the threads is under way, as a deletion. */
   busy: boolean;
   idOf: (what: string, commentId: string) => string;
@@ -1104,20 +1121,24 @@ function ThreadItem({
   const focusReply = useFocusOnceClosed(replying, () =>
     (replyButton.current ?? heading.current)?.focus(),
   );
-  const comment = (c: CommentBody, reply: boolean) => (
-    <CommentItem
-      key={c.id}
-      projectId={projectId}
-      send={send}
-      drafts={drafts}
-      comment={c}
-      reply={reply}
-      own={writable && c.author !== undefined && c.author.id === userId}
-      busy={busy}
-      idOf={idOf}
-      onDelete={() => onDelete(c)}
-    />
-  );
+  const comment = (c: CommentBody, reply: boolean) => {
+    const own = writable && c.author !== undefined && c.author.id === userId;
+    return (
+      <CommentItem
+        key={c.id}
+        projectId={projectId}
+        send={send}
+        drafts={drafts}
+        comment={c}
+        reply={reply}
+        own={own}
+        deletable={own || (writable && moderates && c.playtest !== undefined)}
+        busy={busy}
+        idOf={idOf}
+        onDelete={() => onDelete(c)}
+      />
+    );
+  };
   return (
     <li
       className={`space-y-3 rounded-md border p-3 ${resolved ? "border-border bg-surface" : "border-border"}`}
@@ -1260,7 +1281,18 @@ function ReplyForm({
   );
 }
 
-/** A comment: who wrote it and when, its body, and the user's own buttons of it, or, deleted, that it is, as the server lists a thread's first comment that is deleted while a reply of it is not. */
+/**
+ * Returns the byline of the feedback of playtest, which says that a tester
+ * left it, whatever name they gave, which nothing vouches for, so that it
+ * reads as no member's comment.
+ */
+function testerByline(t: TFunction, playtest: CommentPlaytest): string {
+  return playtest.tester_name === undefined
+    ? t("comments.tester_byline")
+    : t("comments.named_tester_byline", { name: playtest.tester_name });
+}
+
+/** A comment: who wrote it and when, its body, and the user's buttons of it, or, deleted, that it is, as the server lists a thread's first comment that is deleted while a reply of it is not. */
 function CommentItem({
   projectId,
   send,
@@ -1268,6 +1300,7 @@ function CommentItem({
   comment: c,
   reply,
   own,
+  deletable,
   busy,
   idOf,
   onDelete,
@@ -1278,8 +1311,10 @@ function CommentItem({
   drafts: Map<string, Draft>;
   comment: CommentBody;
   reply: boolean;
-  /** Whether the comment is the user's own, which they edit and delete. */
+  /** Whether the comment is the user's own, which they edit. */
   own: boolean;
+  /** Whether the user deletes the comment: their own, or a playtest's feedback. */
+  deletable: boolean;
   busy: boolean;
   idOf: (what: string, commentId: string) => string;
   onDelete: () => void;
@@ -1320,10 +1355,12 @@ function CommentItem({
   return (
     <div className="space-y-2">
       <p id={bylineId} className="text-sm">
-        <span className="font-medium">
-          {reply
-            ? t("comments.reply_byline", { name })
-            : t("comments.byline", { name })}
+        <span className="font-medium break-words">
+          {c.playtest !== undefined
+            ? testerByline(t, c.playtest)
+            : reply
+              ? t("comments.reply_byline", { name })
+              : t("comments.byline", { name })}
         </span>{" "}
         <time
           dateTime={c.created_at}
@@ -1336,6 +1373,14 @@ function CommentItem({
           <span className="text-fg-muted"> {t("comments.edited")}</span>
         )}
       </p>
+      {c.playtest !== undefined && (
+        <p className="text-sm break-words text-fg-muted">
+          {t("comments.playtest", {
+            version: c.playtest.version,
+            link: c.playtest.link,
+          })}
+        </p>
+      )}
       {/* An edit open is the user's own comment's, while they may still
       change it, as no longer once the project is archived meanwhile. */}
       {editing && own ? (
@@ -1367,19 +1412,21 @@ function CommentItem({
               names={mentionNames(t, c.mentions ?? undefined)}
             />
           </div>
-          {own && (
+          {deletable && (
             <div className="flex flex-wrap gap-2">
-              <Button
-                ref={editButton}
-                aria-describedby={bylineId}
-                onClick={() => {
-                  draftOf(drafts, editKey).rev = c.rev;
-                  setOpened(true);
-                  setEditing(true);
-                }}
-              >
-                {t("comments.edit")}
-              </Button>
+              {own && (
+                <Button
+                  ref={editButton}
+                  aria-describedby={bylineId}
+                  onClick={() => {
+                    draftOf(drafts, editKey).rev = c.rev;
+                    setOpened(true);
+                    setEditing(true);
+                  }}
+                >
+                  {t("comments.edit")}
+                </Button>
+              )}
               <LastingButton
                 unavailable={busy}
                 aria-describedby={bylineId}

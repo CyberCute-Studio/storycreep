@@ -30,6 +30,7 @@ import foldTable from "../../../../schema/unicode/fold.json" with {
   type: "json",
 };
 import {
+  AST_VERSION,
   boolValue,
   type Context,
   compareNumbers,
@@ -588,7 +589,7 @@ describe("load", () => {
   test("refuses a newer astVersion as ast_unsupported", async () => {
     const files = suite("choices", {
       "storycreep.json": (m) => {
-        m.astVersion = 2;
+        m.astVersion = AST_VERSION + 1;
       },
     });
     await expect(load(files)).rejects.toBeInstanceOf(ASTUnsupportedError);
@@ -606,7 +607,7 @@ describe("load", () => {
       load(
         suite("choices", {
           "storycreep.json": (m) => {
-            m.astVersion = 2;
+            m.astVersion = AST_VERSION + 1;
             edit(m);
           },
         }),
@@ -1328,6 +1329,50 @@ describe("the observer", () => {
     r.loadState(r.saveState());
     expect(told).toEqual([[cn("PAY"), cn("DEPART")], [cn("DEPART")]]);
     expect(r.choices().map((c) => c.id)).toEqual([cn("PAY"), cn("ASK")]);
+  });
+
+  test("is told that a node is ready, whose text it reads before the on-exit of one that the flow ends at", async () => {
+    // The ending's on-exit changes the name that its text shows.
+    const s = await load(
+      suite("choices", {
+        "boards/main.json": (f) => {
+          const n = f.nodes.find((x: Obj) => x.id === nd("BYE"));
+          n.onExit = {
+            ast: {
+              kind: "script",
+              statements: [
+                {
+                  kind: "assign",
+                  op: "=",
+                  target: { kind: "var", name: "name", ref: vr("NAME") },
+                  value: { kind: "lit", type: "string", value: "nobody" },
+                },
+              ],
+            },
+            source: 'name = "nobody"',
+          };
+        },
+      }),
+    );
+    const told: { node: string; text: string }[] = [];
+    const r: Runtime = new Runtime(s, true, {
+      ready: (node) => {
+        told.push({ node, text: r.text() });
+      },
+    });
+    r.start("", nd("START"));
+    expect(told).toEqual([{ node: nd("START"), text: r.text() }]);
+    r.setVariable(vr("NAME"), stringValue("Jo"));
+    r.goto("", nd("BYE"));
+    expect(told.at(-1)).toEqual({ node: nd("BYE"), text: "Goodbye, Jo." });
+    expect(told).toHaveLength(2);
+    expect(r.text()).toBe("Goodbye, nobody.");
+    // The text shows the values that it is given in place of the runtime's.
+    expect(r.text(new Map([[vr("NAME"), stringValue("Al")]]))).toBe(
+      "Goodbye, Al.",
+    );
+    expect(r.text(new Map())).toBe("Goodbye, nobody.");
+    expect(r.variable(vr("NAME"))).toEqual(stringValue("nobody"));
   });
 });
 

@@ -49,6 +49,7 @@ export const offlinePages: ReadonlySet<string> = new Set([
   "/projects/$projectId/variables",
   "/projects/$projectId/components",
   "/projects/$projectId/component-types",
+  "/projects/$projectId/functions",
   "/projects/$projectId/validation",
   "/projects/$projectId/dependencies",
 ]);

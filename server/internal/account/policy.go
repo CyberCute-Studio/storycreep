@@ -60,14 +60,28 @@ func (e *PasswordError) Problem() string {
 // of the most common passwords, compared without regard to case. It does not
 // check MaxPasswordLength, which the API's schema does.
 func CheckPassword(password secret.Value) error {
-	p := string(normalize(password))
-	if utf8.RuneCountInString(p) < MinPasswordLength {
+	if PasswordLength(password) < MinPasswordLength {
 		return &PasswordError{Reason: PasswordTooShort}
 	}
-	if commonPasswords()[strings.ToLower(p)] {
+	if CommonPassword(password) {
 		return &PasswordError{Reason: PasswordCommon}
 	}
 	return nil
+}
+
+// CommonPassword reports whether password is one of the most common
+// passwords, compared without regard to case, which neither an account nor a
+// playtest link may have (package playtest).
+func CommonPassword(password secret.Value) bool {
+	return commonPasswords()[strings.ToLower(string(normalize(password)))]
+}
+
+// PasswordLength returns how many characters password has, as a minimum of
+// them is counted: as MinPasswordLength says, so that a password typed with
+// its accents apart from their letters is no longer than what is hashed of
+// it.
+func PasswordLength(password secret.Value) int {
+	return utf8.RuneCount(normalize(password))
 }
 
 // commonPasswordList is SecLists' list of the 10,000 most common passwords,
@@ -80,7 +94,7 @@ func CheckPassword(password secret.Value) error {
 //go:embed seclists/10k-most-common.txt
 var commonPasswordList string
 
-// commonPasswords returns the entries of commonPasswordList, as CheckPassword
+// commonPasswords returns the entries of commonPasswordList, as CommonPassword
 // compares them: in NFKC, and in lower case.
 var commonPasswords = sync.OnceValue(func() map[string]bool {
 	set := make(map[string]bool, 10_001)

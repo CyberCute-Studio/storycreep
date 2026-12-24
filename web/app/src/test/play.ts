@@ -11,6 +11,7 @@ import type {
   ComponentType,
   Connection,
   Expression,
+  HostFunction,
   Node,
   RichTextDoc,
   RichTextInline,
@@ -115,6 +116,7 @@ export function testDraft(entities: {
   componentTypes?: ComponentType[];
   components?: ComponentEntry[];
   entry?: { board_id?: string; node_id?: string };
+  functions?: HostFunction[];
 }): Doc {
   const byId = <T extends { id: string }>(list: T[] = []) =>
     new Map(list.map((e) => [e.id, e]));
@@ -128,6 +130,9 @@ export function testDraft(entities: {
       description: "",
       default_locale: "en",
       entry: entities.entry ?? {},
+      ...(entities.functions === undefined
+        ? {}
+        : { functions: entities.functions }),
       publish_min_role: "editor",
       rev: 1,
       created_at: at,
@@ -381,6 +386,14 @@ export function draftOf(files: ReadonlyMap<string, Uint8Array>): Doc {
       settings.entry === undefined
         ? {}
         : { board_id: settings.entry.boardId, node_id: settings.entry.nodeId },
+    ...(settings.functions === undefined
+      ? {}
+      : {
+          functions: settings.functions.map((f) => ({
+            ...f,
+            parameters: f.parameters.map((p) => ({ ...p })),
+          })),
+        }),
   });
   return {
     ...doc,

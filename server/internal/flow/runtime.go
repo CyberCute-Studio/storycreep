@@ -3,6 +3,7 @@ package flow
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/expr"
@@ -122,7 +123,8 @@ type Choice struct {
 // Start, Goto, Reset, Choose, Advance, and LoadState, returns the events that
 // it emits, in order, once it has run to its end, as the Godot runtime emits
 // its signals one after another within the call (§8.4.3); nothing runs
-// within a call but the call itself, so that between two calls the flow is
+// within a call but the call itself, and the host functions that its
+// expressions call (RegisterFunction), so that between two calls the flow is
 // always at rest: before it starts, awaiting a choice, or ended. A Runtime
 // is not safe for use by several goroutines at once.
 type Runtime struct {
@@ -156,7 +158,17 @@ type Runtime struct {
 	// at and expression are the entity and the expression that the evaluator
 	// evaluates, which its runtime errors are of.
 	at, expression string
+
+	// functions are the registered host functions, by their names, which are
+	// no state of the flow: no call that moves it changes them.
+	functions map[string]HostFunction
 }
+
+// HostFunction is what a game registers for a host function that its project
+// declares (FR-EXPR-05): it gives the function's value of args, a value of
+// each of its parameters' types, or the zero Value, of no type, for none. It
+// calls nothing of the Runtime that calls it.
+type HostFunction func(args []expr.Value) expr.Value
 
 // New returns a runtime of the snapshot s, its variables and its runtime
 // attributes their values in the snapshot, no node visited, and the flow not
@@ -167,9 +179,23 @@ type Runtime struct {
 // Start, Reset, or LoadState, every Choose, Advance, and Goto reports
 // FlowHalted and does nothing (FR-GODOT-08).
 func New(s *Snapshot, strict bool) *Runtime {
-	r := &Runtime{s: s, strict: strict}
+	r := &Runtime{s: s, strict: strict, functions: make(map[string]HostFunction)}
 	r.defaults()
 	return r
+}
+
+// RegisterFunction registers f for the host function of the name, instead of
+// what is registered for it, if anything, or nothing for it if f is nil, as
+// register_function() does (§8.4.2). A name that the snapshot declares no
+// function by is registered all the same, and is never called. The
+// registrations stay as they are whatever the flow does, a Reset and a
+// LoadState too. The choices of the current node stay as they are (Choices).
+func (r *Runtime) RegisterFunction(name string, f HostFunction) {
+	if f == nil {
+		delete(r.functions, name)
+		return
+	}
+	r.functions[name] = f
 }
 
 // defaults sets every value to its snapshot's, and clears the visit counts
@@ -739,6 +765,50 @@ func (e *env) Visits(node string) int64 { return e.visits[node] }
 // Signal reports a script's signal.
 func (e *env) Signal(name string, v *expr.Value) {
 	(*Runtime)(e).emit(Event{Kind: EventSignal, Name: name, Value: v})
+}
+
+// Function returns the host function of the name that the snapshot declares.
+func (e *env) Function(name string) *expr.Function { return e.s.names.Function(name) }
+
+// Call calls what is registered for the host function f, and returns its
+// value as one of f's type (resultOf), or reports why there is none, and
+// returns the type's zero value. It drops the value of a statement's call,
+// whatever it is.
+func (e *env) Call(f *expr.Function, args []expr.Value, statement bool) expr.Value {
+	call := e.functions[f.Name]
+	if call == nil {
+		e.Error(expr.FunctionUnregistered)
+		return expr.Zero(f.Returns)
+	}
+	v := call(args)
+	if statement {
+		return expr.Value{}
+	}
+	v, ok := resultOf(v, f.Returns)
+	if !ok {
+		e.Error(expr.FunctionResultInvalid)
+		return expr.Zero(f.Returns)
+	}
+	return v
+}
+
+// resultOf returns v, which a host function of the type typ gave, as a value
+// of the type, as the Godot runtime reads one (§8.4.2): an int for a float,
+// and a whole float within ±(2^53 − 1) for an int, which a game's language
+// may write alike, a -0 as 0, and false of any other, as none, or as no value
+// of the language is (asSaved).
+func resultOf(v expr.Value, typ string) (expr.Value, bool) {
+	if typ == value.Int && v.Type == value.Float {
+		if v.Float != math.Trunc(v.Float) || math.Abs(v.Float) > semantics.MaxInt {
+			return expr.Value{}, false
+		}
+		v = expr.IntValue(int64(v.Float))
+	}
+	v, err := typed(v, typ)
+	if err == nil {
+		v, err = asSaved(v, typ, nil)
+	}
+	return v, err == nil
 }
 
 // Error reports a runtime error of the expression that the evaluator

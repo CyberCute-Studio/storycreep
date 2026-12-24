@@ -2,6 +2,7 @@ package serializer
 
 import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/expr"
+	"github.com/CyberCute-Studio/storycreep/server/internal/published"
 	"github.com/CyberCute-Studio/storycreep/server/internal/richtext"
 	"github.com/CyberCute-Studio/storycreep/server/internal/value"
 )
@@ -32,6 +33,9 @@ type Draft struct {
 type Project struct {
 	ID, Name, Slug        string
 	EntryBoard, EntryNode string
+	// Functions are the host functions that the project declares, whose names
+	// are unique.
+	Functions []published.Function
 }
 
 // Board is a board: its slug, which names its file, its name, and its entry

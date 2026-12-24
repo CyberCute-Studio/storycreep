@@ -106,6 +106,12 @@ func TestDefaultPolicy(t *testing.T) {
 	if r := p.Rates[MentionEmail]; r.Period != time.Hour || len(r.Limits) != 1 || r.Limits[User] != 30 {
 		t.Errorf("the mention_email bucket is %+v, want 30 an hour for each account alone", r)
 	}
+	if r := p.Rates[Playtest]; r.Period != time.Minute || len(r.Limits) != 1 || r.Limits[IP] != 30 {
+		t.Errorf("the playtest bucket is %+v, want 30 a minute for each address alone", r)
+	}
+	if r := p.Rates[PlaytestFeedback]; r.Period != time.Hour || len(r.Limits) != 1 || r.Limits[Link] != 200 {
+		t.Errorf("the playtest_feedback bucket is %+v, want 200 an hour for each link alone", r)
+	}
 	for _, b := range []Bucket{Auth, Read, Write, Export, Connect} {
 		r, ok := p.Rates[b]
 		if !ok || r.Limits[IP] == 0 || r.Limits[User] == 0 || r.Limits[Token] != r.Limits[User] {

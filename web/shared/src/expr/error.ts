@@ -131,7 +131,8 @@ const problems: Record<Code, string> = {
     "a statement that is neither an assignment nor a call of a function with an effect",
   invalid_assignment_target:
     "an assignment to something other than a variable or an attribute",
-  condition_must_be_pure: "an assignment operator or a signal in a condition",
+  condition_must_be_pure:
+    "an assignment operator, a signal, or a call of a project's function that is not pure in a condition",
   ast_too_deep: `parentheses nested, or an AST, more than ${MAX_DEPTH} deep`,
   ast_too_large: `an AST of more than ${MAX_NODES} nodes`,
   too_many_statements: `a script of more than ${MAX_STATEMENTS} statements`,
@@ -146,7 +147,8 @@ const problems: Record<Code, string> = {
   attribute_not_runtime: "an attribute that is no part of the game's state",
   unknown_node: "a node reference to a node that the project does not have",
   node_ref_jumper: "a node reference to a jumper",
-  unknown_function: "a call of a function that is not a built-in",
+  unknown_function:
+    "a call of a function that is neither a built-in nor one that the project declares",
   signal_not_statement: "a signal where a value is read",
   wrong_argument_count:
     "a call of more or fewer arguments than its function takes",

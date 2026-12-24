@@ -20,12 +20,15 @@
 -- (now()), before it waited for that lock behind the project's other
 -- batches, so that of two comments of the project's batches the one posted
 -- later is later, as a reply after another of its thread, and in the pages
--- of the list after it.
+-- of the list after it. The feedback of a playtest has no author, but the
+-- version that was played, the name of the link that it came through, and the
+-- tester's name, if they gave one (FR-PLAY-07).
 WITH posted AS (SELECT clock_timestamp() AS at)
 INSERT INTO comment (id, workspace_id, project_id, parent_id, node_id, connection_id, board_id, variable_id, body,
-    created_by, created_at, updated_at, thread_at)
+    created_by, playtest_version, playtest_link_name, tester_name, created_at, updated_at, thread_at)
 SELECT @id, @workspace_id, @project_id, sqlc.narg(parent_id), sqlc.narg(node_id), sqlc.narg(connection_id),
-    sqlc.narg(board_id), sqlc.narg(variable_id), @body, @created_by, posted.at, posted.at,
+    sqlc.narg(board_id), sqlc.narg(variable_id), @body, sqlc.narg(created_by), sqlc.narg(playtest_version),
+    sqlc.narg(playtest_link_name), sqlc.narg(tester_name), posted.at, posted.at,
     coalesce((SELECT p.thread_at FROM comment p WHERE p.workspace_id = @workspace_id AND p.project_id = @project_id
         AND p.id = sqlc.narg(parent_id)), posted.at)
 FROM posted;
@@ -81,7 +84,8 @@ WHERE workspace_id = @workspace_id AND project_id = @project_id AND id = ANY(@id
 -- node's title, and the display names of its author and of whoever resolved
 -- its thread, as the API shows them.
 SELECT c.id, c.project_id, c.thread_id, c.parent_id, c.body, c.rev, c.resolved_at, c.resolved_by, c.edited_at,
-    c.deleted_at, c.created_by, c.created_at, c.updated_at, c.thread_at, t.target_type::text AS target_type,
+    c.deleted_at, c.created_by, c.playtest_version, c.playtest_link_name, c.tester_name, c.created_at, c.updated_at,
+    c.thread_at, t.target_type::text AS target_type,
     t.target_id::uuid AS target_id, b.id AS target_board_id, b.name AS board_name, tn.id AS target_node_id,
     tn.title AS node_title, a.display_name AS author_name, rb.display_name AS resolver_name
 FROM comment c
@@ -111,7 +115,8 @@ WHERE c.workspace_id = @workspace_id AND c.project_id = @project_id AND c.id = A
 -- null; and whose target is the entity of the kind target_type and the ID
 -- target_id, unless target_type is empty.
 SELECT c.id, c.project_id, c.thread_id, c.parent_id, c.body, c.rev, c.resolved_at, c.resolved_by, c.edited_at,
-    c.deleted_at, c.created_by, c.created_at, c.updated_at, c.thread_at, t.target_type::text AS target_type,
+    c.deleted_at, c.created_by, c.playtest_version, c.playtest_link_name, c.tester_name, c.created_at, c.updated_at,
+    c.thread_at, t.target_type::text AS target_type,
     t.target_id::uuid AS target_id, b.id AS target_board_id, b.name AS board_name, tn.id AS target_node_id,
     tn.title AS node_title, a.display_name AS author_name, rb.display_name AS resolver_name
 FROM comment c

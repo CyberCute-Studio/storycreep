@@ -73,6 +73,11 @@ type Spec[P any] struct {
 	// route lets it do. A batch with such a command applied with a token is
 	// refused with ErrSessionRequired.
 	SessionOnly bool
+	// Testers says that the tester of a playtest may apply the command with a
+	// playtest link (Actor.Tester), as posting the comment that their
+	// feedback is (PRD FR-PLAY-07). The pipeline applies no other type of
+	// command for one, whatever sends it.
+	Testers bool
 	// MemberMentions says that the payload's rich-text documents may mention
 	// a member of the project (richtext.Member), as only a comment's body may
 	// (PRD FR-COMMENT-02). Every other type of command is refused one: the
@@ -494,11 +499,11 @@ type spec struct {
 	limits  []entitlements.LimitKey
 	// adds return how much the command adds to each of limits, or nil for 1.
 	adds []func(ctx context.Context, tx *Tx, payload any) (int64, error)
-	// archived, trashed, unarchives, restores, and sessionOnly are
-	// Spec.Archived, Spec.Trashed, Spec.Unarchives, Spec.Restores, and
-	// Spec.SessionOnly, and undoField is Spec.UndoField.
-	archived, trashed, unarchives, restores, sessionOnly bool
-	undoField                                            string
+	// archived, trashed, unarchives, restores, sessionOnly, and testers are
+	// Spec.Archived, Spec.Trashed, Spec.Unarchives, Spec.Restores,
+	// Spec.SessionOnly, and Spec.Testers, and undoField is Spec.UndoField.
+	archived, trashed, unarchives, restores, sessionOnly, testers bool
+	undoField                                                     string
 	// decode decodes a payload that its schema allows, checks it, and
 	// returns it: with Check, and with CheckNew too unless it is a step's.
 	decode func(raw []byte, step bool) (payload any, problems input.FieldErrors)
@@ -597,7 +602,7 @@ func Register[P any](r *Registry, s Spec[P]) {
 		payload: pt, schema: r.schemas.Schema(pt, true, ""), limits: keys,
 		adds: make([]func(context.Context, *Tx, any) (int64, error), len(s.Limits)), archived: s.Archived,
 		trashed: s.Trashed, unarchives: s.Unarchives, restores: s.Restores, sessionOnly: s.SessionOnly,
-		undoField: s.UndoField}
+		testers: s.Testers, undoField: s.UndoField}
 	for i, l := range s.Limits {
 		if l.Adds != nil {
 			sp.adds[i] = func(ctx context.Context, tx *Tx, payload any) (int64, error) {

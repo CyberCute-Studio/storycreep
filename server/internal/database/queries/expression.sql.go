@@ -493,6 +493,24 @@ func (q *Queries) ExpressionNodes(ctx context.Context, arg ExpressionNodesParams
 	return items, nil
 }
 
+const expressionSettings = `-- name: ExpressionSettings :one
+SELECT settings FROM project WHERE workspace_id = $1 AND id = $2
+`
+
+type ExpressionSettingsParams struct {
+	WorkspaceID pgtype.UUID
+	ID          pgtype.UUID
+}
+
+// ExpressionSettings returns the project's settings, which declare the host
+// functions that its expressions call (package project, ExprFunctionsOf).
+func (q *Queries) ExpressionSettings(ctx context.Context, arg ExpressionSettingsParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, expressionSettings, arg.WorkspaceID, arg.ID)
+	var settings []byte
+	err := row.Scan(&settings)
+	return settings, err
+}
+
 const expressionTypeAttributes = `-- name: ExpressionTypeAttributes :many
 SELECT id, key, type, is_runtime, enum_options FROM attribute_def
 WHERE workspace_id = $1 AND project_id = $2 AND component_type_id = $3

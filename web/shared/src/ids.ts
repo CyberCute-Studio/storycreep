@@ -35,6 +35,7 @@ export const ID_PREFIXES = {
   play_state: "pst",
   notification: "ntf",
   annotation: "ann",
+  playtest_link: "ptl",
 } as const;
 
 /** An entity type that has a public identifier. */

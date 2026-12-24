@@ -13,6 +13,7 @@ import {
   encode,
 } from "@storycreep/shared/expr/compile";
 import { compareIds, type Draft, portOf } from "./draft";
+import { reachedBy, startsOf, waysOf } from "./flow";
 import { Prover } from "./overlap";
 import { type Index, referencesOf } from "./uses";
 
@@ -589,39 +590,11 @@ class Checker {
   // starts at a board's entry node, or, on a board without one in the
   // draft, at any of the board's roots, and at the project's entry node; it
   // goes on from a jumper to its target, and from any other node but an
-  // ending, where it ends, by every connection that leaves it (§5.8.5).
+  // ending, where it ends, by every connection that leaves it (§5.8.5), as
+  // flow.ts says.
   findReachability(): void {
-    const d = this.d;
-    const reached = new Set<string>();
-    const queue: string[] = [];
-    const reach = (id: string | undefined) => {
-      if (id !== undefined && d.nodes.has(id) && !reached.has(id)) {
-        reached.add(id);
-        queue.push(id);
-      }
-    };
-    for (const b of d.boards.values()) {
-      if (!this.entries.has(b.id)) {
-        for (const root of this.roots.get(b.id) ?? []) {
-          reach(root);
-        }
-      }
-    }
-    for (const e of this.entries.values()) {
-      reach(e);
-    }
-    reach(d.entry.node);
-    for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
-      const n = d.nodes.get(id);
-      if (n?.type === "jumper") {
-        reach(n.target?.node_id);
-      } else if (n !== undefined && !n.is_ending) {
-        for (const cn of this.from.get(id) ?? []) {
-          reach(cn.to_node_id);
-        }
-      }
-    }
-    for (const n of d.nodes.values()) {
+    const reached = reachedBy(startsOf(this.d), waysOf(this.d));
+    for (const n of this.d.nodes.values()) {
       if (!reached.has(n.id)) {
         this.add({
           code: "node_unreachable",

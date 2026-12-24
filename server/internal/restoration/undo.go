@@ -60,7 +60,7 @@ func (w *writer) planUndo(ctx context.Context, d *draft, commandID ids.UUID) err
 		case ids.Project:
 			var k kept[projectContent]
 			err = json.Unmarshal(r.Content, &k)
-			d.entryIs = k.Content.Entry
+			d.is = k.Content
 		case ids.Folder:
 			// Its name, its place, and its parent are as they are now: a
 			// restoration changes only whether it is in the trash.

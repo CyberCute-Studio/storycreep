@@ -15,6 +15,7 @@ import type {
   BranchOutput,
   Connection,
   Expression,
+  HostFunction,
   Node,
   RichTextDoc,
   Variable,
@@ -27,6 +28,7 @@ import {
   Project,
   UsageError,
 } from "@storycreep/shared/expr/compile";
+import { canonical } from "../document/apply";
 import { boardPart, type ComponentEntry, type Doc } from "../document/doc";
 import { compareChildren } from "../project/orderkey";
 
@@ -51,7 +53,8 @@ export class AnalysisError extends Error {
     /**
      * Why: the project, a board's content, or a component whole, not read
      * yet ("unread"), or the document holding what no project does, as two
-     * components of one key, for a moment ("inconsistent").
+     * components of one key, for a moment, or while a change that the server
+     * refused waits for the user's review ("inconsistent").
      */
     readonly reason: "unread" | "inconsistent",
     message: string,
@@ -123,7 +126,7 @@ export interface Draft {
   readonly seq: number;
   /** The project's ID. */
   readonly project: string;
-  /** The project's entry, its board and its node, each absent where it has none. */
+  /** The project's entry, its board and its node, by their IDs as the server writes them, each absent where it has none. */
   readonly entry: { readonly board?: string; readonly node?: string };
   /** The boards, in the order of their IDs. */
   readonly boards: ReadonlyMap<string, Board>;
@@ -143,10 +146,12 @@ export interface Draft {
   readonly texts: readonly DraftText[];
   /** The variables, in the order of their IDs. */
   readonly variables: ReadonlyMap<string, Variable>;
-  /** The components, each read whole. */
+  /** The components, each read whole, but for one of a type in the trash. */
   readonly components: ReadonlyMap<string, ComponentEntry>;
   /** The attribute definitions, by their IDs. */
   readonly attributes: ReadonlyMap<string, DraftAttribute>;
+  /** The host functions that the project declares (FR-EXPR-05), by their names. */
+  readonly functions: ReadonlyMap<string, HostFunction>;
 }
 
 /** Returns the UUID of a public ID as a string that sorts as its bytes do: its body, without its prefix. */
@@ -235,15 +240,6 @@ export function readDraft(view: AnalysisSources): Draft {
       .map((v) => [v.id, v]),
   );
   const components = new Map(live(view.components).map((c) => [c.id, c]));
-  const partial = [...components.values()].find(
-    (c) => c.attributes === undefined,
-  );
-  if (partial !== undefined) {
-    throw new AnalysisError(
-      "unread",
-      `the component ${partial.id} has not been read whole`,
-    );
-  }
   // Each type's attribute definitions, in their author's order, of the
   // types that are not in the trash.
   const definitionsOf = new Map<string, Attribute[]>();
@@ -256,6 +252,19 @@ export function readDraft(view: AnalysisSources): Draft {
     for (const a of defs) {
       attributes.set(a.id, a);
     }
+  }
+  // One of a type in the trash is not read whole (document/whole.ts), and
+  // has no attribute that the draft holds: only a deletion of the type that
+  // the page made, and that the server has not applied, as one that it
+  // refused, leaves one outside the trash.
+  const partial = [...components.values()].find(
+    (c) => c.attributes === undefined && definitionsOf.has(c.component_type_id),
+  );
+  if (partial !== undefined) {
+    throw new AnalysisError(
+      "unread",
+      `the component ${partial.id} has not been read whole`,
+    );
   }
 
   // What the draft's expressions can name, as the server compiles them.
@@ -285,6 +294,7 @@ export function readDraft(view: AnalysisSources): Draft {
         id: n.id,
         jumper: n.type === "jumper",
       })),
+      project.functions,
     );
   } catch (e) {
     if (e instanceof UsageError) {
@@ -388,13 +398,16 @@ export function readDraft(view: AnalysisSources): Draft {
   return {
     seq: view.seq,
     project: project.id,
+    // The project's entry is kept as it was sent, its IDs' letters in either
+    // case (the document's appliers), and the server's validation reads the
+    // IDs whatever their case.
     entry: {
       ...(project.entry.board_id === undefined
         ? {}
-        : { board: project.entry.board_id }),
+        : { board: canonical(project.entry.board_id) }),
       ...(project.entry.node_id === undefined
         ? {}
-        : { node: project.entry.node_id }),
+        : { node: canonical(project.entry.node_id) }),
     },
     boards,
     nodes,
@@ -405,6 +418,7 @@ export function readDraft(view: AnalysisSources): Draft {
     variables,
     components,
     attributes,
+    functions: new Map((project.functions ?? []).map((f) => [f.name, f])),
   };
 }
 

@@ -123,7 +123,7 @@ func FuzzCompile(f *testing.F) {
 					t.Fatalf("Check of Compile(%q, %s, %q) = %v, %s; want nil, %s", source, ctx, board, err,
 						encoded(n), b)
 				}
-				if v := VersionOf(n); v < 1 || v > ASTVersion {
+				if v := VersionOf(p.Declares, n); v < 1 || v > ASTVersion {
 					t.Fatalf("VersionOf(Compile(%q, %s, %q)) = %d", source, ctx, board, v)
 				}
 			}

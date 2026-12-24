@@ -20,6 +20,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/project"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ratelimit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/validation"
 )
@@ -775,6 +776,8 @@ type undoModel struct {
 	// their first comments' IDs: those that live_comment holds a comment of.
 	comments []undoEntity
 	threads  map[string]bool
+	// functions are the host functions that the project declares.
+	functions []project.HostFunction
 }
 
 // undoEntity is an entity of an undoModel, with the fields that its kind's
@@ -796,16 +799,18 @@ type undoEntity struct {
 }
 
 // readUndoModel reads the project's content for the generators.
-func readUndoModel(t *testing.T, conn *pgx.Conn, project ids.UUID) *undoModel {
+func readUndoModel(t *testing.T, conn *pgx.Conn, projectID ids.UUID) *undoModel {
 	t.Helper()
 	ctx := context.Background()
 	m := &undoModel{}
-	if err := conn.QueryRow(ctx, "SELECT archived_at IS NOT NULL, deleted_at IS NOT NULL FROM project WHERE id = $1",
-		project).Scan(&m.archived, &m.deleted); err != nil {
+	var settings []byte
+	if err := conn.QueryRow(ctx, "SELECT archived_at IS NOT NULL, deleted_at IS NOT NULL, settings FROM project "+
+		"WHERE id = $1", projectID).Scan(&m.archived, &m.deleted, &settings); err != nil {
 		t.Fatal(err)
 	}
+	m.functions = project.FunctionsOf(settings)
 	read := func(kind ids.Kind, sql string, into *[]undoEntity, scan func(e *undoEntity) []any) {
-		rows, err := conn.Query(ctx, sql, project)
+		rows, err := conn.Query(ctx, sql, projectID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -872,7 +877,7 @@ func readUndoModel(t *testing.T, conn *pgx.Conn, project ids.UUID) *undoModel {
 		}
 	}
 	rows, err := conn.Query(ctx, `SELECT node_id, connection_id, branch_output_id, variable_id, board_id, code
-		FROM validation_mute WHERE project_id = $1 ORDER BY id`, project)
+		FROM validation_mute WHERE project_id = $1 ORDER BY id`, projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1013,6 +1018,21 @@ var undoGenerators = map[string]func(g *undoGen) (map[string]any, bool){
 			p["entry"] = entry
 		}
 		return p, true
+	},
+	"project.add_function": func(g *undoGen) (map[string]any, bool) {
+		return obj("function", g.function()), len(g.m.functions) < 6
+	},
+	"project.change_function": func(g *undoGen) (map[string]any, bool) {
+		name, ok := g.functionName()
+		f := g.function()
+		if g.coin() {
+			f.Name = name
+		}
+		return obj("name", name, "function", f), ok
+	},
+	"project.delete_function": func(g *undoGen) (map[string]any, bool) {
+		name, ok := g.functionName()
+		return obj("name", name), ok
 	},
 	"project.archive":   func(*undoGen) (map[string]any, bool) { return map[string]any{}, true },
 	"project.unarchive": func(g *undoGen) (map[string]any, bool) { return map[string]any{}, g.m.archived },
@@ -1544,14 +1564,14 @@ var undoGenerators = map[string]func(g *undoGen) (map[string]any, bool){
 	"annotation.restore": func(g *undoGen) (map[string]any, bool) { return g.idOf(g.m.annotations, false) },
 
 	"play_state.create": func(g *undoGen) (map[string]any, bool) {
-		return obj("id", g.id(ids.PlayState), "name", g.name(), "state", g.state()), true
+		return obj("id", g.id(ids.PlayState), "name", g.name(), "state", g.state(), "stubs", g.stubs()), true
 	},
 	"play_state.rename": func(g *undoGen) (map[string]any, bool) {
 		return g.onLive(g.m.playStates, func(s undoEntity) map[string]any { return obj("id", s.id, "name", g.name()) })
 	},
 	"play_state.set_state": func(g *undoGen) (map[string]any, bool) {
 		return g.onLive(g.m.playStates, func(s undoEntity) map[string]any {
-			return obj("id", s.id, "state", g.state())
+			return obj("id", s.id, "state", g.state(), "stubs", g.stubs())
 		})
 	},
 	"play_state.delete":  func(g *undoGen) (map[string]any, bool) { return g.idOf(g.m.playStates, true) },
@@ -1634,6 +1654,60 @@ func (g *undoGen) state() map[string]any {
 	return st
 }
 
+// function returns a random host function, of one of a few names, so that the
+// expressions that call one (call) find it declared or not, and as they call
+// it or not.
+func (g *undoGen) function() project.HostFunction {
+	f := project.HostFunction{Name: functionNames[g.r.IntN(len(functionNames))],
+		Parameters: []project.HostFunctionParameter{}, Returns: g.variableType(), Pure: g.r.IntN(4) != 0}
+	if g.coin() {
+		f.Parameters = append(f.Parameters, project.HostFunctionParameter{Name: g.key(), Type: g.variableType()})
+	}
+	if g.coin() {
+		f.Description = g.text()
+	}
+	return f
+}
+
+// functionNames are the names of the host functions that a generated project
+// may declare.
+var functionNames = []string{"has_item", "roll", "weather", "tide", "Has_item", "give_item", "open_door", "time_of_day"}
+
+// functionName returns the name of a random function that the project
+// declares, or false if it declares none.
+func (g *undoGen) functionName() (string, bool) {
+	if len(g.m.functions) == 0 {
+		return "", false
+	}
+	return g.m.functions[g.r.IntN(len(g.m.functions))].Name, true
+}
+
+// call returns the source of a call of a random host function, one that the
+// project declares half of the time, if it declares any, with a random value
+// for its parameter, or with none.
+func (g *undoGen) call() string {
+	name, ok := g.functionName()
+	if !ok || g.coin() {
+		name = functionNames[g.r.IntN(len(functionNames))]
+	}
+	if g.coin() {
+		return name + "()"
+	}
+	return name + "(" + g.literal() + ")"
+}
+
+// stubs returns random values of the calls of some host functions, which the
+// server does not check against those that the project declares.
+func (g *undoGen) stubs() map[string]any {
+	out := map[string]any{}
+	for _, name := range functionNames {
+		if g.r.IntN(4) == 0 {
+			out[name] = g.value(g.variableType(), nil)
+		}
+	}
+	return out
+}
+
 // muteOf returns a random entity outside the trash that a mute may be of, a
 // node, a connection, a branch output, a variable, or a board, and a code
 // that a mute of it may silence, or false if the model has none.
@@ -1702,8 +1776,12 @@ func (g *undoGen) port(keep func(undoEntity) bool) (undoEntity, string, bool) {
 // half of the time, and of a random type otherwise, so that it compiles, or
 // does not, and may compile otherwise once the variable or the attribute
 // changes, which the undo must give back, and sometimes whether a random
-// node was visited too; or a source that does not parse.
+// node was visited too; or a call of a host function (call); or a source that
+// does not parse.
 func (g *undoGen) condition() string {
+	if g.r.IntN(4) == 0 {
+		return g.call() + " == " + g.literal()
+	}
 	name, typ, ok := g.valueName()
 	if !ok || g.r.IntN(6) == 0 {
 		return []string{"true", "1 +"}[g.r.IntN(2)]
@@ -1719,8 +1797,12 @@ func (g *undoGen) condition() string {
 
 // script returns the source of a random script, which assigns a random
 // variable or attribute of the model a value, as condition compares one, or
-// updates it, as += does, or signals with its value.
+// updates it, as += does, or signals with its value, or calls a host function
+// (call).
 func (g *undoGen) script() string {
+	if g.r.IntN(4) == 0 {
+		return g.call()
+	}
 	name, typ, ok := g.valueName()
 	if !ok || g.r.IntN(6) == 0 {
 		return []string{"signal(\"done\")", "= 1"}[g.r.IntN(2)]
