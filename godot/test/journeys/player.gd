@@ -10,8 +10,8 @@ extends Node
 # game showed. Without the variable, it does nothing.
 #
 # Its steps: ["look"], ["press", text], which presses a button, a choice, or
-# Save or Load, and ["double", text], which does as a double click of it whose
-# second click comes in the same frame.
+# Save or Load, and ["double", text], which presses it, and again in the same
+# frame where the scene still shows it, as two clicks in one frame do.
 
 const Hands := preload("hands.gd")
 

@@ -98,7 +98,6 @@ static func _root(button: String, name: String) -> String:
 	var base := EditorInterface.get_base_control()
 	if not await _until(func(): return Hands.find(base, button) != null):
 		return "the Scene dock has no such button"
-	EditorInterface.set_main_screen_editor("2D")
 	var error := Hands.press(base, button)
 	if error != "":
 		return error

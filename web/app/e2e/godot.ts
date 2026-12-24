@@ -16,9 +16,9 @@ import { fileURLToPath } from "node:url";
 
 /**
  * The Godot editor that STORYCREEP_E2E_GODOT names, a version that the addon
- * supports: CI's end-to-end job sets it to the newest stable one that it
- * tests the addon in. A run without it skips the journeys in Godot, but in
- * CI, where it fails them.
+ * supports: CI's end-to-end job, for the journeys, and its image job, for the
+ * tutorial's walkthrough, set it to the newest stable one that CI tests the
+ * addon in. A run without it skips both, but in CI, where it fails them.
  */
 export const godot = process.env.STORYCREEP_E2E_GODOT || undefined;
 
@@ -35,7 +35,7 @@ export type Shown = string[][];
 export interface Game {
   /** The directory of its Godot project. */
   project: string;
-  /** Opens the project in the editor, has the developer take steps in the Storycreep dock, and returns what the dock showed after each. */
+  /** Opens the project in the editor, has the developer take steps, in the Storycreep dock or on a scene (developer.gd, scene.gd), and returns what the dock showed after each, nothing before it is open. */
   develop(steps: Step[]): Promise<Shown>;
   /** Runs the game, has the player take steps, and returns what it showed after each. */
   play(steps: Step[]): Promise<Shown>;

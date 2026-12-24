@@ -120,7 +120,8 @@ A game plays a release, which never changes, rather than the draft that you go o
    func _show(node: StorycreepNode) -> void:
    	speaker.text = node.speaker.get("name", "")
    	text.text = node.bbcode()
-   	# The old buttons go at once, so that a double click takes one choice.
+   	# The old buttons go at once, not at the end of the frame, so that no
+   	# second click in it takes a choice that the story no longer offers.
    	for button in choices.get_children():
    		choices.remove_child(button)
    		button.queue_free()

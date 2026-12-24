@@ -118,7 +118,8 @@ Hra hraje vydání, které se nikdy nemění, ne koncept, který píšete dál.
    func _show(node: StorycreepNode) -> void:
    	speaker.text = node.speaker.get("name", "")
    	text.text = node.bbcode()
-   	# Stará tlačítka zmizí hned, aby dvojité kliknutí vybralo jen jednu volbu.
+   	# Stará tlačítka zmizí hned, ne až na konci snímku, aby druhé kliknutí
+   	# v témže snímku nezvolilo volbu, kterou už příběh nenabízí.
    	for button in choices.get_children():
    		choices.remove_child(button)
    		button.queue_free()

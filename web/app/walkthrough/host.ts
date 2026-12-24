@@ -6,6 +6,7 @@
 import { spawnSync } from "node:child_process";
 import {
   copyFileSync,
+  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -69,13 +70,20 @@ export function cleanHost(): void {
     if (dir === "") {
       return;
     }
+    // Without .env, the last file that run makes, nothing was started, and
+    // Compose would only add a failure of its own to the walkthrough's.
+    const started = existsSync(join(dir, ".env"));
     try {
-      await test.info().attach("the services' logs", {
-        body: shell("docker compose logs --no-color"),
-      });
+      if (started) {
+        await test.info().attach("the services' logs", {
+          body: shell("docker compose logs --no-color"),
+        });
+      }
     } finally {
       try {
-        shell("docker compose down --volumes --remove-orphans");
+        if (started) {
+          shell("docker compose down --volumes --remove-orphans");
+        }
       } finally {
         rmSync(dir, { recursive: true, force: true });
         // The next test's hook, of whichever file, finds none of this one's

@@ -148,7 +148,7 @@ func _show(node: StorycreepNode) -> void:
 	$Speaker.text = node.speaker.get("name", "")
 	$Text.text = node.bbcode()                 # a RichTextLabel with BBCode enabled
 	for button in $Choices.get_children():     # the choices of the node before
-		$Choices.remove_child(button)          # at once, so that a double click takes one
+		$Choices.remove_child(button)          # at once, as queue_free() waits for the frame's end
 		button.queue_free()
 	for choice in story.get_choices():
 		var button := Button.new()
