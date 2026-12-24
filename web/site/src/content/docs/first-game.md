@@ -63,7 +63,7 @@ Choose *Look under the pier*, and *Go back to Mira*. The player has 11 coins now
 
 A game plays a release, which never changes, rather than the draft that you go on writing.
 
-1. Choose **Releases** in the project's navigation, and then **Publish**. The dialog checks the project, and finds no errors and no warnings. If it finds any, **Open the project's validation** lists them, each with what it is about.
+1. Choose **Releases** in the project's navigation, and then **Publish**. The dialog checks the project, and finds no errors and no warnings. If it finds any, one of the steps above went differently: the dialog lists them, each with what it is about, so that you can correct them, and then publish. Errors block publishing, and **Open the project's validation** shows them. Warnings do not, but ask you to tick that you have read them.
 2. Keep the **Version**, `0.1.0`, enter a **Changelog note**, such as `The first scene`, and choose **Publish**.
 3. Wait until the release is listed as **Ready**.
 
@@ -76,7 +76,7 @@ A game plays a release, which never changes, rather than the draft that you go o
 ## Pull the release
 
 1. In your browser, choose **Storycreep**, at the top of the page, which leads to your **Projects**, and open *The Night Ferry*. Copy the page's address, such as `http://localhost:7777/app/projects/prj_…`.
-2. In Godot, open the **Storycreep** panel, on its **Connection** tab. Paste the address as the **Instance URL**, and choose **Save to connection.json**. The address names the project too.
+2. In Godot, open the **Storycreep** panel, on its **Connection** tab. Paste the address as the **Instance URL**, and choose **Save to connection.json**. The address names the project too. Over plain HTTP, the addon connects only to an address of your machine or your local network, as `http://localhost:7777`, unless you allow plain HTTP to the instance on the same tab.
 3. Godot fetches the release with an API token, which stands in for your password. In your browser, choose your name, at the top of the page, which opens your **Account**, and then **API tokens**. If you are a member of more than one workspace, choose the project's as the **Workspace**. Choose **Make a token**, enter `Godot` as its **Name**, leave `snapshot:read` ticked, which reads releases and nothing else, and choose **Make the token**.
 4. **Copy** the token, which starts with `scp_`. It is shown only this once, so paste it in Godot, in the field below **Save to connection.json**, before you choose **Done** in the browser.
 5. In Godot, choose **Save for this project**. The token stays in your editor's settings, and never goes into the game's files. Then choose **Test connection**. It says that you are connected to the project The Night Ferry, or what is wrong.
@@ -120,10 +120,14 @@ A game plays a release, which never changes, rather than the draft that you go o
    func _show(node: StorycreepNode) -> void:
    	speaker.text = node.speaker.get("name", "")
    	text.text = node.bbcode()
+   	# The old buttons go at once, so that a double click takes one choice.
    	for button in choices.get_children():
+   		choices.remove_child(button)
    		button.queue_free()
    	for choice in story.get_choices():
-   		_add_button(choice.text(), story.choose.bind(choice.id))
+   		# A connection without a label reads as Continue, as in play mode.
+   		var label: String = choice.text()
+   		_add_button(label if label != "" else "Continue", story.choose.bind(choice.id))
    	if story.get_choices().is_empty():
    		_add_button("Play again", story.reset)
 

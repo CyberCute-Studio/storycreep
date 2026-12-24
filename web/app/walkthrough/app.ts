@@ -317,7 +317,7 @@ export async function saved(
   expect(answer?.status()).toBe(200);
 }
 
-/** Publishes a release with note, on the page of the project's releases, once fill has done what the dialog's report asks for, and returns the release of version, which the dialog must propose, as the page lists it, once it is ready. */
+/** Publishes a release with note, on the page of the project's releases, once report has done what the dialog's report asks for, and returns the release of version, which the dialog must propose, as the page lists it, once it is ready. */
 export async function publish(
   page: Page,
   docs: Section,

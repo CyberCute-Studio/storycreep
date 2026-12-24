@@ -7,7 +7,7 @@ description: Kdo pracuje na vašich projektech a co smí dělat. Pozvání člen
 
 ## Členové a role
 
-Vlastníci a správci zvou další lidi v části **Členové** pracovního prostoru tlačítkem **Pozvat**: jednoho člověka jeho e-mailovou adresou, nebo kohokoli, kdo má odkaz, a každého s určitou rolí. Kdo je pozván svou adresou, dostane odkaz e-mailem, pokud instance e-maily posílá. Jinak odkaz ukáže stránka, a to jen jednou, abyste ho předali sami. Platí 14 dní. **Poslat znovu** ho nahradí novým a **Zrušit** ho zruší.
+Vlastníci a správci zvou další lidi v části **Členové** pracovního prostoru tlačítkem **Pozvat**: jednoho člověka jeho e-mailovou adresou, nebo kohokoli, kdo má odkaz, a každého s určitou rolí. Kdo je pozván svou adresou, dostane odkaz e-mailem, pokud instance e-maily posílá. Jinak odkaz ukáže stránka, a to jen jednou, abyste ho předali sami. Platí 14 dní. **Poslat znovu** ho nahradí novým a **Zrušit** ho zneplatní.
 
 **Role** člena v pracovním prostoru určuje, co smí dělat:
 

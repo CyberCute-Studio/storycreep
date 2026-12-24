@@ -13,7 +13,7 @@ Download `storycreep-godot-<version>.zip` from the addon's newest release on [Gi
 The editor can install it too:
 
 - In Godot 4.3 to 4.6, search for Storycreep in the **AssetLib** tab, download it, and install it with **Ignore asset root** ticked, as it is at first, so that it goes to `res://addons/storycreep/`. Godot 4.7 has the **Asset Store** tab in its place, which reads another catalogue, without the addon.
-- In every version, the **Import…** of that tab installs the zip, once you tick **Ignore asset root**, which **Import…** leaves unticked.
+- In every version, the **Import…** of that tab installs the zip, once you tick **Ignore asset root**, which Godot 4.7 writes **Ignore Asset Root**, and which **Import…** leaves unticked.
 
 Keep it at `res://addons/storycreep/`: the game's narrative goes to `res://storycreep/`, which the addon must not be.
 
@@ -148,10 +148,13 @@ func _show(node: StorycreepNode) -> void:
 	$Speaker.text = node.speaker.get("name", "")
 	$Text.text = node.bbcode()                 # a RichTextLabel with BBCode enabled
 	for button in $Choices.get_children():     # the choices of the node before
+		$Choices.remove_child(button)          # at once, so that a double click takes one
 		button.queue_free()
 	for choice in story.get_choices():
 		var button := Button.new()
 		button.text = choice.text()
+		if button.text == "":                  # a connection without a label
+			button.text = "Continue"
 		button.pressed.connect(story.choose.bind(choice.id))
 		$Choices.add_child(button)
 ```

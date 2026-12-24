@@ -371,8 +371,10 @@ async function runGame(docs: Section, game: Game): Promise<void> {
     ["press", "Pay Mira"],
     ["press", docs.says("Play again")],
     // With the 3 coins that the page says, rather than the one that is left,
-    // the purse makes them enough again.
-    ["press", "Look under the pier"],
+    // the purse makes them enough again; and by a double click, whose second
+    // click must not press a choice that the story no longer offers, which
+    // halts it in the debug build that the reader runs.
+    ["double", "Look under the pier"],
     ["press", "Go back to Mira"],
   ]);
   const start = [

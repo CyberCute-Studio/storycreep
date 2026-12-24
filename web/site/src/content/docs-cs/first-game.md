@@ -61,7 +61,7 @@ Zvolte *Podívat se pod molo* a *Vrátit se k Miře*. Hráč teď má 11 mincí,
 
 Hra hraje vydání, které se nikdy nemění, ne koncept, který píšete dál.
 
-1. V navigaci projektu zvolte **Vydání** a pak **Publikovat**. Dialogové okno projekt zkontroluje a nenajde žádnou chybu ani varování. Pokud nějaké najde, vypíše je **Otevřít kontrolu projektu**, každé s tím, čeho se týká.
+1. V navigaci projektu zvolte **Vydání** a pak **Publikovat**. Dialogové okno projekt zkontroluje a nenajde žádnou chybu ani varování. Pokud nějaké najde, některý z předchozích kroků dopadl jinak: okno je vypíše, každé s tím, čeho se týká, abyste je mohli opravit a pak publikovat. Chyby publikování blokují a ukáže je **Otevřít kontrolu projektu**. Varování ho neblokují, ale zaškrtnete u nich, že jste je vzali na vědomí.
 2. V poli **Verze** ponechte `0.1.0`, do pole **Poznámka k vydání** napište například `První scéna` a zvolte **Publikovat**.
 3. Počkejte, až bude vydání uvedeno jako **Připraveno**.
 
@@ -74,7 +74,7 @@ Hra hraje vydání, které se nikdy nemění, ne koncept, který píšete dál.
 ## Stažení vydání
 
 1. V prohlížeči zvolte v záhlaví stránky **Storycreep**, což vede na vaše **Projekty**, a otevřete *Noční přívoz*. Zkopírujte adresu stránky, například `http://localhost:7777/app/projects/prj_…`.
-2. V Godotu otevřete panel **Storycreep** na jeho kartě **Připojení**. Adresu vložte jako **URL instance** a zvolte **Uložit do connection.json**. Adresa určuje i projekt.
+2. V Godotu otevřete panel **Storycreep** na jeho kartě **Připojení**. Adresu vložte jako **URL instance** a zvolte **Uložit do connection.json**. Adresa určuje i projekt. Přes nešifrované HTTP se doplněk připojí jen k adrese vašeho počítače nebo místní sítě, například `http://localhost:7777`, pokud na téže kartě nepovolíte nešifrované HTTP k instanci.
 3. Godot vydání stahuje s tokenem API, který zastupuje vaše heslo. V prohlížeči zvolte v záhlaví stránky své jméno, které otevře váš **Účet**, a pak **Tokeny API**. Jste-li členem více pracovních prostorů, zvolte jako **Pracovní prostor** ten, ve kterém je projekt. Zvolte **Vytvořit token**, jako **Název** zadejte `Godot`, ponechte zaškrtnuté `snapshot:read`, které čte vydání a nic jiného, a zvolte **Vytvořit token**.
 4. Token, který začíná `scp_`, zkopírujte tlačítkem **Kopírovat**. Zobrazí se jen tentokrát, proto ho v Godotu vložte do pole pod tlačítkem **Uložit do connection.json** dřív, než v prohlížeči zvolíte **Hotovo**.
 5. V Godotu zvolte **Uložit pro tento projekt**. Token zůstane v nastavení vašeho editoru a do souborů hry se nikdy nedostane. Pak zvolte **Otestovat připojení**. Panel řekne, že jste připojeni k projektu Noční přívoz, nebo co je špatně.
@@ -83,7 +83,7 @@ Hra hraje vydání, které se nikdy nemění, ne koncept, který píšete dál.
 
 ## Sestavení scény
 
-1. V panelu **<span lang="en">Scene</span>** zvolte **<span lang="en">User Interface</span>**. Vytvoří uzel s názvem *Control*: přejmenujte ho na `Main` klávesou F2, na Macu Enter.
+1. V panelu **<span lang="en">Scene</span>** zvolte **<span lang="en">User Interface</span>**. Vytvoří uzel s názvem *<span lang="en">Control</span>*: přejmenujte ho na `Main` klávesou F2, na Macu Enter.
 2. Přidejte pět uzlů, každý určitého typu a dovnitř uzlu, který uvádí tabulka. Vyberte vždy uzel, do kterého nový patří, stiskněte Ctrl+A nebo ⌘A, nebo tlačítko plus nad stromem scény, vyhledejte typ a zvolte **<span lang="en">Create</span>**. Pak uzel stejně přejmenujte:
 
    | Název | Typ | Uvnitř |
@@ -118,10 +118,14 @@ Hra hraje vydání, které se nikdy nemění, ne koncept, který píšete dál.
    func _show(node: StorycreepNode) -> void:
    	speaker.text = node.speaker.get("name", "")
    	text.text = node.bbcode()
+   	# Stará tlačítka zmizí hned, aby dvojité kliknutí vybralo jen jednu volbu.
    	for button in choices.get_children():
+   		choices.remove_child(button)
    		button.queue_free()
    	for choice in story.get_choices():
-   		_add_button(choice.text(), story.choose.bind(choice.id))
+   		# Spojení bez popisku se ukáže jako Pokračovat, stejně jako v režimu hraní.
+   		var label: String = choice.text()
+   		_add_button(label if label != "" else "Pokračovat", story.choose.bind(choice.id))
    	if story.get_choices().is_empty():
    		_add_button("Hrát znovu", story.reset)
 

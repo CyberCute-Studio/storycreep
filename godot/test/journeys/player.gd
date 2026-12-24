@@ -9,8 +9,9 @@ extends Node
 # web/app/walkthrough/tutorial.spec.ts write the script, and check what the
 # game showed. Without the variable, it does nothing.
 #
-# Its steps: ["look"], and ["press", text], which presses a button, a choice,
-# or Save or Load.
+# Its steps: ["look"], ["press", text], which presses a button, a choice, or
+# Save or Load, and ["double", text], which does as a double click of it whose
+# second click comes in the same frame.
 
 const Hands := preload("hands.gd")
 
@@ -33,6 +34,10 @@ func _journey(steps: Array) -> void:
 				pass
 			"press":
 				error = Hands.press(scene, step[1])
+			"double":
+				error = Hands.press(scene, step[1])
+				# The second presses it only where the scene still shows it.
+				Hands.press(scene, step[1])
 			_:
 				error = "no such step"
 		await get_tree().process_frame
