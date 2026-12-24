@@ -1,0 +1,13 @@
+{
+  "name": "Storycreep",
+  "slug": "storycreep",
+  "summary": "Pull the releases of a Storycreep project, a branching narrative, into your game, review what changed, and run it with a pure GDScript runtime.",
+  "description": "The Godot addon of Storycreep, a branching narrative design tool for games. Its editor plugin pulls the releases of a Storycreep project into the game, and shows what each changes, entity by entity, before it applies it. Its runtime runs their narrative, with its choices, conditions, scripts, variables, and saves, from the game's own files, without a connection. It supports every Godot 4 minor from 4.3 to 4.7, which it is tested in. It is pure GDScript, with no dependencies. The plugin pulls from a Storycreep server, a separate program, which you can host yourself. The addon is under the MIT licence, whose text is in its directory; the server, in the same repository, is under the GNU AGPL, version 3.",
+  "type": "Addon",
+  "tags": ["Dialogue", "Narrative", "Editor Plugin", "GDScript"],
+  "license": "MIT",
+  "source_url": "https://github.com/CyberCute-Studio/storycreep/tree/main/godot/addons/storycreep",
+  "minimum_godot_version": "4.3",
+  "ai_disclosure": "The addon's code, tests, and documentation were written with Claude, an AI coding assistant, as the commits of its repository say. The addon uses no AI as it runs.",
+  "thumbnail": "godot/release/asset-store-thumbnail.png"
+}

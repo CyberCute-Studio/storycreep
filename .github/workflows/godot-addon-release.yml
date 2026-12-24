@@ -90,7 +90,24 @@ jobs:
       # maintainer enters there once the release is published.
       - name: The Asset Library's entry
         working-directory: server
-        run: go run ./cmd/addonrelease asset-library -tag "$TAG" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          {
+            echo "## The Godot Asset Library's entry"
+            echo
+            go run ./cmd/addonrelease asset-library -tag "$TAG"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # And those of its entry in the Godot Asset Store, which the editor of
+      # Godot 4.7 and newer lists in place of the Asset Library.
+      - name: The Asset Store's entry
+        working-directory: server
+        run: |
+          {
+            echo "## The Godot Asset Store's entry"
+            echo
+            go run ./cmd/addonrelease asset-store -tag "$TAG"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: The release's notes
         working-directory: server
