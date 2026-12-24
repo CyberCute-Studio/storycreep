@@ -1,8 +1,9 @@
-// The docs' page that a new reader follows, as the documentation walkthrough
-// reads it (walkthrough.spec.ts): its sections, and of each the commands,
-// the links, and the names of the app's controls that it says, so that the
-// walkthrough runs, opens, and presses what the page says alone, and fails
-// where the page says it no longer, or where the app has it by another name.
+// The docs' page that a new reader follows, as a documentation walkthrough
+// reads it (walkthrough.spec.ts, tutorial.spec.ts): its sections, and of each
+// the commands, the links, the tables, and the names of the app's controls
+// that it says, so that the walkthrough runs, opens, enters, and presses what
+// the page says alone, and fails where the page says it no longer, or where
+// the app has it by another name.
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -34,12 +35,53 @@ export class Section {
   /** Returns command, which the section writes as code, in a block of its own or in a line, and fails where it does not. */
   runs(command: string): string {
     if (
-      !this.#blocks().includes(command) &&
+      !this.#blocks("sh").includes(command) &&
       !this.#text.includes(`\`${command}\``)
     ) {
       throw new Error(`“${this.title}” of the docs does not run “${command}”`);
     }
     return command;
+  }
+
+  /** Returns words, which the section writes as code in a line, as what the reader enters, or reads, and fails where it does not. */
+  gives(words: string): string {
+    if (!this.#text.includes(`\`${words}\``)) {
+      throw new Error(`“${this.title}” of the docs does not give “${words}”`);
+    }
+    return words;
+  }
+
+  /** Returns the section's one block of code in language, without its indentation. */
+  source(language: string): string {
+    const blocks = this.#blocks(language);
+    if (blocks.length !== 1) {
+      throw new Error(
+        `“${this.title}” of the docs has ${blocks.length} blocks of ${language}`,
+      );
+    }
+    return `${blocks[0]}\n`;
+  }
+
+  /** Returns the rows of the section's table whose first column is named first, each by the names of its columns, without the marks of code. */
+  table(first: string): Record<string, string>[] {
+    for (const [lines] of this.#text.matchAll(/(?:^ *\|.*\n)+/gm)) {
+      const [names, , ...rows] = lines
+        .trim()
+        .split("\n")
+        .map((line) =>
+          line
+            .trim()
+            .slice(1, -1)
+            .split("|")
+            .map((cell) => cell.trim().replace(/^`(.*)`$/, "$1")),
+        );
+      if (names[0] === first) {
+        return rows.map((row) =>
+          Object.fromEntries(names.map((name, i) => [name, row[i]])),
+        );
+      }
+    }
+    throw new Error(`“${this.title}” of the docs has no table of “${first}”`);
   }
 
   /** Reports whether the section says words, as it writes them, on however many lines. */
@@ -79,15 +121,18 @@ export class Section {
     );
   }
 
-  /** Returns the section's blocks of commands, each as it is, without its indentation. */
-  #blocks(): string[] {
-    return [...this.#text.matchAll(/^( *)```sh\n([\s\S]*?)^ *```/gm)].map(
-      (match) =>
-        match[2]
-          .split("\n")
-          .map((line) => line.slice(match[1].length))
-          .join("\n")
-          .trim(),
+  /** Returns the section's blocks of code in language, as of commands, sh, each as it is, without its indentation. */
+  #blocks(language: string): string[] {
+    const block = new RegExp(
+      `^( *)\`\`\`${language}\\n([\\s\\S]*?)^ *\`\`\``,
+      "gm",
+    );
+    return [...this.#text.matchAll(block)].map((match) =>
+      match[2]
+        .split("\n")
+        .map((line) => line.slice(match[1].length))
+        .join("\n")
+        .trim(),
     );
   }
 }

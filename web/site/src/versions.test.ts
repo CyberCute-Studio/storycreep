@@ -187,6 +187,19 @@ describe("an archive of the documentation", () => {
     }
   });
 
+  test("keeps a link to the tool, as to its demo, which every build's check takes", () => {
+    const linked = site();
+    writeFileSync(
+      join(linked, "docs", "guide.html"),
+      docsPage({ title: "Guide", body: '<a href="/demo">the demo</a>' }),
+    );
+    const out = dirWith({});
+    archiveDocs(linked, "1.0.0", out, repository);
+    expect(readFileSync(join(out, "1.0", "pages", "guide.html"), "utf8")).toBe(
+      '<a href="/demo">the demo</a>\n',
+    );
+  });
+
   test("reads an archive whose pages are each listed once, at an integer order", () => {
     const out = dirWith({});
     archiveDocs(site(), "1.0.0", out, repository);

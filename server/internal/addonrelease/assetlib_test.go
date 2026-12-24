@@ -2,10 +2,34 @@ package addonrelease
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
+
+// TestTutorialGodotRange checks that the documentation's tutorial, Make your
+// first game, in English and in Czech, has its reader take a Godot of the
+// range that the addon declares, from its oldest minor to its newest.
+func TestTutorialGodotRange(t *testing.T) {
+	minimum, newest, err := Declared(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		"docs/first-game.md":    fmt.Sprintf("Godot, from version %s to %s,", minimum, newest),
+		"docs-cs/first-game.md": fmt.Sprintf("Godot ve verzi %s až %s,", minimum, newest),
+	} {
+		b, err := os.ReadFile(filepath.Join(root, "web", "site", "src", "content", filepath.FromSlash(path)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s does not say %q, the range of Godot minors that the addon declares", path, want)
+		}
+	}
+}
 
 // TestAssetLibrary checks that the addon's entry in the Godot Asset Library
 // is the addon's: its name, licence, the oldest Godot minor that it supports,

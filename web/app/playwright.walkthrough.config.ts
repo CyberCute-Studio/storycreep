@@ -1,11 +1,15 @@
-// The documentation walkthrough (PRD §12.1, exit criterion 5, plan item
-// 118): a clean host, an empty directory on a machine with Docker, reaches a
-// first published snapshot by following the docs' page Getting started alone
-// (walkthrough/walkthrough.spec.ts), in a desktop browser. It starts the
-// published docker-compose.yml itself, as the page says, so Playwright starts
-// no server. CI's image job runs it, as `pnpm walkthrough`, on the image of
-// the commit that it tests, which STORYCREEP_WALKTHROUGH_IMAGE names; without
-// the variable, it runs the published image that the docs run.
+// The documentation's walkthroughs, in a desktop browser: a clean host, an
+// empty directory on a machine with Docker, reaches a first published
+// snapshot by following the docs' page Getting started alone (PRD §12.1, exit
+// criterion 5, plan item 118; walkthrough/walkthrough.spec.ts), and a running
+// Godot scene by following the tutorial, Make your first game, alone (§12.2,
+// plan item 138; walkthrough/tutorial.spec.ts), in the Godot editor that
+// STORYCREEP_E2E_GODOT names, without which it is skipped, but fails in CI.
+// Each starts the published docker-compose.yml itself, as the page says, so
+// Playwright starts no server. CI's image job runs them, as `pnpm
+// walkthrough`, on the image of the commit that it tests, which
+// STORYCREEP_WALKTHROUGH_IMAGE names; without the variable, they run the
+// published image that the docs run.
 
 import { defineConfig, devices } from "@playwright/test";
 

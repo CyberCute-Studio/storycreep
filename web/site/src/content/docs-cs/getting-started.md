@@ -5,7 +5,13 @@ description: Spusťte Storycreep s Docker Compose, nastavte ho, otevřete ukázk
 
 Storycreep je nástroj pro psaní větvených dialogů a příběhů pro hry. Autoři rozkládají příběh do uzlů na tabulích, podmiňují jeho volby podmínkami a jeho stav uchovávají v typovaných proměnných a v atributech jeho postav a předmětů. Hra čte publikované vydání projektu, a to doplňkem pro Godot nebo ze souborů JSON publikovaného formátu.
 
-Tato stránka vás provede od úplného začátku až k prvnímu vydání ve hře. Názvy ovládacích prvků uvádí tak, jak je ukazuje česká verze nástroje; jazyk si zvolíte v části **Účet** v poli **Jazyk**.
+Tato stránka vás provede od úplného začátku až k prvnímu vydání ve hře. Názvy ovládacích prvků uvádí tak, jak je ukazuje česká verze nástroje; jazyk si zvolíte v části **Účet** v poli **Jazyk**. Pokud si raději krok za krokem vytvoříte malou hru, tutoriál [Vaše první hra](/docs/first-game) končí běžící scénou v Godotu.
+
+## Vyzkoušení ukázky
+
+Chcete-li se nejdřív rozhlédnout, aniž byste cokoli instalovali, otevřete [ukázku](/demo): ukázkový projekt ve skutečném editoru, ve vašem prohlížeči a bez účtu. Pište repliky a spojujte je, podmiňte volbu podmínkou, zahrajte si příběh a podívejte se, co o něm řekne kontrola a zobrazení závislostí. Co potřebuje server, například publikování, komentáře a obrázky, tu nefunguje a říká proč.
+
+Ukázka zůstává ve vašem prohlížeči a nikam se neposílá. Zavřením karty skončí. Po novém načtení stránky **Pokračovat, kde jste skončili** naváže na vaše změny a **Začít znovu** otevře ukázkový projekt v původní podobě. Chcete-li ukázku z prohlížeče hned odstranit, zvolte v jejím záhlaví **Začít znovu…** a pak **Smazat a odejít**. Co po sobě zanechá ukázka v kartě, kterou jste jen zavřeli, se smaže, až v tomto prohlížeči o den nebo více později otevřete ukázku nebo Storycreep na stejné adrese.
 
 ## Spuštění Storycreep
 
@@ -39,7 +45,7 @@ Stránky projektu jsou v jeho navigaci, mimo jiné **Tabule**, **Proměnné**, *
 
 ## Vyzkoušení v režimu hraní
 
-Na tabuli stiskněte **P**, nebo zvolte **Hrát od vstupního uzlu tabule** v nabídce prázdného místa tabule, kterou otevřete kliknutím pravým tlačítkem, podržením prstu nebo, když není nic vybráno, klávesami Shift+F10, a projděte příběh tak, jak by ho prošla hra. Panel **Hraní** ukazuje každou repliku, nabízí jako tlačítka volby, jejichž podmínky platí, nebo **Pokračovat**, kde z repliky vede jedna cesta bez popisku, spouští skripty a sleduje skoky mezi tabulemi. Jeho **Hodnoty** ukazují všechny proměnné a běhové atributy a umožňují je měnit, takže větev vyzkoušíte, aniž byste k ní příběh znovu dohrávali. **Krok zpět** vrátí volbu, **Restartovat** začne znovu a **Zastavit**, nebo Shift+P na tabuli, hraní ukončí.
+Klikněte na prázdné místo tabule, aby tabule přijímala klávesy, a stiskněte **P**, nebo zvolte **Hrát od vstupního uzlu tabule** v nabídce prázdného místa tabule, kterou otevřete kliknutím pravým tlačítkem, podržením prstu nebo, když není nic vybráno, klávesami Shift+F10, a projděte příběh tak, jak by ho prošla hra. Panel **Hraní** ukazuje každou repliku, nabízí jako tlačítka volby, jejichž podmínky platí, nebo **Pokračovat**, kde z repliky vede jedna cesta bez popisku, spouští skripty a sleduje skoky mezi tabulemi. Jeho **Hodnoty** ukazují všechny proměnné a běhové atributy a umožňují je měnit, takže větev vyzkoušíte, aniž byste k ní příběh znovu dohrávali. **Krok zpět** vrátí volbu, **Restartovat** začne znovu a **Zastavit**, nebo Shift+P na tabuli, hraní ukončí.
 
 Chcete-li hrát od jiného uzlu, vyberte ho a stiskněte **P**, nebo zvolte **Hrát odsud** v jeho nabídce.
 
@@ -47,14 +53,14 @@ Chcete-li hrát od jiného uzlu, vyberte ho a stiskněte **P**, nebo zvolte **Hr
 
 V části **Tabule** zvolte **Nová tabule**, pojmenujte ji a zvolte **Vytvořit tabuli**. Otevřete ji ze seznamu. Na tabuli:
 
-- **Přidat** přidá uzel, stejně jako klávesy **E**, **B** a **J**: **Prvek**, tedy repliku příběhu, **Větvení**, které vybírá další cestu podle svých podmínek, nebo **Skok**, který pokračuje v uzlu jiné tabule nebo téže.
-- Dvakrát klikněte na prvek, nebo ho vyberte a stiskněte Enter, napište jeho text a zvolte **Uložit text**. **Inspektor**, který otevře klávesa **I**, nastavuje **Název** uzlu, **Druh** prvku, **Dialog** nebo **Vyprávění**, a **Mluvčí** repliky dialogu, tedy komponentu projektu; u prvku, ve kterém příběh končí, zaškrtněte **Tok tady končí** a zvolte **Uložit uzel**.
-- Přetažením úchytu na pravém okraji vybraného prvku na jiný uzel je spojíte; přetažením na prázdné místo zvolíte druh uzlu, který se tam vytvoří a spojí. Z klávesnice otevře klávesa **C** v inspektoru pole **Spojit s**, kde uzel vyberete, a **Spojit** je spojí.
+- **Přidat** přidá uzel, stejně jako klávesy **E**, **B** a **J**, když předtím kliknete na prázdné místo tabule: **Prvek**, tedy repliku příběhu, **Větvení**, které vybírá další cestu podle svých podmínek, nebo **Skok**, který pokračuje v uzlu jiné tabule nebo téže.
+- Dvakrát klikněte na prvek, nebo ho vyberte a stiskněte Enter, napište jeho text a zvolte **Uložit text**. **Inspektor**, který otevře jeho tlačítko nad tabulí, nebo po kliknutí na uzel klávesa **I**, nastavuje **Název** uzlu, **Druh** prvku, **Dialog** nebo **Vyprávění**, a **Mluvčí** repliky dialogu, tedy komponentu projektu; u prvku, ve kterém příběh končí, zaškrtněte **Tok tady končí** a zvolte **Uložit uzel**.
+- Přetažením úchytu na pravém okraji vybraného prvku na jiný uzel je spojíte; přetažením na prázdné místo zvolíte druh uzlu, který se tam vytvoří a spojí. Nebo prvek vyberte na tabuli a stiskněte **C**, které v inspektoru otevře pole **Spojit s**, kde uzel vyberete, a **Spojit** je spojí.
 - Spojení, která z prvku vycházejí, jsou volby hráče. Vyberte jedno a stisknutím Enter ho otevřete v inspektoru: jeho **Popisek** je text, který hráč vybírá, jeho **Podmínka** říká, kdy se volba nabízí, například `coins >= 10`, a jeho skript **Při průchodu** mění stav, když hráč volbu vybere, například `coins -= 10`. Zvolte **Uložit spojení**.
 
 **Proměnné** v navigaci projektu vytvářejí proměnné, které podmínky a skripty používají: **Nová proměnná** s poli **Klíč**, **Typ** a **Výchozí hodnota**; zvolte **Vytvořit proměnnou**. [Narativní model](/docs/narrative-model) vysvětluje jednotlivé části projektu a [jazyk výrazů](/docs/reference/expression-language) to, co mohou podmínky a skripty říkat.
 
-Na tabuli stiskněte **?** pro její klávesové zkratky a Ctrl+K nebo ⌘K pro všechny příkazy stránky podle jejich názvů. **Scénář** vedle názvu tabule ukazuje tabuli jako scénář, který můžete číst a upravovat jen klávesnicí.
+Klikněte na prázdné místo tabule a stiskněte **?** pro její klávesové zkratky, nebo Ctrl+K či ⌘K pro všechny příkazy stránky podle jejich názvů. **Scénář** vedle názvu tabule ukazuje tabuli jako scénář, který můžete číst a upravovat jen klávesnicí.
 
 Nová tabule nemá vstupní uzel, ve kterém začíná její tok. Otevřete nabídku jejího prvního uzlu kliknutím pravým tlačítkem, podržením prstu nebo, s vybraným uzlem, klávesami Shift+F10 a zvolte **Nastavit jako vstup tabule**, nebo uzel vyberte a zvolte totéž v části **Vstup** v inspektoru. Typ uzlu pak na jeho kartě i ve scénáři uvádí **Vstup tabule** a od té doby **P**, když není nic vybráno, hraje tabuli odtud, stejně jako hra, která tabuli spustí bez určení uzlu.
 
@@ -74,9 +80,9 @@ Vydání je snímek celého projektu s verzí a poznámkou, který se už nikdy 
 
 [Doplněk pro Godot](/docs/godot) stahuje vydání projektu do hry v Godotu od verze 4.3 a hraje je svým běhovým prostředím, které se řídí stejnými pravidly jako režim hraní. Doplněk mluví jazykem editoru Godot, česky nebo anglicky; ovládací prvky Godotu samotného tato stránka uvádí anglicky:
 
-1. Nainstalujte doplněk z karty **AssetLib** editoru Godot vyhledáním Storycreep do `res://addons/storycreep/` a zapněte ho v **<span lang="en">Project → Project Settings → Plugins</span>**.
-2. Ve Storycreep vytvořte v části **Účet → Tokeny API** tlačítkem **Vytvořit token** token API s oprávněním `snapshot:read`, které čte vydání.
-3. V panelu **Storycreep** editoru, na jeho kartě **Připojení**, vložte jako **URL instance** adresu kterékoli stránky projektu ve Storycreep, která zároveň určuje projekt, a zvolte **Uložit do connection.json**, což ji uloží spolu s hrou; vložte token a zvolte **Uložit pro tento projekt**; a zvolte **Otestovat připojení**. Přes nešifrované HTTP se doplněk připojí jen k adrese vašeho počítače nebo místní sítě, například `http://localhost:7777`, pokud na téže kartě nepovolíte nešifrované HTTP k instanci.
+1. Stáhněte doplněk, `storycreep-godot-<verze>.zip`, z nejnovějšího vydání s názvem „<span lang="en">Storycreep for Godot</span>“ na [GitHubu](https://github.com/CyberCute-Studio/storycreep/releases) a rozbalte ho. Ve složce stejného názvu, kterou obsahuje, najděte `addons/storycreep` a tuto složku `storycreep` zkopírujte do složky `addons` v projektu hry, kterou vytvořte, pokud ji nemá, aby byl doplněk v `res://addons/storycreep/`. Zapněte ho v **<span lang="en">Project → Project Settings → Plugins</span>**. Další způsoby popisuje [<span lang="en">Installing</span>](/docs/godot#installing).
+2. V panelu **Storycreep** editoru, na jeho kartě **Připojení**, vložte jako **URL instance** adresu kterékoli stránky projektu ve Storycreep, která zároveň určuje projekt, a zvolte **Uložit do connection.json**, což ji uloží spolu s hrou. Přes nešifrované HTTP se doplněk připojí jen k adrese vašeho počítače nebo místní sítě, například `http://localhost:7777`, pokud na téže kartě nepovolíte nešifrované HTTP k instanci.
+3. Ve Storycreep vytvořte v části **Účet → Tokeny API** tlačítkem **Vytvořit token** token API pracovního prostoru projektu s oprávněním `snapshot:read`, které čte vydání. Zobrazí se jen jednou: zkopírujte ho, vložte ho na kartě **Připojení** panelu a zvolte **Uložit pro tento projekt** a pak **Otestovat připojení**.
 4. Na kartě **Vydání** zvolte **Obnovit**, vyberte vydání a zvolte **Prohlédnout změny**, což na kartě **Změny** ukáže, co použití vydání změní. **Použít…** po vašem potvrzení zapíše jeho soubory do `res://storycreep/`.
 5. Přidejte do scény uzel `StorycreepRuntime` a spusťte příběh ze skriptu, jak ukazuje [<span lang="en">Running the narrative</span>](/docs/godot#running-the-narrative). `start()` bez argumentů začne ve vstupu projektu, tedy v uzlu, který vlastník nebo správce projektu označí volbou **Nastavit jako vstup projektu** v nabídce uzlu nebo v části **Vstup** v inspektoru a jehož typ pak uvádí **Vstup projektu**, nebo **Vstup tabule a projektu**, je-li zároveň vstupním uzlem své tabule. Vstupem ukázkového projektu je první uzel tabule *Harbour Intro*, který je obojím.
 

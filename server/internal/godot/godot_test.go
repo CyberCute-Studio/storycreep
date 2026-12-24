@@ -159,6 +159,92 @@ func TestCIJourneysGodot(t *testing.T) {
 	}
 }
 
+// TestCITutorialGodot checks that CI's image job, whose walkthrough of the
+// docs' tutorial builds a scene in Godot's editor and runs it
+// (web/app/walkthrough/tutorial.spec.ts, PRD §12.2, plan item 138), installs,
+// before it runs, the newest stable Godot that the godot job tests the addon
+// in, each runner the download of its platform, checked against the sum that
+// the godot job, on x64, or the godot-platforms job, on ARM64, has of it, and
+// names its binary in the variable that the walkthrough reads, without which
+// a run in CI fails it.
+func TestCITutorialGodot(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type entry struct {
+		Runner   string `yaml:"runner"`
+		OS       string `yaml:"os"`
+		Godot    string `yaml:"godot"`
+		Platform string `yaml:"platform"`
+		SHA512   string `yaml:"sha512"`
+		Export   bool   `yaml:"export"`
+	}
+	var workflow struct {
+		Jobs map[string]struct {
+			Strategy struct {
+				Matrix struct {
+					Include []entry `yaml:"include"`
+				} `yaml:"matrix"`
+			} `yaml:"strategy"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(b, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	entries := func(job string) []entry { return workflow.Jobs[job].Strategy.Matrix.Include }
+	newest := ""
+	sums := map[string]string{}
+	for _, e := range entries("godot") {
+		if e.Export {
+			newest, sums["linux.x86_64"] = e.Godot, e.SHA512
+		}
+	}
+	for _, e := range entries("godot-platforms") {
+		sums[e.Platform] = e.SHA512
+	}
+	editors := map[string]string{"ubuntu-latest": "linux.x86_64", "ubuntu-24.04-arm": "linux.arm64"}
+	runners := entries("image")
+	if len(runners) != len(editors) {
+		t.Errorf("the image job runs on %d runners, want %d", len(runners), len(editors))
+	}
+	for _, e := range runners {
+		if want := editors[e.Runner]; want == "" || e.Godot != want || e.SHA512 != sums[want] {
+			t.Errorf("the image job runs Godot's %q editor on %s, of the sum %s, want its %q, of the sum %s",
+				e.Godot, e.Runner, e.SHA512, want, sums[want])
+		}
+	}
+
+	steps := jobSteps(t, "ci.yml")["image"]
+	installed, install := findStep(steps, "godot-builds/releases/download/$GODOT/Godot_v${GODOT}_${PLATFORM}.zip")
+	if installed < 0 {
+		t.Fatal("the image job installs no Godot")
+	}
+	run, walkthrough := findStep(steps, "pnpm walkthrough")
+	if run < installed {
+		t.Errorf("the image job runs the walkthroughs in step %d, before it installs Godot, in step %d", run, installed)
+	}
+	for _, want := range []string{
+		`echo "$SHA512  $zip" | sha512sum --check --strict`,
+		`echo "STORYCREEP_E2E_GODOT=$RUNNER_TEMP/godot/Godot_v${GODOT}_${PLATFORM}" >> "$GITHUB_ENV"`,
+	} {
+		if !strings.Contains(install.Run, want) {
+			t.Errorf("the image job installs Godot without %s", want)
+		}
+	}
+	if install.If != walkthrough.If || install.ContinueOnError != "" {
+		t.Errorf("the image job installs Godot if %q, and continues on error %q, want whenever it runs the walkthroughs, %q, "+
+			"failing on an error", install.If, install.ContinueOnError, walkthrough.If)
+	}
+	for name, want := range map[string]string{
+		"GODOT": newest, "PLATFORM": "${{ matrix.godot }}", "SHA512": "${{ matrix.sha512 }}",
+	} {
+		if got := install.Env[name]; got != want {
+			t.Errorf("the image job installs Godot with %s %q, want %q", name, got, want)
+		}
+	}
+}
+
 // TestCIGodotSuite checks that CI's godot job runs the addon's GUT suite,
 // headless, in each entry but the older editor's, failing on a script error
 // and on a run of no test, as GUT itself fails on a test that fails, and that

@@ -57,6 +57,11 @@ const NOT_FOUND_PAGES: ReadonlySet<string> = new Set(
  */
 const toolPathRE = /^\/(?:app(?:\/.*)?|login|demo)$/;
 
+/** Reports whether the path is one of the server's that a page may link to besides the site's own pages, as /demo. */
+export function isToolPath(path: string): boolean {
+  return toolPathRE.test(path);
+}
+
 /**
  * The paths of the server's own routes, which no file of the site may take:
  * /login, /demo, its health and version checks, and the tool and the API,
@@ -583,7 +588,7 @@ function checkPage(
         (el.tagName === "link" &&
           (attr(el, "rel") === "canonical" || attr(el, "rel") === "alternate"));
       if (toPage) {
-        if (!ids.has(pathOnly) && !toolPathRE.test(pathOnly)) {
+        if (!ids.has(pathOnly) && !isToolPath(pathOnly)) {
           problems.push(
             `<${el.tagName} ${name}="${url}"> leads to no page of the site`,
           );

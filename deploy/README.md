@@ -233,6 +233,8 @@ docker compose up -d
 
 ## Upgrading
 
+To hear of a new version, watch the [releases on GitHub](https://github.com/CyberCute-Studio/storycreep/releases). Your own instance does not tell of a newer one: where it serves the public site (`STORYCREEP_PUBLIC_SITE=on`), it has a changelog, with an Atom feed at `/changelog.atom`, and in Czech at `/cs/changelog.atom`, but both end with the version that it runs. They have an entry for each release up to it, and the title of a security release says that it is one, so the people who use your instance can subscribe to the feed to hear what each upgrade brings.
+
 The server applies the migrations a new version brings when it starts, under a lock. Migrations only move forward, so back up first: the way back to the previous version is restoring the backup with `storycreep restore --replace`, which claims the uploaded files for the restored database (see [Uploaded files](#uploaded-files)). After upgrading PostgreSQL to a new major version, the job that deletes the uploaded files that no row refers to deletes none for a week, and says so in the server's log, unless you delete the object `storycreep-owner`.
 
 1. Back up the instance, as [Backup and restore](../web/site/src/content/docs/backup-and-restore.md) says, which also says how to restore it:

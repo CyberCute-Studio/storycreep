@@ -8,7 +8,12 @@ The addon supports every Godot 4 minor from 4.3 to 4.7, which it is tested in. I
 
 ## Installing
 
-Install the addon from the Godot editor's **AssetLib** tab: search for Storycreep, download it, and install it with **Ignore asset root** ticked, as it is at first, so that it goes to `res://addons/storycreep/`. Or download `storycreep-godot-<version>.zip` from the addon's release on [GitHub](https://github.com/CyberCute-Studio/storycreep/releases), a release named "Storycreep for Godot", and copy the `addons/storycreep/` directory that it holds to `addons/storycreep/` in the game's project; the **AssetLib** tab's **Import…** installs the zip too, once you tick **Ignore asset root**, which **Import…** leaves unticked. Then enable the plugin in **Project → Project Settings → Plugins**.
+Download `storycreep-godot-<version>.zip` from the addon's newest release on [GitHub](https://github.com/CyberCute-Studio/storycreep/releases), a release named "Storycreep for Godot", and copy the `addons/storycreep/` directory that it holds to `addons/storycreep/` in the game's project. Then enable the plugin in **Project → Project Settings → Plugins**.
+
+The editor can install it too:
+
+- In Godot 4.3 to 4.6, search for Storycreep in the **AssetLib** tab, download it, and install it with **Ignore asset root** ticked, as it is at first, so that it goes to `res://addons/storycreep/`. Godot 4.7 has the **Asset Store** tab in its place, which reads another catalogue, without the addon.
+- In every version, the **Import…** of that tab installs the zip, once you tick **Ignore asset root**, which Godot 4.7 writes **Ignore Asset Root**, and which **Import…** leaves unticked.
 
 Keep it at `res://addons/storycreep/`: the game's narrative goes to `res://storycreep/`, which the addon must not be.
 
@@ -143,10 +148,13 @@ func _show(node: StorycreepNode) -> void:
 	$Speaker.text = node.speaker.get("name", "")
 	$Text.text = node.bbcode()                 # a RichTextLabel with BBCode enabled
 	for button in $Choices.get_children():     # the choices of the node before
+		$Choices.remove_child(button)          # at once, as queue_free() waits for the frame's end
 		button.queue_free()
 	for choice in story.get_choices():
 		var button := Button.new()
 		button.text = choice.text()
+		if button.text == "":                  # a connection without a label
+			button.text = "Continue"
 		button.pressed.connect(story.choose.bind(choice.id))
 		$Choices.add_child(button)
 ```

@@ -7,18 +7,22 @@ extends EditorPlugin
 # they say, in the script that STORYCREEP_JOURNEY names (hands.gd), and quits
 # the editor once it is done. web/app/e2e/journey-godot.spec.ts writes the
 # script, and checks what the dock showed. Without the variable, as while the
-# project is imported, it does nothing.
+# project is imported, it does nothing. The reader of the documentation's
+# tutorial is one too (plan item 138, web/app/walkthrough/tutorial.spec.ts),
+# who enables the addon, and builds a scene, by the steps of scene.gd.
 #
 # Its steps: ["open"] shows the dock in the editor's bottom panel, ["tab",
 # title] a tab of it, ["fill", label, text] types in the field that the label
 # names, before it or as its placeholder, ["press", text] presses a button,
-# of the dialog that is open, if one is, ["select", version] picks a release
-# of the list, ["pick", menu, text] an entry of the menu that the button menu
+# of the dialog that is open, if one is, ["select", text] picks the row of the
+# tab's list, as a release by its version, or of its tree, whose groups are
+# expanded, ["pick", menu, text] an entry of the menu that the button menu
 # opens, the first that starts with text, and ["expand"] expands the groups
 # of the tab's tree. Each waits until the dock and the editor have done what
-# it started.
+# it started, and so do those of scene.gd, which need no dock.
 
 const Hands := preload("hands.gd")
+const Scene := preload("scene.gd")
 const Dock := preload("res://addons/storycreep/editor/dock.gd")
 
 # The longest that a step may take, in seconds.
@@ -58,6 +62,8 @@ func _view() -> Node:
 
 
 func _take(step: Array) -> String:
+	if step[0] in Scene.VERBS:
+		return await Scene.take(step)
 	if _dock == null and step[0] != "open":
 		return "the dock is not open"
 	match step[0]:
@@ -81,11 +87,11 @@ func _take(step: Array) -> String:
 			return Hands.press(_view(), step[1])
 		"select":
 			for tree in _trees():
-				for item in tree.get_root().get_children():
-					if item.get_text(0) == step[1]:
-						item.select(0)
-						return ""
-			return "the list has no such release: %s" % [Hands.shown(_view())]
+				var item := _row(tree.get_root(), step[1])
+				if item != null:
+					item.select(0)
+					return ""
+			return "no list has such a row: %s" % [Hands.shown(_view())]
 		"pick":
 			return _pick(step[1], step[2])
 		"expand":
@@ -124,6 +130,18 @@ func _field(text: String) -> LineEdit:
 	return null
 
 
+# _row returns the row under item that is shown and whose first column says
+# text, or null.
+func _row(item: TreeItem, text: String) -> TreeItem:
+	for child in item.get_children():
+		if child.get_text(0) == text:
+			return child
+		var row := _row(child, text) if not child.collapsed else null
+		if row != null:
+			return row
+	return null
+
+
 func _trees() -> Array:
 	return _view().find_children("*", "Tree", true, false).filter(
 			func(tree): return tree.is_visible_in_tree() and tree.get_root() != null)
@@ -155,12 +173,15 @@ func _done() -> String:
 		quiet = 0 if _busy() else quiet + 1
 		if quiet >= 5:
 			return ""
-	return "the dock was still at work %d seconds later: %s" % [int(TIMEOUT), Hands.shown(_view())]
+	return "the editor was still at work %d seconds later: %s" % [
+			int(TIMEOUT), Hands.shown(_view()) if _dock != null else []]
 
 
 func _busy() -> bool:
 	if EditorInterface.get_resource_filesystem().is_scanning():
 		return true
+	if _dock == null:
+		return false
 	for tab in [_dock.releases(), _dock.changes(), _dock.status()]:
 		if tab.cancel_enabled():
 			return true

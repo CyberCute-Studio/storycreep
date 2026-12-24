@@ -1,11 +1,12 @@
-// Godot, for the journeys that the Godot addon makes (journey-godot.spec.ts):
-// a game of its own, made of the repository's addon and its example game,
-// opened in Godot's editor, headless, whose Storycreep dock a script drives
-// as its developer does, and run, whose buttons a script presses as its
-// player does (godot/test/journeys). Both have settings of their own, the
-// editor's and the game's, in the game's directory rather than the
-// developer's, whose tokens and cache they neither read nor change, but for
-// an editor in self-contained mode, which keeps its settings beside it.
+// Godot, for the journeys that the Godot addon makes (journey-godot.spec.ts),
+// and for the documentation's tutorial (walkthrough/tutorial.spec.ts): a game
+// of its own, made of the repository's addon, and, for the journeys, of its
+// example game, opened in Godot's editor, headless, whose Storycreep dock a
+// script drives as its developer does, and run, whose buttons a script
+// presses as its player does (godot/test/journeys). Both have settings of
+// their own, the editor's and the game's, in the game's directory rather than
+// the developer's, whose tokens and cache they neither read nor change, but
+// for an editor in self-contained mode, which keeps its settings beside it.
 
 import { spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -15,9 +16,9 @@ import { fileURLToPath } from "node:url";
 
 /**
  * The Godot editor that STORYCREEP_E2E_GODOT names, a version that the addon
- * supports: CI's end-to-end job sets it to the newest stable one that it
- * tests the addon in. A run without it skips the journeys in Godot, but in
- * CI, where it fails them.
+ * supports: CI's end-to-end job, for the journeys, and its image job, for the
+ * tutorial's walkthrough, set it to the newest stable one that CI tests the
+ * addon in. A run without it skips both, but in CI, where it fails them.
  */
 export const godot = process.env.STORYCREEP_E2E_GODOT || undefined;
 
@@ -34,7 +35,7 @@ export type Shown = string[][];
 export interface Game {
   /** The directory of its Godot project. */
   project: string;
-  /** Opens the project in the editor, has the developer take steps in the Storycreep dock, and returns what the dock showed after each. */
+  /** Opens the project in the editor, has the developer take steps, in the Storycreep dock or on a scene (developer.gd, scene.gd), and returns what the dock showed after each, nothing before it is open. */
   develop(steps: Step[]): Promise<Shown>;
   /** Runs the game, has the player take steps, and returns what it showed after each. */
   play(steps: Step[]): Promise<Shown>;
@@ -43,7 +44,44 @@ export interface Game {
 }
 
 /** Makes a game of the addon and the example game, with nothing pulled into it, and has the editor import it. */
-export async function makeGame(): Promise<Game> {
+export function makeGame(): Promise<Game> {
+  return makeProject(
+    [
+      ["addons/storycreep", "addons/storycreep"],
+      ["example", "example"],
+    ],
+    `config/name="Harbour"
+run/main_scene="res://example/main.tscn"`,
+    ["storycreep", "journeys"],
+  );
+}
+
+/**
+ * Makes a new Godot project, as the Project Manager does, with nothing in it
+ * but the repository's addon, in its directory, as a reader of the docs has
+ * it once they copied it there, and not enabled, and has the editor import
+ * it.
+ */
+export function newProject(name: string): Promise<Game> {
+  return makeProject(
+    [["addons/storycreep", "addons/storycreep"]],
+    `config/name=${JSON.stringify(name)}`,
+    ["journeys"],
+  );
+}
+
+/**
+ * Makes a Godot project of files, each a path of the repository's with the
+ * project's own, and of application, the settings of that section of its
+ * project.godot, with the plugins of the names enabled, and has the editor
+ * import it. It holds the scripts of godot/test/journeys too, the plugin and
+ * the autoload that take the steps of its developer and its player.
+ */
+async function makeProject(
+  files: [from: string, to: string][],
+  application: string,
+  plugins: string[],
+): Promise<Game> {
   if (godot === undefined) {
     throw new Error("STORYCREEP_E2E_GODOT names no Godot editor");
   }
@@ -73,11 +111,7 @@ interface/editor/editor_language = "en"
 interface/editor/localization/editor_language = "en"
 `,
   );
-  for (const [from, to] of [
-    ["addons/storycreep", "addons/storycreep"],
-    ["test/journeys", "addons/journeys"],
-    ["example", "example"],
-  ]) {
+  for (const [from, to] of [...files, ["test/journeys", "addons/journeys"]]) {
     await cp(join(repository, from), join(project, to), { recursive: true });
   }
   await writeFile(
@@ -86,8 +120,7 @@ interface/editor/localization/editor_language = "en"
 
 [application]
 
-config/name="Harbour"
-run/main_scene="res://example/main.tscn"
+${application}
 
 [autoload]
 
@@ -95,7 +128,7 @@ Player="*res://addons/journeys/player.gd"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/storycreep/plugin.cfg", "res://addons/journeys/plugin.cfg")
+enabled=PackedStringArray(${plugins.map((name) => `"res://addons/${name}/plugin.cfg"`).join(", ")})
 `,
   );
 
