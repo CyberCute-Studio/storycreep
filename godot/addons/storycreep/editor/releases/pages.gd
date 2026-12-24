@@ -12,9 +12,11 @@ extends RefCounted
 ## (FR-GODOT-01 AC2): a list read whole follows each page's next_cursor, up to
 ## max_pages pages, after which the cursor of the next says that the list
 ## goes on, and never to a cursor that it followed already, which would read
-## its pages again, and is no answer of the API; one read a page at a time
-## stops after its page, whose next_cursor the tab reads the next with, as
-## the developer asks.
+## its pages again, and is no answer of the API; it stops at the page that
+## has an item that until, if given, is true of, as the headless pull's of
+## the release that it looks for (cli/pull_command.gd); one read a page at a
+## time stops after its page, whose next_cursor the tab reads the next with,
+## as the developer asks.
 ##
 ## finished is emitted with the result once there is one: a Dictionary of
 ## "ok", and then "items", the items of the pages read, each as item_of reads
@@ -46,6 +48,9 @@ const COUNTS := ["boards", "nodes", "connections", "variables", "components"]
 ## The most pages that a list read whole reads, MAX_PAGES unless the tab
 ## sets another number.
 var max_pages := MAX_PAGES
+## Whether an item, as item_of reads one, is the one that a list read whole is
+## read for, which reads no page after it, or none, for every item.
+var until := Callable()
 ## Whether the read has finished, and its result once it has.
 var done := false
 var result := {}
@@ -102,7 +107,7 @@ func run(cursor: String = "") -> void:
 		items.append_array(page.items)
 		pages += 1
 		var next: String = page.next_cursor
-		if not _whole or next == "" or pages >= max_pages:
+		if not _whole or next == "" or pages >= max_pages or (until.is_valid() and page.items.any(until)):
 			_end({"ok": true, "items": items, "next_cursor": next})
 			return
 		if followed.has(next):

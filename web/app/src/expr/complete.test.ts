@@ -3,6 +3,7 @@ import { editOf, offersAt, type Spot, spotAt, typedWhole } from "./complete";
 import {
   elara,
   englishWords,
+  functions,
   harbourScope,
   ids,
   testSources,
@@ -136,6 +137,54 @@ describe("what the editor offers", () => {
     expect(offered("si")).toEqual([]);
     expect(offered("si", "script")).toEqual(["signal(name[, value])"]);
     expect(offered("vis")).toEqual(["visited(node)", "visits(node)"]);
+  });
+
+  it("offers the project's host functions, those that change something only in a script", () => {
+    const { view, boardId } = harbourScope(ids.harbour, { functions });
+    const offers = (source: string, context: "condition" | "script") =>
+      offersAt(spotOf(source, source.length), context, view, boardId, words)
+        .offers;
+    expect(offers("ha", "condition")).toEqual([
+      {
+        id: "host:has_item",
+        kind: "function",
+        label: "has_item(item)",
+        insert: "has_item(",
+        detail: "Game function, gives true or false",
+        description: "Whether the player has the item.",
+      },
+    ]);
+    expect(offers("gi", "condition")).toEqual([]);
+    expect(offers("gi", "script").map((o) => o.label)).toEqual([
+      "give_item(item, count)",
+    ]);
+    // Of a project that declares none, none.
+    expect(offered("ha")).toEqual([]);
+  });
+
+  it("offers a function that the project declares by a later built-in's name alone, and not the built-in", () => {
+    // len stands for such a built-in, as the language has it.
+    const { view, boardId } = harbourScope(ids.harbour, {
+      functions: [{ name: "len", parameters: [], returns: "bool", pure: true }],
+    });
+    expect(
+      offersAt(spotOf("le", 2), "condition", view, boardId, words).offers.map(
+        (o) => o.id,
+      ),
+    ).toEqual(["host:len"]);
+  });
+
+  it("writes the call of a host function without parameters whole at the end of its line, and its name alone before what follows", () => {
+    const { view, boardId } = harbourScope(ids.harbour, { functions });
+    const written = (source: string) => {
+      const spot = spotOf(source, 2);
+      const [hour] = offersAt(spot, "condition", view, boardId, words).offers;
+      expect(hour.id).toBe("host:hour");
+      return editOf(source, spot, hour);
+    };
+    expect(written("ho")).toMatchObject({ text: "hour()", caret: 6 });
+    expect(written("ho()")).toMatchObject({ text: "hour", caret: 4 });
+    expect(written("ho > 6")).toMatchObject({ text: "hour", caret: 4 });
   });
 
   it("tells of each offer's type and what it is", () => {

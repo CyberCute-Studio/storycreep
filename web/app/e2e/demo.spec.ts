@@ -30,7 +30,7 @@ import {
 } from "./journeys.ts";
 import { type StaticHost, siteBuilt, startStaticHost } from "./static-host.ts";
 
-// The demo sandbox (PRD FR-PUB-03, plan note N149): the editor on the sample
+// The demo sandbox (PRD FR-PUB-03, plan note N154): the editor on the sample
 // project at /demo, in the visitor's browser alone. It runs on a host of
 // static files, with no API behind it, and on an instance that has no
 // project, nor any account, and asks neither for anything but the build's
@@ -154,6 +154,16 @@ test.describe("on a host of static files", () => {
     await press(
       choice.getByRole("button", { name: en["inspector.save_connection"] }),
     );
+
+    // Its explanation is worked out from the project that the page holds.
+    const why = choice.getByRole("region", { name: en["gating.title"] });
+    await press(why.getByRole("button", { name: en["gating.show"] }));
+    await expect(why.getByRole("status")).toContainText(
+      "once the condition below holds",
+    );
+    await expect(
+      why.getByRole("list", { name: en["gating.conditions"] }),
+    ).toContainText("has_oil");
     await uncover(choice);
 
     // Played, the choice is hidden until its variable is set.

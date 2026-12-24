@@ -153,6 +153,9 @@ func TestReadme(t *testing.T) {
 	if got := readme(full); !strings.Contains(got, "it contains personal data") {
 		t.Errorf("a full archive's README does not state that it holds personal data:\n%s", got)
 	}
+	if got := readme(full); !strings.Contains(got, "`comments.json` holds the names that the testers") {
+		t.Errorf("a full archive's README does not say where the testers' names are:\n%s", got)
+	}
 	if got := readme(full); !strings.Contains(got, "A play state is held as it was saved") {
 		t.Errorf("a full archive's README does not say how it holds a play state:\n%s", got)
 	}

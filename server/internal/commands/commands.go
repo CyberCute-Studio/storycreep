@@ -205,6 +205,40 @@ type Actor struct {
 	Token *scope.Token
 	// Client is what the audit log records of the client.
 	Client audit.Client
+	// Tester is the tester of a playtest who applies the batch with a
+	// playtest link that the user made (PRD FR-PLAY-07), or nil for the user
+	// themselves. Only the server makes one (package playtest): no request
+	// says that it is a tester's but by the link that it holds. The user's
+	// roles authorise the batch, as whoever holds the link does no more than
+	// its creator may, but the user did not apply it, so nothing records that
+	// they did: neither the operation log, which names nobody, nor what the
+	// commands write.
+	Tester *Tester
+}
+
+// Tester is the tester of a playtest, whom no account names, and the
+// playtest link that they play with (package playtest).
+type Tester struct {
+	// Link is the link, one of the batch's project. The pipeline checks that
+	// it is neither revoked nor expired once the batch holds the project's
+	// lock, so that a batch that waited for it past the link's revocation is
+	// refused too (FR-PLAY-07 AC2).
+	Link ids.UUID
+	// LinkName is the link's name, and Version the version of the snapshot
+	// that it opens.
+	LinkName, Version string
+	// Name is the name that the tester gave, or "" for none.
+	Name string
+}
+
+// Author returns the user whom what the batch writes names as who wrote it:
+// the actor, or the zero UUID, which names nobody, for a tester's batch
+// (Tester).
+func (a Actor) Author() ids.UUID {
+	if a.Tester != nil {
+		return ids.UUID{}
+	}
+	return a.UserID
 }
 
 // Result is what a batch that applied did.
@@ -619,7 +653,10 @@ func (p *Pipeline) Collector() prometheus.Collector {
 // but a Result, it changes nothing of the project: at most, for a batch that
 // a client sent (Parse) that the project's state or the limits refuse, it
 // records that refusal as the batch's idempotency record, and for one that
-// the actor's API token may not apply, the refusal in the audit log.
+// the actor's API token may not apply, the refusal in the audit log. It
+// returns ErrNotFound too for a batch of a tester (Actor.Tester) whose
+// playtest link no longer works, and ErrInsufficientRole for one whose
+// link's creator may no longer make it.
 func (p *Pipeline) Apply(ctx context.Context, actor Actor, projectID ids.UUID, batch []Command) (Result, error) {
 	// A batch is a span of its request's trace, once the server traces (PRD
 	// NFR-OBS-03), whose queries are its own.
@@ -715,10 +752,14 @@ func (p *Pipeline) apply(ctx context.Context, actor Actor, projectID ids.UUID, c
 				return err
 			}
 		}
+		if err := testerDenial(actor, roles, cmds); err != nil {
+			return err
+		}
 		// The lock is taken once the actor is authorised, so that nobody
 		// without a role on the project can hold up its batches. It is the
-		// only row that the batch locks before its commands apply: roles says
-		// why the membership and the grant that authorise the batch are not.
+		// only row that the batch locks before its commands apply, but for the
+		// playtest link of a tester's, below: roles says why the membership
+		// and the grant that authorise the batch are not.
 		locked, err := q.LockProjectSeq(ctx, queries.LockProjectSeqParams{WorkspaceID: nullUUID(workspaceID),
 			ID: nullUUID(projectID)})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -735,6 +776,28 @@ func (p *Pipeline) apply(ctx context.Context, actor Actor, projectID ids.UUID, c
 		// lock's own statement does not.
 		if err := activeWorkspace(ctx, q, workspaceID); err != nil {
 			return err
+		}
+		// A tester's playtest link may have been revoked, or have expired,
+		// while the batch waited too (FR-PLAY-07 AC2). Its row is locked, so
+		// that a revocation from here on waits for the batch, and so is
+		// answered only once the batch has ended. The roles of the user who
+		// made it, without which it does not work, are read again as well,
+		// though not locked (roles).
+		if actor.Tester != nil {
+			_, err := q.LockPlaytestLinkOpen(ctx, queries.LockPlaytestLinkOpenParams{WorkspaceID: nullUUID(workspaceID),
+				ProjectID: nullUUID(projectID), ID: nullUUID(actor.Tester.Link)})
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				return ErrNotFound
+			case err != nil:
+				return fmt.Errorf("commands: lock the playtest link: %w", err)
+			}
+			if roles, err = p.roles(ctx, q, actor.UserID, workspaceID, projectID); err != nil {
+				return err
+			}
+			if err := testerDenial(actor, roles, cmds); err != nil {
+				return err
+			}
 		}
 		// The project may have changed while the batch waited for the lock,
 		// as when a batch before it deleted it. A project in the trash is not
@@ -794,6 +857,25 @@ func (p *Pipeline) apply(ctx context.Context, actor Actor, projectID ids.UUID, c
 		return Result{}, replayed, refused
 	}
 	return res, replayed, nil
+}
+
+// testerDenial returns why the tester whose batch it is may not apply the
+// commands cmds, or nil if they may, or the batch is no tester's
+// (Actor.Tester): the refusal of authz.ManagePlaytestLinks, once the roles of
+// the user who made the link no longer allow it, which a link needs for as
+// long as it works, and an error for a command that no tester applies
+// (Spec.Testers), which the server never sends for one.
+func testerDenial(actor Actor, roles map[authz.Scope]role.Role, cmds []decoded) error {
+	if actor.Tester == nil {
+		return nil
+	}
+	for _, c := range cmds {
+		if !c.spec.testers {
+			return fmt.Errorf("commands: a tester's batch holds a command of the type %s, which no tester applies",
+				c.spec.typ)
+		}
+	}
+	return authz.Check(roles[authz.ManagePlaytestLinks.Scope()], authz.ManagePlaytestLinks)
 }
 
 // tokenDenial returns why the API token, nil for a session, may not apply the
@@ -1368,7 +1450,7 @@ func (p *Pipeline) record(ctx context.Context, q *queries.Queries, t *Tx, cmds [
 	}
 	ws, project := nullUUID(t.workspace), nullUUID(t.project)
 	stored, err := q.InsertOperation(ctx, queries.InsertOperationParams{ID: nullUUID(ids.New()), WorkspaceID: ws,
-		ProjectID: project, Seq: res.Seq, CommandIds: commandIDs, ActorUserID: nullUUID(t.actor.UserID),
+		ProjectID: project, Seq: res.Seq, CommandIds: commandIDs, ActorUserID: nullUUID(t.actor.Author()),
 		ActorTokenID: nullUUID(t.actor.Token.TokenID()), Type: typ, Payload: encodedPayload, Inverse: inverse,
 		EntityRefs: encodedRefs})
 	if err != nil {

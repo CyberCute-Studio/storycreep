@@ -1538,7 +1538,7 @@ func (s *Service) writeImport(ctx context.Context, run importRun, a *archive, c 
 			in.Settings.Name, in.Slug, in.NewName = run.internal.name, "", true
 		}
 	}
-	// A root that its author deleted only keeps its thread's place, and the
+	// A root that was deleted only keeps its thread's place, and the
 	// export does not count it either.
 	live := 0
 	for _, x := range c.comments {
@@ -2016,7 +2016,7 @@ func sectionError(section, id string, err error) error {
 	return fmt.Errorf("authoring: add %s of the section %s: %w", id, section, err)
 }
 
-// emptyBody is the body of a root comment that its author deleted, whose
+// emptyBody is the body of a root comment that was deleted, whose
 // thread keeps its place without it.
 var emptyBody = func() []byte {
 	data, err := json.Marshal(richtext.Doc{Blocks: []richtext.Block{&richtext.Paragraph{}}})
@@ -2109,6 +2109,19 @@ func (w importWriter) comments(ctx context.Context, list []Comment) error {
 			if len(problems) > 0 {
 				return fail(x.ID, "body", problems[0].Field+" "+problems[0].Message)
 			}
+			if x.Playtest != nil {
+				// What a tester left names nobody, and starts a thread.
+				if x.ParentID != "" || x.AuthorID != "" {
+					return fail(x.ID, "playtest", "the feedback of a playtest is a root without an author")
+				}
+				if field, msg := comment.CheckImportedPlaytest(x.Playtest.Version, x.Playtest.Link,
+					x.Playtest.TesterName); msg != "" {
+					return fail(x.ID, "playtest", field+" "+msg)
+				}
+				p.PlaytestVersion = pgtype.Text{String: x.Playtest.Version, Valid: true}
+				p.PlaytestLinkName = pgtype.Text{String: x.Playtest.Link, Valid: true}
+				p.TesterName = pgtype.Text{String: x.Playtest.TesterName, Valid: x.Playtest.TesterName != ""}
+			}
 		}
 		if err := w.q.InsertImportedComment(ctx, p); err != nil {
 			return sectionError("comments", x.ID, err)
@@ -2125,17 +2138,14 @@ func (w importWriter) playStates(ctx context.Context, list []PlayState) error {
 		if err != nil {
 			return &ImportError{Code: FailContentInvalid, Section: "play_states", Check: "id", Detail: x.ID}
 		}
-		names := []byte(x.Names)
-		if len(names) == 0 || string(names) == "null" {
-			names = []byte("{}")
-		}
-		state, names, problems := playstate.CheckImported(w.project.Bytes, x.Name, x.State, names)
+		c, problems := playstate.CheckImported(w.project.Bytes, x.Name, x.State, x.Names, x.Stubs)
 		if len(problems) > 0 {
 			return &ImportError{Code: FailContentInvalid, Section: "play_states", Check: problems[0].Field,
 				Detail: x.ID + ": " + problems[0].Field + " " + problems[0].Message}
 		}
 		if err := w.q.InsertImportedPlayState(ctx, queries.InsertImportedPlayStateParams{ID: uuid(id), WorkspaceID: w.ws,
-			ProjectID: w.project, Name: x.Name, State: state, Names: names, CreatedBy: w.user(x.CreatedBy),
+			ProjectID: w.project, Name: x.Name, State: c.State, Names: c.Names, Stubs: c.Stubs,
+			CreatedBy: w.user(x.CreatedBy),
 			CreatedAt: pgtype.Timestamptz{Time: x.CreatedAt, Valid: true}}); err != nil {
 			return sectionError("play_states", x.ID, err)
 		}

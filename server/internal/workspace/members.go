@@ -196,9 +196,10 @@ func lockTarget(ctx context.Context, q *queries.Queries, id, membershipID ids.UU
 // and with it the membership's project grants, and revokes the workspace's
 // open invitations that the member made, whose link the member was last
 // given as text, or that are to the member's address, expired or not, so
-// that no link that they hold lets them back in, and the member's API tokens
-// of the workspace, which the user userID asks for, as client, and records
-// all of that in the audit log. It returns
+// that no link that they hold lets them back in, the member's API tokens of
+// the workspace, and the playtest links that the member made of its projects'
+// snapshots (package playtest), which the user userID asks for, as client,
+// and records all of that in the audit log. It returns
 // ErrNotFound if the workspace does not exist, the user's role in it is none,
 // or it has no such membership, ErrInsufficientRole unless the user's role is
 // owner or admin, ErrOwnerRequired if the membership is an owner's and the
@@ -245,6 +246,14 @@ func (s *Service) RemoveMember(ctx context.Context, userID, id, membershipID ids
 		if err != nil {
 			return fmt.Errorf("workspace: revoke the member's API tokens: %w", err)
 		}
+		// So does a playtest link that the member makes meanwhile. A link
+		// works only while its creator may make it, but one that was only out
+		// of work would work again once the member rejoined.
+		links, err := q.RevokeUserPlaytestLinks(ctx, queries.RevokeUserPlaytestLinksParams{WorkspaceID: nullUUID(id),
+			CreatedBy: target.UserID})
+		if err != nil {
+			return fmt.Errorf("workspace: revoke the member's playtest links: %w", err)
+		}
 		if err := q.DeleteMembership(ctx, queries.DeleteMembershipParams{WorkspaceID: nullUUID(id),
 			ID: nullUUID(membershipID)}); err != nil {
 			return fmt.Errorf("workspace: remove the membership: %w", err)
@@ -267,6 +276,16 @@ func (s *Service) RemoveMember(ctx context.Context, userID, id, membershipID ids
 			if err := audit.Record(ctx, tx, audit.Entry{Action: audit.ActionTokenRevoke, WorkspaceID: id,
 				ActorUserID: userID, SubjectID: tok.ID.Bytes, Result: audit.ResultSuccess, IP: client.IP,
 				UserAgent: client.UserAgent, Metadata: metadata}); err != nil {
+				return err
+			}
+		}
+		for _, l := range links {
+			if err := audit.Record(ctx, tx, audit.Entry{Action: audit.ActionPlaytestLinkRevoke, WorkspaceID: id,
+				ActorUserID: userID, SubjectID: l.ID.Bytes, Result: audit.ResultSuccess, IP: client.IP,
+				UserAgent: client.UserAgent, Metadata: map[string]any{
+					"user_id":    ids.UUID(target.UserID.Bytes).String(),
+					"project_id": ids.UUID(l.ProjectID.Bytes).String(), "snapshot_id": ids.UUID(l.SnapshotID.Bytes).String(),
+					"membership_id": membershipID.String()}}); err != nil {
 				return err
 			}
 		}

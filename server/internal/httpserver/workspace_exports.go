@@ -23,8 +23,8 @@ const workspaceExportDoc = " Only an owner of the workspace may export it: an ad
 	"owner_required, and an editor, a commenter, or a viewer with 403 insufficient_role. Only the owner who asked " +
 	"for an export reads it, while they are an owner, and an export of anyone else, or one that has expired, is " +
 	"answered with 404 not_found. **The archive contains personal data**: the members' display names and email " +
-	"addresses, the audit log's IP addresses and user agents, and each project's comments and the names of the " +
-	"people involved." + notFoundDoc
+	"addresses, the audit log's IP addresses and user agents, and each project's comments, the names of the " +
+	"people involved, and the names that the testers of its playtests gave with their feedback." + notFoundDoc
 
 // WorkspaceExportBody is an export of a workspace, as the API shows it.
 type WorkspaceExportBody struct {

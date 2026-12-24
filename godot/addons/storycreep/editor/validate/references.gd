@@ -34,7 +34,8 @@ extends RefCounted
 ##   branch's output's, or a script, an element's, a branch's, or a
 ##   connection's;
 ## - CALL: an AST's call of a function that is no built-in of the language
-##   (runtime/builtins.gd), which is UNKNOWN_CONSTRUCT, as §7.9 says;
+##   (runtime/builtins.gd), and no host function that project/settings.json
+##   declares (FR-EXPR-05), which is UNKNOWN_CONSTRUCT, as §7.9 says;
 ## - JUMPER: a jumper's target whose board is not in the index, or whose node
 ##   is no node of that board's file, or is a jumper, and a release's jumper
 ##   without a target, which only a draft's may lack (§7.8);
@@ -92,6 +93,7 @@ var _variables := {}
 var _components := {}
 var _types := {}
 var _nodes := {}
+var _functions := {}
 
 
 ## Returns the problems of the snapshot whose manifest is manifest, and whose
@@ -138,6 +140,8 @@ func check(manifest: Dictionary, files: Dictionary, limit: int, cancelled: Calla
 		elif node_boards.has(entry.boardId) and not node_boards[entry.boardId].has(entry.nodeId):
 			_add(UNRESOLVED, PathRules.MANIFEST, "/entry/nodeId", ENTRY, entry.nodeId)
 	var settings: Dictionary = files.get(SETTINGS, {})
+	for f in settings.get("functions", []):
+		_functions[f.name] = true
 	if settings.get("entry") != entry:
 		_add(DISAGREES, SETTINGS, "/entry", SETTINGS_ENTRY, "")
 	var variables: Array = files.get(VARIABLES, {}).get("variables", [])
@@ -270,7 +274,7 @@ func _ast(path: String, at: String, ast) -> void:
 				if not _nodes.has(n.ref):
 					_add(UNRESOLVED, path, p + "/ref", AST_NODE, n.ref)
 			"call":
-				if not n.function in Builtins.FUNCTIONS:
+				if not (n.function in Builtins.FUNCTIONS or _functions.has(n.function)):
 					_add(UNKNOWN_CONSTRUCT, path, p + "/function", CALL, n.function)
 				for i in range(n.args.size() - 1, -1, -1):
 					stack.append([n.args[i], "%s/args/%d" % [p, i]])

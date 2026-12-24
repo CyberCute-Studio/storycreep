@@ -30,11 +30,13 @@ const (
 	// answers: the first comment of a thread on its target, or a reply to
 	// one. Deleting it to the trash undoes it.
 	Create commands.Type = "comment.create"
-	// Edit changes a comment's body, which only its author does. Changing it
-	// back undoes it.
+	// Edit changes a comment's body, which only its author does, and nobody
+	// for the feedback of a playtest. Changing it back undoes it.
 	Edit commands.Type = "comment.edit"
 	// Delete deletes a comment to the project's trash, unlisted, and Restore
-	// restores it, which only its author does. Each undoes the other.
+	// restores it, which only its author does, or, for the feedback of a
+	// playtest, whoever may manage the project's playtest links. Each undoes
+	// the other.
 	Delete  commands.Type = "comment.delete"
 	Restore commands.Type = "comment.restore"
 	// Resolve resolves a thread, by its first comment, and Unresolve opens
@@ -53,14 +55,15 @@ type createPayload struct {
 
 // editPayload is Edit's payload.
 type editPayload struct {
-	ID   string       `json:"id" doc:"The comment's ID: one of the user's own, which is not deleted, and of a thread whose target is not in the project's trash. Another user's comment, or one whose author's account is deleted, is answered with 403 author_required."`
+	ID   string       `json:"id" doc:"The comment's ID: one of the user's own, which is not deleted, and of a thread whose target is not in the project's trash. Another user's comment, one whose author's account is deleted, or the feedback of a playtest, which has no author, is answered with 403 author_required."`
 	Body richtext.Doc `json:"body" doc:"The comment's new body, a rich-text document (PRD FR-TEXT-01) as a new comment's is. A mention of a member that the comment's body does not mention yet is held to whether the member may be mentioned, as a new comment's, and notifies the member, once: one that the comment mentions already is not, so that the comment of a member who has since lost the project's access keeps the mention. A mention that an edit takes out leaves its notification as it was."`
 }
 
-// ownPayload is the payload of a command of a comment that only its author
-// may send, which needs nothing but its ID.
+// ownPayload is the payload of a command that deletes or restores a comment,
+// which only its author may send, or, for a tester's feedback, whoever may
+// manage the project's playtest links, and which needs nothing but its ID.
 type ownPayload struct {
-	ID string `json:"id" doc:"The comment's ID: one of the user's own. Another user's comment, or one whose author's account is deleted, is answered with 403 author_required."`
+	ID string `json:"id" doc:"The comment's ID: one of the user's own, or, for a user who may create and revoke the project's playtest links (PRD §5.6), the feedback of a playtest, which has no author (FR-PLAY-07). Another user's comment, one whose author's account is deleted, or, for any other user, the feedback of a playtest is answered with 403 author_required."`
 }
 
 // threadPayload is the payload of a command of a thread, which names its
@@ -75,7 +78,9 @@ type threadPayload struct {
 // archive are concerned, so that an API token needs project:write for it
 // (FR-AUTH-04), and its role "Create/resolve comments" (§5.6), and a
 // command that changes a comment itself rather than its thread its author
-// too, which its Apply checks (ErrNotAuthor).
+// too, or, to delete or restore a tester's feedback, which has none, a role
+// that may manage the project's playtest links, which its Apply checks
+// (ErrNotAuthor).
 func Register(r *commands.Registry) {
 	commands.RegisterEntity(r, commands.Entity{
 		Kind: ids.Comment,
@@ -121,7 +126,7 @@ func Register(r *commands.Registry) {
 	op, sc := authz.Comment, scope.ProjectWrite
 
 	commands.Register(r, commands.Spec[createPayload]{
-		Type: Create, Capability: op, Scope: sc, Touches: comment, MemberMentions: true,
+		Type: Create, Capability: op, Scope: sc, Touches: comment, MemberMentions: true, Testers: true,
 		Check: checkCreate,
 		// The step of an inverse never creates a comment, but the body's
 		// rules belong with Edit's, whose step writes back the stored body
@@ -191,14 +196,14 @@ func Register(r *commands.Registry) {
 		// its undo nothing either. A comment of a thread whose target is in
 		// the trash is deleted all the same, as it is restored.
 		Inverse: func(ctx context.Context, tx *commands.Tx, p ownPayload) ([]commands.Step, error) {
-			c, err := authored(ctx, tx, p.ID)
+			c, err := deletable(ctx, tx, p.ID)
 			if err != nil || c.DeletedAt.Valid {
 				return []commands.Step{}, err
 			}
 			return []commands.Step{{Type: Restore, Payload: ownPayload{ID: p.ID}}}, nil
 		},
 		Apply: func(ctx context.Context, tx *commands.Tx, p ownPayload) error {
-			c, err := authored(ctx, tx, p.ID)
+			c, err := deletable(ctx, tx, p.ID)
 			if err != nil || c.DeletedAt.Valid {
 				return err
 			}
@@ -218,14 +223,14 @@ func Register(r *commands.Registry) {
 		// Restoring a comment that is not in the trash does nothing, and its
 		// undo nothing either.
 		Inverse: func(ctx context.Context, tx *commands.Tx, p ownPayload) ([]commands.Step, error) {
-			c, err := authored(ctx, tx, p.ID)
+			c, err := deletable(ctx, tx, p.ID)
 			if err != nil || !c.DeletedAt.Valid {
 				return []commands.Step{}, err
 			}
 			return []commands.Step{{Type: Delete, Payload: ownPayload{ID: p.ID}}}, nil
 		},
 		Apply: func(ctx context.Context, tx *commands.Tx, p ownPayload) error {
-			c, err := authored(ctx, tx, p.ID)
+			c, err := deletable(ctx, tx, p.ID)
 			if err != nil || !c.DeletedAt.Valid {
 				return err
 			}
@@ -284,6 +289,19 @@ func Register(r *commands.Registry) {
 	})
 }
 
+// NewThread returns the command, of the server's own, that starts a thread on
+// the entity target of the kind, one that a comment may be on (TargetOf), with
+// a comment of a new ID that holds body, for a batch that no client sent, as
+// the one that posts a tester's feedback is (package playtest).
+func NewThread(kind ids.Kind, target ids.UUID, body richtext.Doc) (commands.Command, error) {
+	payload, err := json.Marshal(createPayload{ID: ids.Encode(ids.Comment, ids.New()),
+		Target: ids.Encode(kind, target), Body: body})
+	if err != nil {
+		return commands.Command{}, fmt.Errorf("comment: encode the comment: %w", err)
+	}
+	return commands.Command{ID: ids.New(), Type: Create, Payload: payload}, nil
+}
+
 // applyCreate is Create's Apply.
 func applyCreate(ctx context.Context, tx *commands.Tx, p createPayload) error {
 	q := queries.New(tx)
@@ -299,6 +317,13 @@ func applyCreate(ctx context.Context, tx *commands.Tx, p createPayload) error {
 		return fmt.Errorf("comment: read the comment: %w", err)
 	}
 	row := queries.InsertCommentParams{ID: id, WorkspaceID: ws, ProjectID: project, CreatedBy: by(tx)}
+	// A tester's feedback has no author, but says which playtest it is of
+	// (FR-PLAY-07).
+	if t := tx.Actor().Tester; t != nil {
+		row.PlaytestVersion = pgtype.Text{String: t.Version, Valid: true}
+		row.PlaytestLinkName = pgtype.Text{String: t.LinkName, Valid: true}
+		row.TesterName = pgtype.Text{String: t.Name, Valid: t.Name != ""}
+	}
 	if p.Target != "" {
 		// Check took the target's kind.
 		kind, u, _ := ids.DecodeAny(p.Target)
@@ -362,7 +387,7 @@ func applyCreate(ctx context.Context, tx *commands.Tx, p createPayload) error {
 	if err := tx.Changed(ids.Comment, id.Bytes, 1); err != nil {
 		return err
 	}
-	return notification.Mentioned(ctx, tx, tx.WorkspaceID(), tx.ProjectID(), id.Bytes, tx.Actor().UserID, mentioned)
+	return notification.Mentioned(ctx, tx, tx.WorkspaceID(), tx.ProjectID(), id.Bytes, tx.Actor().Author(), mentioned)
 }
 
 // checkMentions returns the members whom body, a comment's new body, mentions
@@ -455,6 +480,26 @@ func CheckImported(data []byte) (input.FieldErrors, error) {
 	}
 	errs, _, _ := bodyBounds(*doc)
 	return errs, nil
+}
+
+// maxPlaytestLength is the most characters of what a playtest's feedback says
+// of the playtest, each of its version, its link's name, and its tester's,
+// as the database holds them (package playtest).
+const maxPlaytestLength = 100
+
+// CheckImportedPlaytest returns the field, as the archive names it, that is
+// wrong of what the feedback of a playtest of an imported archive says of the
+// playtest, and what is wrong with it, or "" for none: the length of each,
+// which the database holds it to (input.CheckStoredLength). The tester's name
+// may be empty, for a tester who gave none.
+func CheckImportedPlaytest(version, link, tester string) (field, msg string) {
+	if msg := input.CheckStoredLength(version, 1, maxPlaytestLength); msg != "" {
+		return "version", msg
+	}
+	if msg := input.CheckStoredLength(link, 1, maxPlaytestLength); msg != "" {
+		return "link", msg
+	}
+	return "testerName", input.CheckStoredLength(tester, 0, maxPlaytestLength)
 }
 
 // checkBody returns the problems of body, the body of a comment that a
@@ -559,6 +604,26 @@ func anyComment(ctx context.Context, tx *commands.Tx, id string) (queries.Commen
 	return c, nil
 }
 
+// deletable returns the comment of the batch's project whose ID is id as
+// authored does, or, if it is the feedback of a playtest, which no account
+// wrote, refuses the batch for ErrNotAuthor unless the actor's role may
+// manage the project's playtest links (§5.6, FR-PLAY-07), so that what a
+// tester wrote, whom nothing else keeps from the project's comments, can be
+// taken out of them.
+func deletable(ctx context.Context, tx *commands.Tx, id string) (queries.Comment, error) {
+	c, err := anyComment(ctx, tx, id)
+	switch {
+	case err != nil:
+		return queries.Comment{}, err
+	case !c.Comment.PlaytestVersion.Valid:
+		return authored(ctx, tx, id)
+	case !authz.Allows(tx.Role(authz.Project), authz.ManagePlaytestLinks):
+		return queries.Comment{}, commands.Refuse("id", "is the feedback of a playtest, which only who may create "+
+			"and revoke the project's playtest links deletes and restores", ErrNotAuthor)
+	}
+	return c.Comment, nil
+}
+
 // authored returns the comment of the batch's project whose ID is id, but
 // for what anyComment reads of its thread, or refuses the batch as
 // authoredRow does.
@@ -575,6 +640,9 @@ func authoredRow(ctx context.Context, tx *commands.Tx, id string) (queries.Comme
 	switch {
 	case err != nil:
 		return queries.CommentAnyRow{}, err
+	case c.Comment.PlaytestVersion.Valid:
+		return queries.CommentAnyRow{}, commands.Refuse("id", "is the feedback of a playtest, which has no author, "+
+			"and which nobody edits", ErrNotAuthor)
 	case !c.Comment.CreatedBy.Valid:
 		return queries.CommentAnyRow{}, commands.Refuse("id", "is a comment whose author's account is deleted, "+
 			"which nobody changes", ErrNotAuthor)
@@ -657,9 +725,10 @@ func changed(tx *commands.Tx, id pgtype.UUID) func(rev int64, err error) error {
 	}
 }
 
-// by returns the batch's actor, as the column of who changed a row.
+// by returns the batch's author, as the column of who changed a row, which is
+// null for a tester's batch (commands.Actor.Author).
 func by(tx *commands.Tx) pgtype.UUID {
-	return nullUUID(tx.Actor().UserID)
+	return nullUUID(tx.Actor().Author())
 }
 
 // decoded returns the UUID of id, an ID of the kind that a payload's Check

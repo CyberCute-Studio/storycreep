@@ -219,6 +219,10 @@ type fields map[string]field
 // attribute starts with, before the attribute definition's ID.
 const attributePrefix = "attributes\x00"
 
+// functionPrefix is what the name in fields of a host function that the
+// project declares starts with, before the function's name.
+const functionPrefix = "functions\x00"
+
 // attributeField returns the name in fields of the value of the attribute
 // definition id of a component.
 func attributeField(id string) string {
@@ -266,7 +270,8 @@ func compare(kind, id string, f, t *entity) (EntityChange, bool) {
 }
 
 // changes returns the changes of the fields from into to, sorted by name, a
-// component's attributes by their IDs, or nil for none.
+// component's attributes by their IDs, and the project's host functions by
+// their names, or nil for none.
 func changes(from, to fields) []FieldChange {
 	var out []FieldChange
 	for _, n := range unionOf(from, to) {
@@ -278,6 +283,9 @@ func changes(from, to fields) []FieldChange {
 		c := FieldChange{Field: n}
 		if attr, ok := cutAttribute(n); ok {
 			c.Field, c.Attribute = "attributes", attr
+		}
+		if name, ok := strings.CutPrefix(n, functionPrefix); ok {
+			c.Field, c.Function = "functions", name
 		}
 		if inFrom {
 			c.Before = f.show
@@ -424,6 +432,14 @@ func (c *comparison) project() error {
 		}
 		if s.settings.Entry != nil {
 			if err := fs.set("entry", s.settings.Entry); err != nil {
+				return nil, s.fail(err)
+			}
+		}
+		for _, fn := range s.settings.Functions {
+			if _, ok := fs[functionPrefix+fn.Name]; ok {
+				return nil, s.fail(fmt.Errorf("%s has the function %s twice", published.SettingsPath, fn.Name))
+			}
+			if err := fs.set(functionPrefix+fn.Name, fn); err != nil {
 				return nil, s.fail(err)
 			}
 		}

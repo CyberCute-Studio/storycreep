@@ -18,6 +18,7 @@ import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as InviteRouteImport } from './routes/invite'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as NotificationsRouteImport } from './routes/notifications'
+import { Route as PlaytestRouteImport } from './routes/playtest'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SetupRouteImport } from './routes/setup'
 import { Route as SignupRouteImport } from './routes/signup'
@@ -44,6 +45,7 @@ import { Route as ProjectsProjectIdCommentsRouteImport } from './routes/projects
 import { Route as ProjectsProjectIdComponentTypesRouteImport } from './routes/projects.$projectId.component-types'
 import { Route as ProjectsProjectIdComponentsRouteImport } from './routes/projects.$projectId.components'
 import { Route as ProjectsProjectIdDependenciesRouteImport } from './routes/projects.$projectId.dependencies'
+import { Route as ProjectsProjectIdFunctionsRouteImport } from './routes/projects.$projectId.functions'
 import { Route as ProjectsProjectIdSearchRouteImport } from './routes/projects.$projectId.search'
 import { Route as ProjectsProjectIdSettingsRouteImport } from './routes/projects.$projectId.settings'
 import { Route as ProjectsProjectIdStatisticsRouteImport } from './routes/projects.$projectId.statistics'
@@ -104,6 +106,11 @@ const LoginRoute = LoginRouteImport.update({
 const NotificationsRoute = NotificationsRouteImport.update({
   id: '/notifications',
   path: '/notifications',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PlaytestRoute = PlaytestRouteImport.update({
+  id: '/playtest',
+  path: '/playtest',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
@@ -240,6 +247,12 @@ const ProjectsProjectIdDependenciesRoute =
     path: '/dependencies',
     getParentRoute: () => ProjectsProjectIdRoute,
   } as any)
+const ProjectsProjectIdFunctionsRoute =
+  ProjectsProjectIdFunctionsRouteImport.update({
+    id: '/functions',
+    path: '/functions',
+    getParentRoute: () => ProjectsProjectIdRoute,
+  } as any)
 const ProjectsProjectIdSearchRoute = ProjectsProjectIdSearchRouteImport.update({
   id: '/search',
   path: '/search',
@@ -345,6 +358,7 @@ export interface FileRoutesByFullPath {
   '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
   '/notifications': typeof NotificationsRoute
+  '/playtest': typeof PlaytestRoute
   '/reset-password': typeof ResetPasswordRoute
   '/setup': typeof SetupRoute
   '/signup': typeof SignupRoute
@@ -370,6 +384,7 @@ export interface FileRoutesByFullPath {
   '/projects/$projectId/component-types': typeof ProjectsProjectIdComponentTypesRoute
   '/projects/$projectId/components': typeof ProjectsProjectIdComponentsRoute
   '/projects/$projectId/dependencies': typeof ProjectsProjectIdDependenciesRoute
+  '/projects/$projectId/functions': typeof ProjectsProjectIdFunctionsRoute
   '/projects/$projectId/search': typeof ProjectsProjectIdSearchRoute
   '/projects/$projectId/settings': typeof ProjectsProjectIdSettingsRoute
   '/projects/$projectId/statistics': typeof ProjectsProjectIdStatisticsRoute
@@ -396,6 +411,7 @@ export interface FileRoutesByTo {
   '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
   '/notifications': typeof NotificationsRoute
+  '/playtest': typeof PlaytestRoute
   '/reset-password': typeof ResetPasswordRoute
   '/setup': typeof SetupRoute
   '/signup': typeof SignupRoute
@@ -419,6 +435,7 @@ export interface FileRoutesByTo {
   '/projects/$projectId/component-types': typeof ProjectsProjectIdComponentTypesRoute
   '/projects/$projectId/components': typeof ProjectsProjectIdComponentsRoute
   '/projects/$projectId/dependencies': typeof ProjectsProjectIdDependenciesRoute
+  '/projects/$projectId/functions': typeof ProjectsProjectIdFunctionsRoute
   '/projects/$projectId/search': typeof ProjectsProjectIdSearchRoute
   '/projects/$projectId/settings': typeof ProjectsProjectIdSettingsRoute
   '/projects/$projectId/statistics': typeof ProjectsProjectIdStatisticsRoute
@@ -448,6 +465,7 @@ export interface FileRoutesById {
   '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
   '/notifications': typeof NotificationsRoute
+  '/playtest': typeof PlaytestRoute
   '/reset-password': typeof ResetPasswordRoute
   '/setup': typeof SetupRoute
   '/signup': typeof SignupRoute
@@ -473,6 +491,7 @@ export interface FileRoutesById {
   '/projects/$projectId/component-types': typeof ProjectsProjectIdComponentTypesRoute
   '/projects/$projectId/components': typeof ProjectsProjectIdComponentsRoute
   '/projects/$projectId/dependencies': typeof ProjectsProjectIdDependenciesRoute
+  '/projects/$projectId/functions': typeof ProjectsProjectIdFunctionsRoute
   '/projects/$projectId/search': typeof ProjectsProjectIdSearchRoute
   '/projects/$projectId/settings': typeof ProjectsProjectIdSettingsRoute
   '/projects/$projectId/statistics': typeof ProjectsProjectIdStatisticsRoute
@@ -503,6 +522,7 @@ export interface FileRouteTypes {
     | '/invite'
     | '/login'
     | '/notifications'
+    | '/playtest'
     | '/reset-password'
     | '/setup'
     | '/signup'
@@ -528,6 +548,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/component-types'
     | '/projects/$projectId/components'
     | '/projects/$projectId/dependencies'
+    | '/projects/$projectId/functions'
     | '/projects/$projectId/search'
     | '/projects/$projectId/settings'
     | '/projects/$projectId/statistics'
@@ -554,6 +575,7 @@ export interface FileRouteTypes {
     | '/invite'
     | '/login'
     | '/notifications'
+    | '/playtest'
     | '/reset-password'
     | '/setup'
     | '/signup'
@@ -577,6 +599,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/component-types'
     | '/projects/$projectId/components'
     | '/projects/$projectId/dependencies'
+    | '/projects/$projectId/functions'
     | '/projects/$projectId/search'
     | '/projects/$projectId/settings'
     | '/projects/$projectId/statistics'
@@ -605,6 +628,7 @@ export interface FileRouteTypes {
     | '/invite'
     | '/login'
     | '/notifications'
+    | '/playtest'
     | '/reset-password'
     | '/setup'
     | '/signup'
@@ -630,6 +654,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/component-types'
     | '/projects/$projectId/components'
     | '/projects/$projectId/dependencies'
+    | '/projects/$projectId/functions'
     | '/projects/$projectId/search'
     | '/projects/$projectId/settings'
     | '/projects/$projectId/statistics'
@@ -659,6 +684,7 @@ export interface RootRouteChildren {
   InviteRoute: typeof InviteRoute
   LoginRoute: typeof LoginRoute
   NotificationsRoute: typeof NotificationsRoute
+  PlaytestRoute: typeof PlaytestRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SetupRoute: typeof SetupRoute
   SignupRoute: typeof SignupRoute
@@ -732,6 +758,13 @@ declare module '@tanstack/react-router' {
       path: '/notifications'
       fullPath: '/notifications'
       preLoaderRoute: typeof NotificationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/playtest': {
+      id: '/playtest'
+      path: '/playtest'
+      fullPath: '/playtest'
+      preLoaderRoute: typeof PlaytestRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reset-password': {
@@ -916,6 +949,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProjectsProjectIdDependenciesRouteImport
       parentRoute: typeof ProjectsProjectIdRoute
     }
+    '/projects/$projectId/functions': {
+      id: '/projects/$projectId/functions'
+      path: '/functions'
+      fullPath: '/projects/$projectId/functions'
+      preLoaderRoute: typeof ProjectsProjectIdFunctionsRouteImport
+      parentRoute: typeof ProjectsProjectIdRoute
+    }
     '/projects/$projectId/search': {
       id: '/projects/$projectId/search'
       path: '/search'
@@ -1078,6 +1118,7 @@ interface ProjectsProjectIdRouteChildren {
   ProjectsProjectIdComponentTypesRoute: typeof ProjectsProjectIdComponentTypesRoute
   ProjectsProjectIdComponentsRoute: typeof ProjectsProjectIdComponentsRoute
   ProjectsProjectIdDependenciesRoute: typeof ProjectsProjectIdDependenciesRoute
+  ProjectsProjectIdFunctionsRoute: typeof ProjectsProjectIdFunctionsRoute
   ProjectsProjectIdSearchRoute: typeof ProjectsProjectIdSearchRoute
   ProjectsProjectIdSettingsRoute: typeof ProjectsProjectIdSettingsRoute
   ProjectsProjectIdStatisticsRoute: typeof ProjectsProjectIdStatisticsRoute
@@ -1098,6 +1139,7 @@ const ProjectsProjectIdRouteChildren: ProjectsProjectIdRouteChildren = {
   ProjectsProjectIdComponentTypesRoute: ProjectsProjectIdComponentTypesRoute,
   ProjectsProjectIdComponentsRoute: ProjectsProjectIdComponentsRoute,
   ProjectsProjectIdDependenciesRoute: ProjectsProjectIdDependenciesRoute,
+  ProjectsProjectIdFunctionsRoute: ProjectsProjectIdFunctionsRoute,
   ProjectsProjectIdSearchRoute: ProjectsProjectIdSearchRoute,
   ProjectsProjectIdSettingsRoute: ProjectsProjectIdSettingsRoute,
   ProjectsProjectIdStatisticsRoute: ProjectsProjectIdStatisticsRoute,
@@ -1147,6 +1189,7 @@ const rootRouteChildren: RootRouteChildren = {
   InviteRoute: InviteRoute,
   LoginRoute: LoginRoute,
   NotificationsRoute: NotificationsRoute,
+  PlaytestRoute: PlaytestRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SetupRoute: SetupRoute,
   SignupRoute: SignupRoute,

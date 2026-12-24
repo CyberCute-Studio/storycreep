@@ -1,4 +1,4 @@
-// The app, as the demo runs it (PRD FR-PUB-03, plan note N149): the app's
+// The app, as the demo runs it (PRD FR-PUB-03, plan note N154): the app's
 // own router, pages, documents, and command queue, over the demo's database
 // in place of the device's, on a page that is offline for as long as it is
 // open (online), whose requests are none (api.ts), so that a change is kept

@@ -86,7 +86,7 @@ ORDER BY code, coalesce(node_id, connection_id, branch_output_id, variable_id, b
 -- shown, as Comments reads them: of each thread its root, deleted or not, and
 -- its replies that are not deleted, by thread, the root first.
 SELECT c.id, c.parent_id, c.thread_id, c.body, c.resolved_at, c.resolved_by, c.edited_at, c.deleted_at, c.created_by,
-    c.created_at, t.target_type::text AS target_type, t.target_id::uuid AS target_id
+    c.playtest_version, c.playtest_link_name, c.tester_name, c.created_at, t.target_type::text AS target_type, t.target_id::uuid AS target_id
 FROM comment c
 JOIN comment_thread_target t ON t.workspace_id = c.workspace_id AND t.project_id = c.project_id
     AND t.thread_id = c.thread_id
@@ -99,7 +99,7 @@ ORDER BY c.thread_id, c.parent_id NULLS FIRST, c.created_at, c.id;
 -- name: AuthoringPlayStates :many
 -- AuthoringPlayStates returns the project's play states that are not in its
 -- trash.
-SELECT id, name, state, names, created_by, created_at FROM live_play_state
+SELECT id, name, state, names, stubs, created_by, created_at FROM live_play_state
 WHERE workspace_id = @workspace_id AND project_id = @project_id ORDER BY id;
 
 -- name: AuthoringAnnotations :many

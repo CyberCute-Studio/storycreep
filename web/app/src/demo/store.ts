@@ -1,4 +1,4 @@
-// What the demo keeps, and for how long (PRD FR-PUB-03, plan note N149): a
+// What the demo keeps, and for how long (PRD FR-PUB-03, plan note N154): a
 // demo is a tab's own, from when the tab first opens /demo until its
 // visitor clears it, or the tab closes. A reload of the tab finds it again,
 // by the ID that the tab's session storage holds, and offers to resume it,

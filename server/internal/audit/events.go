@@ -315,6 +315,24 @@ const (
 	// is recorded nowhere, because it belongs to no workspace that the server
 	// knows of.
 	ActionTokenUseDenied Action = "token.use_denied"
+	// ActionPlaytestLinkCreate is the creation of a playtest link of one of a
+	// project's snapshots, with which whoever holds it plays the snapshot
+	// without an account until it expires (FR-PLAY-07), by its creator, its
+	// actor. Its metadata's project_id names the project, its snapshot_id the
+	// snapshot, its expires_at when it expires, and its password whether it
+	// asks for one. It belongs to the project's workspace, and its subject is
+	// the link. An entry never holds the link's name, which its creator wrote,
+	// its secret, nor its password.
+	ActionPlaytestLinkCreate Action = "playtest_link.create"
+	// ActionPlaytestLinkRevoke is the revocation of a playtest link, after
+	// which every request made with it is refused: by a member who may make
+	// one, its actor, or by the removal of its creator's membership, whose
+	// actor it has, and whose membership its metadata's membership_id names
+	// (ActionMembershipRemove). Its metadata's user_id names the link's
+	// creator, its project_id the project, and its snapshot_id the snapshot.
+	// What is done with a link, by someone whom no account names, is recorded
+	// nowhere.
+	ActionPlaytestLinkRevoke Action = "playtest_link.revoke"
 	// ActionInstanceAdminGrant makes an account an instance admin, as the
 	// operator's storycreep create-user --instance-admin and grant-role do,
 	// and ActionInstanceAdminRevoke makes it no longer one, as grant-role
@@ -516,6 +534,10 @@ var events = []eventSpec{
 		metadata: []string{"user_id", "project_id", "membership_id"}},
 	{action: ActionTokenUseDenied, inWorkspace: true, subject: "api_token", results: []Result{ResultDenied},
 		metadata: []string{"reason", "scope"}},
+	{action: ActionPlaytestLinkCreate, inWorkspace: true, subject: "playtest_link", results: []Result{ResultSuccess},
+		metadata: []string{"project_id", "snapshot_id", "expires_at", "password"}},
+	{action: ActionPlaytestLinkRevoke, inWorkspace: true, subject: "playtest_link", results: []Result{ResultSuccess},
+		metadata: []string{"user_id", "project_id", "snapshot_id", "membership_id"}},
 	{action: ActionInstanceAdminGrant, subject: "user", results: []Result{ResultSuccess}},
 	{action: ActionInstanceAdminRevoke, subject: "user", results: []Result{ResultSuccess}},
 	{action: ActionPersonalDataExport, subject: "user", results: []Result{ResultSuccess},

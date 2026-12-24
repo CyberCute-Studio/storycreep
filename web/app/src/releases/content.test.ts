@@ -117,6 +117,24 @@ describe("readRelease", () => {
     expect(signals).toEqual(["bell_rung", "lighthouse_lit"]);
   });
 
+  it("reads the host functions that its settings declare, none where they have none", () => {
+    const files = releaseFiles();
+    expect(readRelease(files).functions.map((f) => f.name)).toEqual([
+      "has_item",
+      "open_chest",
+    ]);
+    const without = new Map([
+      ...files,
+      [
+        "project/settings.json",
+        new TextEncoder().encode(
+          JSON.stringify({ schemaVersion: 1, signals: [] }),
+        ),
+      ],
+    ]);
+    expect(readRelease(without).functions).toEqual([]);
+  });
+
   it("finds a jumper's target on another board", () => {
     const { nodes } = readRelease(releaseFiles());
     expect(nodes.get("nd_t")?.board.name).toBe("Tower");

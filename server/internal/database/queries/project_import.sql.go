@@ -289,28 +289,33 @@ func (q *Queries) InsertImportedAccount(ctx context.Context, arg InsertImportedA
 
 const insertImportedComment = `-- name: InsertImportedComment :exec
 INSERT INTO comment (id, workspace_id, project_id, parent_id, thread_at, node_id, connection_id, board_id,
-    variable_id, body, resolved_at, resolved_by, edited_at, deleted_at, created_by, created_at, updated_at)
+    variable_id, body, resolved_at, resolved_by, edited_at, deleted_at, created_by, playtest_version,
+    playtest_link_name, tester_name, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-    $9, $10, $11, $12, $13, $14, $15, $16, $16)
+    $9, $10, $11, $12, $13, $14, $15, $16,
+    $17, $18, $19, $19)
 `
 
 type InsertImportedCommentParams struct {
-	ID           pgtype.UUID
-	WorkspaceID  pgtype.UUID
-	ProjectID    pgtype.UUID
-	ParentID     pgtype.UUID
-	ThreadAt     pgtype.Timestamptz
-	NodeID       pgtype.UUID
-	ConnectionID pgtype.UUID
-	BoardID      pgtype.UUID
-	VariableID   pgtype.UUID
-	Body         []byte
-	ResolvedAt   pgtype.Timestamptz
-	ResolvedBy   pgtype.UUID
-	EditedAt     pgtype.Timestamptz
-	DeletedAt    pgtype.Timestamptz
-	CreatedBy    pgtype.UUID
-	CreatedAt    pgtype.Timestamptz
+	ID               pgtype.UUID
+	WorkspaceID      pgtype.UUID
+	ProjectID        pgtype.UUID
+	ParentID         pgtype.UUID
+	ThreadAt         pgtype.Timestamptz
+	NodeID           pgtype.UUID
+	ConnectionID     pgtype.UUID
+	BoardID          pgtype.UUID
+	VariableID       pgtype.UUID
+	Body             []byte
+	ResolvedAt       pgtype.Timestamptz
+	ResolvedBy       pgtype.UUID
+	EditedAt         pgtype.Timestamptz
+	DeletedAt        pgtype.Timestamptz
+	CreatedBy        pgtype.UUID
+	PlaytestVersion  pgtype.Text
+	PlaytestLinkName pgtype.Text
+	TesterName       pgtype.Text
+	CreatedAt        pgtype.Timestamptz
 }
 
 // InsertImportedComment adds a comment of an imported archive as it was, with
@@ -332,6 +337,9 @@ func (q *Queries) InsertImportedComment(ctx context.Context, arg InsertImportedC
 		arg.EditedAt,
 		arg.DeletedAt,
 		arg.CreatedBy,
+		arg.PlaytestVersion,
+		arg.PlaytestLinkName,
+		arg.TesterName,
 		arg.CreatedAt,
 	)
 	return err
@@ -376,9 +384,10 @@ func (q *Queries) InsertImportedMute(ctx context.Context, arg InsertImportedMute
 }
 
 const insertImportedPlayState = `-- name: InsertImportedPlayState :exec
-INSERT INTO play_state (id, workspace_id, project_id, name, state, names, created_by, updated_by, created_at,
-    updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, $8)
+INSERT INTO play_state (id, workspace_id, project_id, name, state, names, stubs, created_by, updated_by,
+    created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9,
+    $9)
 `
 
 type InsertImportedPlayStateParams struct {
@@ -388,6 +397,7 @@ type InsertImportedPlayStateParams struct {
 	Name        string
 	State       []byte
 	Names       []byte
+	Stubs       []byte
 	CreatedBy   pgtype.UUID
 	CreatedAt   pgtype.Timestamptz
 }
@@ -402,6 +412,7 @@ func (q *Queries) InsertImportedPlayState(ctx context.Context, arg InsertImporte
 		arg.Name,
 		arg.State,
 		arg.Names,
+		arg.Stubs,
 		arg.CreatedBy,
 		arg.CreatedAt,
 	)

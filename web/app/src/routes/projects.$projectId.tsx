@@ -58,8 +58,9 @@ export const Route = createFileRoute("/projects/$projectId")({
 
 // The pages of a project (PRD FR-PROJ-01, FR-PROJ-02, FR-PROJ-06, FR-TEN-04):
 // the tree of its boards, its variables, its components, and their types
-// (FR-VAR-01, FR-COMP-01, FR-COMP-02), its trash, the members' grants on
-// it, which its workspace's owners and admins manage, and its settings,
+// (FR-VAR-01, FR-COMP-01, FR-COMP-02), its host functions (FR-EXPR-05), its
+// trash, the members' grants on it, which its workspace's owners and admins
+// manage, and its settings,
 // under a link back to its workspace's projects, its search (FR-PROJ-03),
 // its writing statistics (FR-TEXT-06), its validation (FR-DEP-03), its
 // dependency view (FR-DEP-02), its releases (FR-SNAP-01, FR-SNAP-02), and its threaded comments (FR-COMMENT-01), the undo and redo of the user's changes (FR-EDIT-08), whether those are saved on the server (FR-OFF-06), and the note that an
@@ -92,6 +93,7 @@ type ProjectPage =
   | "/projects/$projectId/variables"
   | "/projects/$projectId/components"
   | "/projects/$projectId/component-types"
+  | "/projects/$projectId/functions"
   | "/projects/$projectId/search"
   | "/projects/$projectId/statistics"
   | "/projects/$projectId/validation"
@@ -218,6 +220,7 @@ function ProjectPages({ projectId }: { projectId: string }) {
     ["/projects/$projectId/variables", t("project.nav.variables")],
     ["/projects/$projectId/components", t("project.nav.components")],
     ["/projects/$projectId/component-types", t("project.nav.component_types")],
+    ["/projects/$projectId/functions", t("project.nav.functions")],
     ["/projects/$projectId/search", t("project.nav.search")],
     ["/projects/$projectId/statistics", t("project.nav.statistics")],
     ["/projects/$projectId/validation", t("project.nav.validation")],
@@ -258,6 +261,7 @@ function ProjectPages({ projectId }: { projectId: string }) {
     "go.variables": go("/projects/$projectId/variables"),
     "go.components": go("/projects/$projectId/components"),
     "go.component_types": go("/projects/$projectId/component-types"),
+    "go.functions": go("/projects/$projectId/functions"),
     "go.statistics": go("/projects/$projectId/statistics"),
     "go.validation": go("/projects/$projectId/validation"),
     "go.dependencies": go("/projects/$projectId/dependencies"),

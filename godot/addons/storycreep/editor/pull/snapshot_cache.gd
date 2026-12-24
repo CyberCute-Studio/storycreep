@@ -197,7 +197,7 @@ func keep(project_id: String, snapshot_id: String, schema: int, zip: PackedByteA
 	if replaces:
 		clearing.emit()
 	var removed := Disk.remove_tree(path)
-	var moved := DirAccess.rename_absolute(stage, path) if removed == OK else removed
+	var moved := Disk.rename_folder(stage, path) if removed == OK else removed
 	if moved != OK:
 		Disk.remove_tree(stage)
 		# Another editor may have kept the release meanwhile, which is then

@@ -1,4 +1,8 @@
-import { ApiError, type CommandBody } from "@storycreep/shared/api";
+import {
+  ApiError,
+  type CommandBody,
+  type HostFunction,
+} from "@storycreep/shared/api";
 import { newId } from "@storycreep/shared/ids";
 import { beforeAll, describe, expect, it } from "vitest";
 import { refusalOf } from "../auth/refusal";
@@ -209,6 +213,66 @@ describe("the demo's rules", () => {
       }),
     );
     expect(error.error?.code).toBe("key_taken");
+  });
+
+  // Verifies: FR-PUB-03/AC2
+  it("refuse a host function, or a parameter of one, by a name that is none, that another has, or that a built-in has, at its field", async () => {
+    const declared = (name: string, ...parameters: string[]): HostFunction => ({
+      name,
+      parameters: parameters.map((name) => ({ name, type: "string" })),
+      returns: "bool",
+      pure: true,
+    });
+    const add = (name: string, ...parameters: string[]) =>
+      command("project.add_function", {
+        function: declared(name, ...parameters),
+      });
+    const change = (was: string, name: string) =>
+      command("project.change_function", {
+        name: was,
+        function: declared(name),
+      });
+    const next = changed(doc, add("has_item", "item"), add("roll_dice"));
+    expect(next.project?.functions?.map((f) => f.name)).toEqual([
+      "has_item",
+      "roll_dice",
+    ]);
+    // Play runs it.
+    await expect(projectDraft(next)).resolves.toBeTruthy();
+    for (const [code, field, refusedChange] of [
+      ["key_invalid", "name", add("")],
+      ["key_invalid", "name", add("has item")],
+      ["key_invalid", "name", add("if")],
+      ["key_invalid", "name", add("f".repeat(65))],
+      ["validation_failed", "name", add("min")],
+      ["validation_failed", "name", add("node")],
+      ["key_taken", "name", add("has_item")],
+      ["key_taken", "name", change("roll_dice", "has_item")],
+      ["key_invalid", "parameters[1].name", add("give_item", "item", "")],
+      [
+        "validation_failed",
+        "parameters[1].name",
+        add("give_item", "item", "item"),
+      ],
+    ] as const) {
+      const error = refused(next, refusedChange);
+      expect(error.error?.code, JSON.stringify(refusedChange)).toBe(code);
+      expect(
+        Object.keys(
+          refusalOf(error, t, (at) =>
+            at.replace(/^body\.commands\[0\]\.payload\.function\./, ""),
+          ).fields,
+        ),
+      ).toEqual([field]);
+    }
+    // One's own name is free, and so is that of one that is gone.
+    const after = changed(
+      next,
+      change("has_item", "has_item"),
+      command("project.delete_function", { name: "roll_dice" }),
+      change("has_item", "roll_dice"),
+    );
+    expect(after.project?.functions?.map((f) => f.name)).toEqual(["roll_dice"]);
   });
 
   // Verifies: FR-PUB-03/AC2

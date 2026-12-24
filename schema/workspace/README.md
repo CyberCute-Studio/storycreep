@@ -4,7 +4,7 @@ A workspace export is a zip of a whole workspace (PRD FR-DATA-02): every project
 
 [`v1/archive.schema.json`](v1/archive.schema.json) is the JSON Schema of version 1. The server generates it from the Go types of `server/internal/authoring`, and `go test ./...` fails when it is out of date: run `go test ./internal/authoring -run TestWorkspaceSchemaFile -update` in `server/`. It describes an object of the archive's JSON files, by their paths, so a consumer validates each file against its property. Its `$id` names the version, so that a consumer can pin it.
 
-**The archive contains personal data**: the display name and the email address of every member, the IP address and the user agent of each entry of the audit log, and in each project's archive its comments and the names of the people involved. Its README says so too.
+**The archive contains personal data**: the display name and the email address of every member, the IP address and the user agent of each entry of the audit log, and in each project's archive its comments, the names of the people involved, and the names that the testers of its playtests gave with their feedback. Its README says so too.
 
 ## Layout
 

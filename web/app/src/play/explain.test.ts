@@ -19,7 +19,22 @@ const board = id("bd", "1");
 const a = { id: id("var", "1"), key: "a", type: "bool" as const };
 const b = { id: id("var", "2"), key: "b", type: "int" as const };
 const name = { id: id("var", "3"), key: "name", type: "string" as const };
-const project = Project.of([a, b, name], [], []);
+// The host functions, one of the name of a built-in, as a later version of
+// the language may have it, which the project's expressions do not call.
+const project = Project.of(
+  [a, b, name],
+  [],
+  [],
+  [
+    {
+      name: "has_item",
+      parameters: [{ name: "item", type: "string" }],
+      returns: "bool",
+      pure: true,
+    },
+    { name: "len", parameters: [], returns: "int", pure: true },
+  ],
+);
 
 // explain returns the failed parts of source, a condition, of the values.
 function explain(source: string, values: Record<string, Value>) {
@@ -28,6 +43,8 @@ function explain(source: string, values: Record<string, Value>) {
     variable: (v) => values[v] ?? NONE,
     attribute: () => NONE,
     visits: () => 0,
+    function: (f) => project.function(f),
+    call: (f) => values[f] ?? NONE,
   });
 }
 
@@ -44,6 +61,25 @@ describe("the failed parts of a condition", () => {
       explain(source, { [a.id]: boolValue(false), [b.id]: intValue(1) }),
     ).toEqual([
       { source: "a == true", reads: [{ name: "a", value: "false" }] },
+    ]);
+  });
+
+  test("read what the host functions that they call give, whatever their names", () => {
+    expect(
+      explain("has_item(name) || len() > 2 && a", {
+        [name.id]: stringValue("Ann"),
+        has_item: boolValue(false),
+        len: intValue(1),
+      }),
+    ).toEqual([
+      {
+        source: "has_item(name)",
+        reads: [
+          { name: "has_item(name)", value: "false" },
+          { name: "name", value: '"Ann"' },
+        ],
+      },
+      { source: "len() > 2", reads: [{ name: "len()", value: "1" }] },
     ]);
   });
 

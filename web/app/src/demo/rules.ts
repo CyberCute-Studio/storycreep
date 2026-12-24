@@ -1,5 +1,5 @@
 // What the server would have done with a change before it applied it (PRD
-// FR-PUB-03, plan note N149). The document's appliers predict a change that
+// FR-PUB-03, plan note N154). The document's appliers predict a change that
 // the server is still to check and to complete, and offline, one that it
 // refuses waits for the user's review; the demo's changes never reach a
 // server, so what none has checked would stay, and play mode and the
@@ -11,7 +11,9 @@
 //   - a board's slug, and a type's, an attribute's, or a component's key,
 //     that the change leaves out is one that nothing else has;
 //   - a blank name, and a slug or a key that is none, or that another has,
-//     is refused;
+//     is refused, and so is a name of a host function, or of one of its
+//     parameters, that is none, that another has, or that a built-in
+//     function has;
 //   - an enum's options that name one twice, or that are too many or too
 //     long, and a string or a text that is too long, are refused;
 //   - an attribute's change of type converts its components' values;
@@ -22,12 +24,13 @@
 // A refusal is the ApiError that the server's answer would be, with its
 // code and its details, so that the page shows it as it shows the server's.
 
-import { ApiError, type ErrorBody, type Usage } from "@storycreep/shared/api";
 import {
-  isKey,
-  RESERVED_WORDS,
-  semantics,
-} from "@storycreep/shared/expr/compile";
+  ApiError,
+  type ErrorBody,
+  type HostFunction,
+  type Usage,
+} from "@storycreep/shared/api";
+import { isBuiltin, isKey, semantics } from "@storycreep/shared/expr/compile";
 import type { TFunction } from "i18next";
 import { readDraft } from "../analysis/draft";
 import { componentUsages, indexOf, variableUsages } from "../analysis/uses";
@@ -109,6 +112,35 @@ function ruled(
       refuse(409, "key_taken", "key", t("demo.refused.key_taken"));
     }
   };
+  // A host function f in place of the one of the name was, or of none, whose
+  // names expressions call it by, and the runtime reads (package project).
+  const hostFunction = (f: HostFunction, was?: string) => {
+    const identifier = (value: string, field: string) => {
+      if (value.length > maxName || !isKey(value)) {
+        refuse(422, "key_invalid", field, t("demo.refused.name_invalid"));
+      }
+    };
+    identifier(f.name, "function.name");
+    if (isBuiltin(f.name)) {
+      const said = t("demo.refused.name_builtin");
+      refuse(422, "validation_failed", "function.name", said);
+    }
+    const names = new Set<string>();
+    for (const [i, { name }] of f.parameters.entries()) {
+      const field = `function.parameters[${i}].name`;
+      identifier(name, field);
+      if (names.has(name)) {
+        const said = t("demo.refused.parameter_taken");
+        refuse(422, "validation_failed", field, said);
+      }
+      names.add(name);
+    }
+    const declared = draft.project?.functions ?? [];
+    if (declared.some((g) => g.name === f.name && g.name !== was)) {
+      const said = t("functions.error.name_taken");
+      refuse(409, "key_taken", "function.name", said);
+    }
+  };
   const slug = (value: string, taken: Iterable<string>) => {
     if (
       value.length > maxName ||
@@ -158,7 +190,7 @@ function ruled(
           ...command,
           payload: {
             ...p,
-            slug: free(device.test(base) ? `${base}-board` : base, "-", taken),
+            slug: free(device.test(base) ? `${base}-board` : base, taken),
           },
         };
       }
@@ -170,6 +202,12 @@ function ruled(
       slug(p.slug, slugsOf(draft, p.id));
       return command;
     }
+    case "project.add_function":
+      hostFunction(command.payload.function);
+      return command;
+    case "project.change_function":
+      hostFunction(command.payload.function, command.payload.name);
+      return command;
     case "folder.delete":
       if (holds(draft, canonical(command.payload.id))) {
         refuse(
@@ -234,7 +272,12 @@ function ruled(
           ...command,
           payload: {
             ...p,
-            key: freeKey(derivedKey(p.name, "type"), taken),
+            key: derivedKey(
+              canonical(p.id),
+              p.name,
+              "type",
+              draft.all("componentTypes").values(),
+            ),
           },
         };
       }
@@ -271,7 +314,12 @@ function ruled(
           ...command,
           payload: {
             ...p,
-            key: freeKey(derivedKey(p.name, "attribute"), taken),
+            key: derivedKey(
+              canonical(p.id),
+              p.name,
+              "attribute",
+              type?.attributes ?? [],
+            ),
           },
         };
       }
@@ -332,7 +380,12 @@ function ruled(
           ...command,
           payload: {
             ...p,
-            key: freeKey(derivedKey(p.name, "component"), taken),
+            key: derivedKey(
+              canonical(p.id),
+              p.name,
+              "component",
+              draft.all("components").values(),
+            ),
           },
         };
       }
@@ -365,26 +418,17 @@ function ruled(
   return command;
 }
 
-/** Returns base, or the first of it with the number 2, 3, and so on after separator that is not taken, cut to a name's length. */
-function free(
-  base: string,
-  separator: "-" | "_",
-  taken: readonly string[],
-): string {
+/** Returns the slug base, or the first of it with the number 2, 3, and so on that is not taken, cut to a name's length, as derivedKey does of a key. */
+function free(base: string, taken: readonly string[]): string {
   const used = new Set(taken);
   for (let n = 1, name = base; ; ) {
     if (!used.has(name)) {
       return name;
     }
     n++;
-    const suffix = `${separator}${n}`;
-    name = `${base.slice(0, maxName - suffix.length).replace(/[-_]+$/, "")}${suffix}`;
+    const suffix = `-${n}`;
+    name = `${base.slice(0, maxName - suffix.length).replace(/-+$/, "")}${suffix}`;
   }
-}
-
-/** Returns the key that base gives where the keys taken are others' (free), and so is each reserved word of the expression language, which no key is. */
-function freeKey(base: string, taken: readonly string[]): string {
-  return free(base, "_", [...taken, ...RESERVED_WORDS]);
 }
 
 /** The slugs of draft's boards, but that of except. */

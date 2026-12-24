@@ -75,6 +75,46 @@ A review compares the files in `res://storycreep/` with the hashes that `storycr
 storycreep/** -text
 ```
 
+## Pulling in a CI build
+
+A CI job pulls a release without the editor, with this command, in the directory of `project.godot`:
+
+```sh
+godot --headless --script addons/storycreep/cli/pull.gd -- --version=1.4.0 --token-env=STORYCREEP_TOKEN
+```
+
+- `--version` is the version of the release to pull, of the project that `res://storycreep/connection.json` names (see [Connecting to Storycreep](#connecting-to-storycreep)). Where that file has a policy pin, `"pinnedVersion": "1.4.0"`, the pull refuses any other version.
+- `--token-env` is the name of the environment variable that holds the API token, a token with the scope `snapshot:read`. The pull reads the token from there alone, and refuses a command that holds a token itself, since every user of a machine can list the commands that run on it. It neither prints nor keeps the token.
+
+Write each as `--name=value`, after the `--`: Godot takes what comes before it as arguments of its own, and answers a `--version 1.4.0` there with its own version and the exit code 0, without a pull.
+
+The pull never asks anything, and its exit code says how it ended:
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | The files in `res://storycreep/` are the release's, and pass Validate. |
+| 1 | The pull failed, or was refused. It says why, and the job can run it again once that is fixed. The files are as they were, but where it says that an earlier apply was recovered, or that this one could not be undone, or, with the new release already in `res://storycreep/`, that Validate found problems, or that the apply's working folder, `.apply/`, could not be removed. |
+| 2 | The command is wrong: an argument is missing or unknown, or the environment variable holds no API token. Nothing was downloaded or written. |
+
+On Windows, run the `_console.exe` executable of Godot's download, as `Godot_v4.7.2-stable_win64_console.exe`, with the other one beside it, which it starts. PowerShell, which GitHub Actions runs a step with there, neither waits for the other one nor gets its exit code, so the step would succeed before the pull has ended, and whatever it ends with.
+
+On macOS, Godot 4.7, among other versions, exits with 0 where it finds no script at the path that it is given, as in a checkout without the addon. Start the step there with `test -f addons/storycreep/cli/pull.gd &&`, so that it fails.
+
+It checks every file that it downloads against the hash that the release records, and applies them all or none, as the dock does. The same version gives the same files each time, byte for byte, until the instance or the addon is updated to a newer version of the game data format. Files that are the release's already are left as they are, so the pull works both where the game's repository holds the pulled files and where it holds `connection.json` alone. It writes over no file that was changed by hand, or that no pull wrote: it names each, and exits with 1. In a repository without the `.gitattributes` line of [The game's repository](#the-games-repository), those may be every file, on Windows. `storycreep.json`, which every pull writes, need only be a manifest that the addon reads. Plain HTTP works only with an instance on the machine or its local network.
+
+Over HTTPS, the pull trusts the authorities that the machine's operating system trusts, and does not read the editor's setting `network/tls/editor_tls_certificates`. For an instance whose certificate is of an authority of your own, as Caddy's local one, add that authority's root certificate to those of the machine that runs the job, or name a file of the roots to trust instead in the project setting `network/tls/certificate_bundle_override`, which the game that you export then trusts instead too.
+
+Run it before the job imports or exports the project; it needs neither. In a GitHub Actions workflow, with the token in the repository's secrets:
+
+```yaml
+- name: Pull the narrative
+  env:
+    STORYCREEP_TOKEN: ${{ secrets.STORYCREEP_TOKEN }}
+  run: godot --headless --script addons/storycreep/cli/pull.gd -- --version=1.4.0 --token-env=STORYCREEP_TOKEN
+```
+
+Godot starts the game's autoloads with every script that it runs so, and prints their errors, as of a class that it knows only once the project is imported. They do not stop the pull, but an autoload that quits the game ends it with the exit code 1, and one that never returns, as one that waits in a loop for a window, holds it. A pull that takes longer than 15 minutes ends with the exit code 1, but not one that an autoload holds so, so give the job a time limit of its own, as `timeout-minutes` in GitHub Actions.
+
 ## Running the narrative
 
 A game runs its narrative with the addon's runtime, in `runtime/`. `StorycreepProject.load()` loads the files in `res://storycreep/`: the manifest and the project's files at once, and a board's file the first time that the game asks for the board with `get_board()`, so that a large project costs what the boards that the game enters cost. Each file is checked as it is read, and `load()` returns `null`, and `get_board()` `{}`, with why, rather than a narrative that the runtime cannot run: one of a version of the game data format, or of the expression language, that the addon does not read, as after a pull with a newer addon, or a file that is not one of the format, which Validate names too. A file changed by hand that is still one of the format loads, and Validate lists it as changed.
@@ -117,11 +157,31 @@ Storycreep's repository holds an example game that does this, and saves and load
 
 `load_state()` takes a state saved against the release that the game runs, or against an earlier release or draft of the project, as a player's save from before the game's update (PRD §8.5). What the project has changed since is read by IDs, never by keys, so that a rename keeps every value, and its result, which `state_loaded` carries too, lists what it could not keep: `dropped`, the values of variables and runtime attributes deleted since, or of attributes no longer runtime, and the visit counts of nodes deleted since, or of jumpers, which the flow never enters; `defaulted`, those added since, which take their values in the release; and `retyped`, those whose saved values their types no longer read, which take them too; each by its variable's ID, by `cmp_…/atr_…` of an attribute, or by its node's ID. Where the flow can no longer be at the state's node, it starts at the entry of its board, or of the project, as `start()` would, or nowhere, where the project has no entry, and `cursor_fallback` says which. A state's node where the flow can still await a choice keeps the flow there even where none of its choices' conditions holds any longer, with no choices, so that a game that finds none after a load may `goto()` or `reset()`. A state of another project is refused unless `allow_cross_project` is set, which reads it by its entities' IDs, so that a project duplicated in Storycreep, whose entities have new IDs, keeps none of the values of a state of the original. To find the nodes of the visit counts of a state of another release, or of a draft, `load_state()` reads the files of the boards that the flow has not read yet, in the order of the boards index, until it has found them, and keeps none of them; it keeps a count that only a board whose file does not load may hold, and refuses a state whose node is on such a board; and it takes those of a state of the release that it runs to be the release's. A problem, as a division by zero or a key that names no variable, is reported with `runtime_error`, and the flow goes on, or halts in `strict_mode`, as [Runtime errors](#runtime-errors) says. `get_choices_debug()` lists every choice of the node, those that a failing condition hides among them, with the condition, as a debug overlay shows them.
 
+### Host functions
+
+A project may declare functions of the game's own, which its conditions and scripts call as they call a built-in: `has_item("rope")`, say. The game registers each with `register_function()`, before the flow starts:
+
+```gdscript
+func _ready() -> void:
+	story.register_function("has_item", _has_item)
+	story.register_function("play_sound", $Sounds.play_named)
+	if story.load_project() == OK:
+		story.start()
+
+
+func _has_item(item: String) -> bool:
+	return item in inventory
+```
+
+`StorycreepProject.list_functions()` lists what the project declares: each function's `name`, its `parameters`, each a `name` and a `type`, the type that it `returns`, whether it is `pure`, and its `description`, if it has one. A call passes a `bool`, an `int`, a `float`, or a `String` for each parameter, as its type says, and takes back a value of the function's type, an `int` for a `float` and a whole `float` for an `int` too. A script may call a function that is not pure as a statement of its own, whose value is dropped, so that a function that is only called so may return nothing. The function must take as many arguments as the project declares, of their types: one that does not is not called, and is reported, as below.
+
+The function runs within the call that moves the flow, and as often as an expression is evaluated, so it should be quick, and it cannot `await`: it would return no value. Conditions call only pure functions, those whose calls change nothing, and give the same value for the same arguments until the game changes: a function that rolls dice is not pure. What the game registered stays registered as the flow is reset, or another project or a state is loaded, and is no part of a saved state; `register_function(name, Callable())` removes it. A call of a function that is not registered never aborts the game: it is reported, as below, and gives the zero value of the function's type.
+
 ### Runtime errors
 
 A problem as the narrative runs never aborts the game. The runtime reports it with the `runtime_error` signal, of its code, a message, and its context, each time that it happens, and goes on with the fallback that the table gives. In `strict_mode`, which a debug build has by default, the call that reported it still runs to its end with that fallback, so that the state after it is the same in either mode, and then the flow halts, so that the problem is noticed: until `start()`, `reset()`, or a `load_state()` that loads its state, each `choose()`, `advance()`, and `goto()` reports `flow_halted` and does nothing, and `is_halted()` is true, though `strict_mode` is turned off meanwhile. Reading and setting a variable or an attribute, and `save_state()`, still work. A `load_project()` drops the flow, and its halt with it; one that fails, and a call made before a project is loaded, leave no flow to halt.
 
-Each error is printed too, with `push_error`, in either mode, but once: the first time that its code is reported at its place, which is what its context names, as the board, node, entity, and field of an expression, the jumper or the branch that the flow was at, the file that a load refused, or what a call was given, but not the value that `type_mismatch` refuses. A game that calls `get_variable()` of a key that the narrative no longer has each frame prints its error once, though `runtime_error` reports it each time. A runtime keeps the places that it printed for its whole life, whatever it loads, and the message is no part of one: an error of a code and a context that it printed, as after a load of another snapshot, is not printed again, though its message differs. A runtime prints 100 errors at most, and then a notice that it prints no more.
+Each error is printed too, with `push_error`, in either mode, but once: the first time that its code is reported at its place, which is what its context names, as the board, node, entity, and field of an expression, the jumper or the branch that the flow was at, the file that a load refused, or what a call was given, but not the value that `type_mismatch` refuses, or that `function_result_invalid` got. A game that calls `get_variable()` of a key that the narrative no longer has each frame prints its error once, though `runtime_error` reports it each time. A runtime keeps the places that it printed for its whole life, whatever it loads, and the message is no part of one: an error of a code and a context that it printed, as after a load of another snapshot, is not printed again, though its message differs. A runtime prints 100 errors at most, and then a notice that it prints no more.
 
 The codes stay as they are, so that a game may match on them, and `StorycreepRuntime.ERROR_CODES` lists them:
 
@@ -133,6 +193,8 @@ The codes stay as they are, so that a game may match on them, and `StorycreepRun
 | `string_too_long` | `+` builds a string of more than 4,096 characters. | The operation gives `""`, and the evaluation goes on. |
 | `conversion_failed` | `to_int()` or `to_float()` is given a string that is not a number as it reads one, as `to_int("1.5")` or `to_float(" 2")`. | It gives `0`, or `0.0` of `to_float()`, and the evaluation goes on. |
 | `step_budget_exceeded` | An expression takes more than 10,000 evaluation steps, which no expression that Storycreep publishes comes near. | The evaluation stops: a condition is false, and the statement of a script that the step is in, and those after it, have no effect. |
+| `function_unregistered` | An expression calls a [host function](#host-functions) of which the game registered nothing, or whose object was freed. | The call gives the zero value of the function's type, `false`, `0`, `0.0`, or `""`, and the evaluation goes on. |
+| `function_result_invalid` | A registered function gives no value of the function's type, as another type's or none, or does not take the arguments. Of a call that is a script's statement, whose value is dropped, only the latter is reported. | As for `function_unregistered`. A function that does not take the arguments is not called. |
 | `jumper_broken` | The flow comes to a jumper without a target, which only the working draft has, or to one that leads to another jumper. | A connection to it is not taken, and the flow ends at the node that the connection leaves, as a dead end, after that node's on-exit. A `start()`, `goto()`, or `reset()` of it moves the flow nowhere. |
 | `flow_loop` | One call passes through 100 branches, as a cycle of branches whose conditions always hold would without end. | The flow ends at the branch, as a dead end. |
 | `unknown_node` | `start()`, `goto()`, or `reset()` names a board or a node that the snapshot does not have, a node of another board than the one named, a board without an entry node, or a project without an entry; a jumper leads to a node that its board does not have; or a call that moves the flow is made before a project is loaded. | The call moves the flow nowhere. At a jumper, the flow does as at a jumper without a target. |
@@ -141,7 +203,7 @@ The codes stay as they are, so that a game may match on them, and `StorycreepRun
 | `flow_halted` | `choose()`, `advance()`, or `goto()` is called while strict mode has halted the flow, which stays halted until `start()`, `reset()`, or a `load_state()` that loads its state, though `strict_mode` is turned off meanwhile. | Nothing changes. |
 | `schema_unsupported` | `load_project()` is given a snapshot of a version of the format that the addon does not read, as after a pull with a newer addon. | Nothing is loaded, and the project loaded before is gone: `load_project()` returns `ERR_FILE_UNRECOGNIZED`. |
 | `ast_unsupported` | `load_project()` is given a snapshot whose expressions need a newer version of the expression language than the addon's. | As for `schema_unsupported`. |
-| `unknown_construct` | A file of the snapshot holds a type, a kind, or an operator that the format does not have, or a call of a function that the language does not have. | As for `schema_invalid`. |
+| `unknown_construct` | A file of the snapshot holds a type, a kind, or an operator that the format does not have, or a call of a function that neither the language has nor the project declares. | As for `schema_invalid`. |
 | `schema_invalid` | A file of the snapshot is not one of the format, as one changed by hand may be. | Nothing is loaded, and the project loaded before is gone: `load_project()` returns `ERR_INVALID_DATA`. A board's file is read the first time that the flow needs the board, and then the flow does as at a jumper without a target. |
 | `file_unreadable` | A file of the snapshot is not there, or cannot be read. | As for `schema_invalid`, but that `load_project()` returns `ERR_FILE_CANT_READ`. |
 | `unknown_variable` | `get_variable()` or `set_variable()` names no variable of the scope that it names, as a key that a rename in Storycreep changed. | `get_variable()` returns `null`, and `set_variable()` writes nothing. |
@@ -152,10 +214,10 @@ The codes stay as they are, so that a game may match on them, and `StorycreepRun
 
 ## Exporting a game
 
-A game needs only the addon's `runtime/` directory. To leave the editor plugin out of an exported game, add these patterns to the **Exclude** filter of each export preset, under **Resources**:
+A game needs only the addon's `runtime/` directory. To leave the editor plugin and the [headless pull](#pulling-in-a-ci-build) out of an exported game, add these patterns to the **Exclude** filter of each export preset, under **Resources**:
 
 ```text
-addons/storycreep/plugin.gd, addons/storycreep/editor/*
+addons/storycreep/plugin.gd, addons/storycreep/editor/*, addons/storycreep/cli/*
 ```
 
 The game reads its narrative from the JSON files in `res://storycreep/`, which an export preset of **Export all resources in the project** keeps. A preset that exports selected scenes or resources keeps them only once its **Filters to export non-resource files/folders**, under **Resources**, names them:

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { type Context, NO_RANGE, type Node } from "./ast";
-import { versionOf } from "./builtins";
+import { type HostFunction, versionOf } from "./builtins";
 import { check, compile } from "./check";
 import { encode } from "./encode";
 import {
@@ -45,6 +45,7 @@ const project = corpus.project as {
   variables: Variable[];
   components: Component[];
   nodes: BoardNode[];
+  functions: HostFunction[];
 };
 const cases = corpus.cases as CompileCase[];
 
@@ -77,7 +78,12 @@ function fullyResolved(v: unknown): boolean {
 // a signal in a condition (FR-EXPR-04 AC2, AC3).
 // Verifies: FR-EXPR-02/AC1, FR-EXPR-02/AC2, FR-EXPR-02/AC4, FR-VAR-02/AC2, FR-COMP-03/AC2, FR-EXPR-04/AC2, FR-EXPR-04/AC3
 test("the checker gives each source of the compile corpus its AST or its error", () => {
-  const p = Project.of(project.variables, project.components, project.nodes);
+  const p = Project.of(
+    project.variables,
+    project.components,
+    project.nodes,
+    project.functions,
+  );
   const notes = new Set<string>();
   const seen = new Set<Code>();
   const failures: string[] = [];
@@ -134,13 +140,16 @@ test("the corpus that both implementations run has at least 200 expressions", ()
   expect(cases.length).toBeGreaterThanOrEqual(200);
 });
 
+// What versionOf is told of a project that declares no host function.
+const declaresNone = () => false;
+
 // A snapshot's ASTs, however many, as more than an engine takes as a
 // call's arguments, of which there are some hundred thousand at most.
 test("versionOf reads any number of ASTs", () => {
   const lit: Node = { kind: "lit", type: "int", value: 1, src: NO_RANGE };
   const asts = Array.from({ length: 500_000 }, (): Node => ({ ...lit }));
-  expect(versionOf(asts)).toBe(1);
-  expect(versionOf([])).toBe(1);
+  expect(versionOf(asts, declaresNone)).toBe(1);
+  expect(versionOf([], declaresNone)).toBe(1);
 });
 
 // An operator that is none of the language's, as a malformed node's, counts
@@ -166,7 +175,10 @@ test("versionOf counts an operator that is none of the language's for nothing", 
         src: NO_RANGE,
       },
     ]) {
-      expect(versionOf([n as unknown as Node]), `${n.kind} ${op}`).toBe(1);
+      expect(
+        versionOf([n as unknown as Node], declaresNone),
+        `${n.kind} ${op}`,
+      ).toBe(1);
     }
   }
 });
@@ -182,7 +194,7 @@ test("versionOf and walk read a node's list that is no list as none", () => {
     { kind: "script", statements: "x", src: NO_RANGE },
   ]) {
     const node = n as unknown as Node;
-    expect(versionOf([node]), JSON.stringify(n)).toBe(1);
+    expect(versionOf([node], declaresNone), JSON.stringify(n)).toBe(1);
     const seen: Node[] = [];
     walk(node, (m) => seen.push(m));
     expect(seen, JSON.stringify(n)).toEqual([node]);

@@ -27,11 +27,11 @@ describe("what a name derives", () => {
     }
     expect(derivedSlug("Łódź Ørsted")).toBe("lodz-orsted");
     expect(derivedSlug("STRAẞE")).toBe("strasse");
-    expect(derivedKey("Łódź Ørsted", "component")).toBe("lodz_orsted");
-    expect(derivedKey("1st Æon", "component")).toBe("_1st_aeon");
+    expect(derivedKey("", "Łódź Ørsted", "component", [])).toBe("lodz_orsted");
+    expect(derivedKey("", "1st Æon", "component", [])).toBe("_1st_aeon");
     for (const name of ["", "---", "最初の出会い"]) {
       expect(derivedSlug(name), name).toBe("board");
-      expect(derivedKey(name, "type"), name).toBe("type");
+      expect(derivedKey("", name, "type", []), name).toBe("type");
     }
   });
 

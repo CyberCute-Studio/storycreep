@@ -9,7 +9,7 @@
 // which keeps its own; and a board that goes to the trash takes its nodes
 // and connections out of every read with it, without a revision of theirs.
 
-import type { Board, Folder } from "@storycreep/shared/api";
+import type { Board, Folder, HostFunction } from "@storycreep/shared/api";
 import { type Appliers, canonical } from "../apply";
 import { boardPart, type Draft, type Project } from "../doc";
 import { asciiWords } from "./names";
@@ -25,7 +25,7 @@ import {
 type Types =
   | `board.${"create" | "rename" | "describe" | "set_color" | "set_slug" | "move" | "delete" | "restore" | "set_entry_node"}`
   | `folder.${"create" | "rename" | "move" | "delete" | "restore"}`
-  | `project.${"rename" | "set_slug" | "describe" | "update_settings" | "archive" | "unarchive" | "delete" | "restore"}`;
+  | `project.${"rename" | "set_slug" | "describe" | "update_settings" | "add_function" | "change_function" | "delete_function" | "archive" | "unarchive" | "delete" | "restore"}`;
 
 /**
  * Returns a key after the last of the children of the folder of kind of
@@ -110,6 +110,41 @@ function changeProject(
   if (draft.project !== undefined) {
     draft.setProject({ ...change(draft.project), updated_at: draft.time });
   }
+}
+
+/**
+ * Declares f, if given, as one of the project's host functions, and the one of
+ * the name was, if given, no more, sorted by their names' bytes, which are
+ * ASCII, as the server keeps them, without the member where there is none. It
+ * changes nothing where the project declares none of the name was, or another
+ * of f's name, which the server refuses. It changes what expressions name, so
+ * that the server compiles again each that calls one (renames).
+ */
+function changeFunctions(
+  draft: Draft,
+  was: string | undefined,
+  f: HostFunction | undefined,
+): void {
+  changeProject(draft, (project) => {
+    const held = project.functions ?? [];
+    const functions = held.filter((g) => g.name !== was);
+    if (
+      (was !== undefined && functions.length === held.length) ||
+      functions.some((g) => g.name === f?.name)
+    ) {
+      return project;
+    }
+    if (f !== undefined) {
+      functions.push(withField(f, "description", f.description || undefined));
+      functions.sort((a, b) => (a.name < b.name ? -1 : 1));
+    }
+    return withField(
+      project,
+      "functions",
+      functions.length === 0 ? undefined : functions,
+    );
+  });
+  renames(draft);
 }
 
 export const boardAppliers: Appliers<Types> = {
@@ -270,6 +305,12 @@ export const boardAppliers: Appliers<Types> = {
       // The entry is kept as the payload spells it, as the server keeps it.
       ...(p.entry === undefined ? {} : { entry: p.entry }),
     })),
+  "project.add_function": (draft, p) =>
+    changeFunctions(draft, undefined, p.function),
+  "project.change_function": (draft, p) =>
+    changeFunctions(draft, p.name, p.function),
+  "project.delete_function": (draft, p) =>
+    changeFunctions(draft, p.name, undefined),
   "project.archive": (draft) =>
     changeProject(draft, (project) => ({
       ...project,

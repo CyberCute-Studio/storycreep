@@ -1,6 +1,7 @@
 import "fake-indexeddb/auto";
 import {
   ApiError,
+  type Attribute,
   type Board,
   type CommandBody,
   type CommandResultBody,
@@ -402,6 +403,115 @@ describe("the device's queue of the page's batches", () => {
     expect(batches[1]).toEqual(batches[0]);
     expect(shownName(doc)).toBe("Quay");
     expect(doc.store.getState().undoable).toBe(1);
+    await db.close();
+  });
+
+  it("shows what a batch that no answer came to created as the server has it, with what another session gave it since, once the next page has read it, until the batch is answered", async () => {
+    const stamps = {
+      rev: 1,
+      created_at: "2026-11-01T10:00:00Z",
+      updated_at: "2026-11-01T10:00:00Z",
+    };
+    const attribute = (id: string, order: string): Attribute => ({
+      id,
+      component_type_id: "ct_cast",
+      order,
+      key: id.slice("atr_".length),
+      name: id,
+      type: "int",
+      default: 0,
+      runtime: false,
+      ...stamps,
+    });
+    let made = false;
+    const batches: CommandBody[][] = [];
+    fakeApi((operation, input) => {
+      switch (operation) {
+        case "getProject":
+          return { ...testProject, seq: testProject.seq + (made ? 3 : 0) };
+        case "listFolders":
+          return { items: [], next_cursor: null };
+        case "listBoards":
+          return { items: [board("bd_a", "Harbour")], next_cursor: null };
+        case "listComponentTypes":
+          return {
+            items: made
+              ? [
+                  {
+                    id: "ct_cast",
+                    project_id: testProject.id,
+                    key: "cast",
+                    name: "Cast",
+                    icon: "none",
+                    attributes: [
+                      attribute("atr_trust", "a"),
+                      attribute("atr_mood", "b"),
+                    ],
+                    ...stamps,
+                  },
+                ]
+              : [],
+            next_cursor: null,
+          };
+        case "listComponents":
+          return { items: [], next_cursor: null };
+        case "applyCommands":
+          batches.push(
+            structuredClone(
+              (input as { body: { commands: CommandBody[] } }).body.commands,
+            ),
+          );
+          if (made) {
+            return new Promise(() => {});
+          }
+          throw new NetworkError(new TypeError("Failed to fetch"));
+      }
+      throw new Error(`unexpected ${operation}`);
+    });
+    const net = connection(true);
+    const db = new OfflineDatabase();
+    // One page holds the project at a time.
+    const free: QueueLocks = {
+      hold: async () => () => {},
+      run: async (_, task) => task(),
+      held: async () => new Set(),
+    };
+    const first = await open(db, free, net, testSession, undefined, laterRetry);
+    await first.doc.load("components");
+    await expect(
+      first.doc.send([
+        {
+          type: "component_type.create",
+          payload: { id: "ct_cast", name: "Cast" },
+        },
+        {
+          type: "attribute.create",
+          payload: {
+            id: "atr_trust",
+            component_type_id: "ct_cast",
+            name: "Trust",
+            type: "int",
+          },
+        },
+      ]),
+    ).resolves.toEqual({ status: "queued" });
+    await vi.waitFor(async () =>
+      expect(await db.queued(user, testProject.id)).toHaveLength(1),
+    );
+    first.doc.dispose();
+    // The batch had applied, and another session gave the type an attribute.
+    made = true;
+    const { doc } = await open(db, free, net);
+    await doc.load("components");
+    await vi.waitFor(() => expect(batches).toHaveLength(2));
+    expect(batches[1]).toEqual(batches[0]);
+    expect(doc.store.getState()).toMatchObject({ queued: 1 });
+    expect(
+      doc.store
+        .getState()
+        .view.componentTypes.get("ct_cast")
+        ?.attributes.map((a) => a.id),
+    ).toEqual(["atr_trust", "atr_mood"]);
     await db.close();
   });
 

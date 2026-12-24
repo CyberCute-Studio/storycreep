@@ -237,6 +237,12 @@ func test_an_unknown_construct_is_named():
 	assert_eq([r.errors[0].check, r.errors[0].pointer, r.errors[0].detail],
 			[References.CALL, at[0] + "/function", "teleport"])
 	assert_string_contains(Validate.text(_messages, r, GAME), "calls teleport, a function that this addon does not know.")
+	# A function of the game's own is one that the settings declare
+	# (FR-EXPR-05).
+	_change(func(files: Dictionary): files["project/settings.json"].functions = [
+		{"name": "teleport", "parameters": [], "pure": true, "returns": "bool"}])
+	r = _run()
+	assert_eq(_codes(r), [])
 
 
 func test_a_files_map_changed_by_hand_is_named():

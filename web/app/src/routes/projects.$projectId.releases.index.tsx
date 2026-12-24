@@ -11,6 +11,8 @@ import { useTranslation } from "react-i18next";
 import { ExportButton } from "../authoring/ExportDialog";
 import { publishes } from "../content/deletion";
 import { online } from "../offline/online";
+import { MakePlaytestLink, PlaytestLinks } from "../playtest/PlaytestLinks";
+import { makesPlaytests, managesPlaytests } from "../playtest/queries";
 import { projectQuery } from "../project/queries";
 import { PublishButton } from "../releases/PublishDialog";
 import {
@@ -50,7 +52,9 @@ export const Route = createFileRoute("/projects/$projectId/releases/")({
 // its note, and its counts, a link to its read-only view, its zip, its diff
 // from the release before, and the page that restores the draft from it; and,
 // for a role that may publish a project that is not archived
-// (publish_min_role), the dialog that publishes the draft. The page reads
+// (publish_min_role), the dialog that publishes the draft; and, for its
+// editors, the playtest links to its releases (FR-PLAY-07, note N151), and
+// the dialog that makes one to a release. The page reads
 // each snapshot that is building again by itself, so that a poll costs the
 // same however many of the list's pages are loaded, and the whole list once
 // as a build ends. It says once that the build of what it published has
@@ -113,6 +117,9 @@ function Releases() {
         <ExportButton projectId={projectId} />
       </div>
       <Status message={said} />
+      {releases.length > 0 && managesPlaytests(project) && (
+        <PlaytestLinks projectId={projectId} makes={makesPlaytests(project)} />
+      )}
       {releases.length === 0 ? (
         <p>{t("releases.none")}</p>
       ) : (
@@ -123,6 +130,7 @@ function Releases() {
               projectId={projectId}
               release={release}
               restores={restoresDraft(project)}
+              shares={makesPlaytests(project)}
               previous={releases.slice(i + 1).find((s) => s.status === "ready")}
               olderUnread={list.hasNextPage}
             />
@@ -139,6 +147,7 @@ function ReleaseRow({
   projectId,
   release,
   restores,
+  shares,
   previous,
   olderUnread,
 }: {
@@ -146,6 +155,8 @@ function ReleaseRow({
   release: Snapshot;
   /** Whether the user may restore the draft from it. */
   restores: boolean;
+  /** Whether the user may make a playtest link to it. */
+  shares: boolean;
   previous: Snapshot | undefined;
   /** Whether the list has older releases that it has not read. */
   olderUnread: boolean;
@@ -199,6 +210,11 @@ function ReleaseRow({
               {t("releases.compare_button")}
             </Link>
             <DownloadButton projectId={projectId} release={release} />
+            <MakePlaytestLink
+              projectId={projectId}
+              release={release}
+              offered={shares}
+            />
             {restores && (
               <RestoreLink projectId={projectId} release={release} />
             )}

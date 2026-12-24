@@ -1205,7 +1205,7 @@ var permissionMatrix = []struct {
 		},
 	},
 	{
-		row:     "Manage variables, components, component types",
+		row:     "Manage variables, components, component types, host functions",
 		op:      authz.ManageVariablesAndComponents,
 		allowed: [5]bool{true, true, true, false, false},
 		ops: []matrixOp{
@@ -1214,6 +1214,24 @@ var permissionMatrix = []struct {
 					return call(f.s.main, http.MethodPost, commandsPath(f.project(t, "")), commandBatch(t,
 						wireCommand{Type: "variable.create", Payload: map[string]string{
 							"id": newVariableID(), "key": "met_elara", "type": "bool", "scope": "global"}}),
+						si.header(true))
+				}},
+			{name: "declare a host function", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodPost, commandsPath(f.project(t, "")), commandBatch(t,
+						wireCommand{Type: "project.add_function", Payload: map[string]any{"function": hasItem}}),
+						si.header(true))
+				}},
+			{name: "change a host function", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodPost, commandsPath(f.declaring(t)), commandBatch(t,
+						wireCommand{Type: "project.change_function", Payload: map[string]any{"name": "has_item",
+							"function": giveItem}}), si.header(true))
+				}},
+			{name: "declare a host function no more", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodPost, commandsPath(f.declaring(t)), commandBatch(t,
+						wireCommand{Type: "project.delete_function", Payload: map[string]any{"name": "has_item"}}),
 						si.header(true))
 				}},
 			{name: "retype a variable", project: true, success: http.StatusOK,
@@ -1329,6 +1347,29 @@ var permissionMatrix = []struct {
 					p := f.project(t, "")
 					token := f.tokenFor(t, decode(t, ids.User, si.body.UserID), p)
 					return call(f.s.main, http.MethodDelete, projectTokenPath(p, token), nil, si.header(true))
+				}},
+		},
+	},
+	{
+		row:     "Create/revoke playtest links",
+		op:      authz.ManagePlaytestLinks,
+		allowed: [5]bool{true, true, true, false, false},
+		ops: []matrixOp{
+			{name: "make a playtest link", project: true, success: http.StatusCreated,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					p := f.project(t, "")
+					return call(f.s.main, http.MethodPost, playtestLinksPath(p), playtestLinkRequest(t, f.snapshot(t, p),
+						nil), si.header(true))
+				}},
+			{name: "list a project's playtest links", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodGet, playtestLinksPath(f.project(t, "")), nil, si.header(false))
+				}},
+			{name: "revoke another member's playtest link", project: true, success: http.StatusNoContent,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					p := f.project(t, "")
+					return call(f.s.main, http.MethodDelete, playtestLinkPath(p, f.playtestLink(t, p)), nil,
+						si.header(true))
 				}},
 		},
 	},
@@ -1488,6 +1529,7 @@ var workspaceCapabilities = map[api.Capability]bool{
 	api.UploadAssets:          false,
 	api.ChangeProjectSettings: false,
 	api.PublishSnapshots:      false,
+	api.ManagePlaytestLinks:   false,
 	// What belongs to no workspace.
 	api.Public:          false,
 	api.ScrapeMetrics:   false,
@@ -1603,6 +1645,8 @@ var viewerReads = map[api.Capability]bool{
 	// Listing tokens is managing them, which needs editor at least.
 	api.ManageWorkspaceTokens: false,
 	api.ManageProjectTokens:   false,
+	// So does listing the playtest links.
+	api.ManagePlaytestLinks: false,
 	// Reading the workspace's exports is exporting it, which needs owner.
 	api.ExportWorkspace: false,
 	// The audit log is its owners' and admins' to read (§5.6).
@@ -1668,7 +1712,8 @@ func sampleValue(t *testing.T, registry huma.Registry, s *huma.Schema) any {
 // sample of the schema's pattern would not be, and acknowledges the
 // project's report as its owner reads it, every warning of it, so that the
 // publish gate lets it through. A diff's is of the project's snapshot into
-// itself, which a sample of the schema would not name.
+// itself, which a sample of the schema would not name, and a playtest link's
+// names the snapshot too.
 var sampleBodies = map[api.Route]func(t *testing.T, f *rolesFixture, params map[string]string) []byte{
 	{Method: http.MethodPut, Pattern: "/api/v1/workspaces/{workspace_id}/project-imports/{import_id}/chunks/{index}"}: func(
 		_ *testing.T, _ *rolesFixture, _ map[string]string) []byte {
@@ -1677,6 +1722,10 @@ var sampleBodies = map[api.Route]func(t *testing.T, f *rolesFixture, params map[
 	{Method: http.MethodPost, Pattern: "/api/v1/projects/{project_id}/diff"}: func(t *testing.T,
 		_ *rolesFixture, params map[string]string) []byte {
 		return jsonBody(t, map[string]any{"from": params["snapshot_id"], "to": params["snapshot_id"]})
+	},
+	{Method: http.MethodPost, Pattern: "/api/v1/projects/{project_id}/playtest-links"}: func(t *testing.T,
+		_ *rolesFixture, params map[string]string) []byte {
+		return playtestLinkRequest(t, params["snapshot_id"], nil)
 	},
 	{Method: http.MethodPost, Pattern: "/api/v1/projects/{project_id}/snapshots"}: func(t *testing.T,
 		f *rolesFixture, params map[string]string) []byte {
@@ -1822,7 +1871,7 @@ func callsOf(t *testing.T, f *rolesFixture, params map[string]string, routes []a
 // project, the owner's API token narrowed to the project, an asset of the
 // project, which the owner uploads, and a board, a variable, a component
 // type with an int attribute definition, a component of it, a node, a
-// connection, an annotation, and the two boards of an edge between boards, of
+// connection, an annotation, a playtest link, and the two boards of an edge between boards, of
 // the project, which the fixture adds.
 func routeParams(t *testing.T, f *rolesFixture) map[string]string {
 	t.Helper()
@@ -1845,6 +1894,7 @@ func routeParams(t *testing.T, f *rolesFixture) map[string]string {
 		"annotation_id":     f.annotation(t, p),
 		"play_state_id":     f.playState(t, p),
 		"snapshot_id":       f.snapshot(t, p),
+		"link_id":           f.playtestLink(t, p),
 		"export_id":         f.authoringExport(t, p),
 		"import_id":         f.projectImport(t),
 		"index":             "0",
@@ -2071,14 +2121,26 @@ var sessionOnlyCommands = map[commands.Type]authz.Operation{
 	"project.restore": authz.ManageProjects,
 }
 
+// commandsOfOtherRows are the types of command that need another operation of
+// the permission matrix than their kind's, which an API token may apply as it
+// may their kind's: the host functions that a project declares, which its
+// settings hold, but whose row is that of the variables and the components, as
+// whoever writes the expressions declares what they call (PRD §5.6,
+// FR-EXPR-05).
+var commandsOfOtherRows = map[commands.Type]authz.Operation{
+	"project.add_function":    authz.ManageVariablesAndComponents,
+	"project.change_function": authz.ManageVariablesAndComponents,
+	"project.delete_function": authz.ManageVariablesAndComponents,
+}
+
 // TestCommandAccess checks how every type of command that the server applies
 // is authorised (PRD §5.6, FR-AUTH-04): the operation of the permission
-// matrix that it needs, as commandCapabilities and sessionOnlyCommands say,
-// the scope that an API token needs for it, project:write, as every command
-// changes a project's draft, and whether only a session may apply it, so
-// that a type that changes either, or is added of a kind that is not
-// classified, fails here rather than pass the role and the token tests, which
-// try a command of each row.
+// matrix that it needs, as commandCapabilities, commandsOfOtherRows, and
+// sessionOnlyCommands say, the scope that an API token needs for it,
+// project:write, as every command changes a project's draft, and whether only
+// a session may apply it, so that a type that changes either, or is added of
+// a kind that is not classified, fails here rather than pass the role and the
+// token tests, which try a command of each row.
 //
 // Verifies: FR-TEN-03/AC1, FR-AUTH-04/AC6
 func TestCommandAccess(t *testing.T) {
@@ -2092,6 +2154,9 @@ func TestCommandAccess(t *testing.T) {
 		}
 		kind, _, _ := strings.Cut(string(typ), ".")
 		want := commands.Access{Capability: commandCapabilities[kind], Scope: scope.ProjectWrite}
+		if op, ok := commandsOfOtherRows[typ]; ok {
+			want.Capability = op
+		}
 		if op, ok := sessionOnlyCommands[typ]; ok {
 			want.Capability, want.SessionOnly = op, true
 		}
@@ -2103,9 +2168,11 @@ func TestCommandAccess(t *testing.T) {
 			t.Errorf("%s is authorised as %+v, want %+v", typ, got, want)
 		}
 	}
-	for typ := range sessionOnlyCommands {
-		if _, ok := registry.Access(typ); !ok {
-			t.Errorf("%s is not a type of the registry", typ)
+	for _, listed := range []map[commands.Type]authz.Operation{commandsOfOtherRows, sessionOnlyCommands} {
+		for typ := range listed {
+			if _, ok := registry.Access(typ); !ok {
+				t.Errorf("%s is not a type of the registry", typ)
+			}
 		}
 	}
 	if n := len(registry.Types()); n < 80 {

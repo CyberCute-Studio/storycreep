@@ -582,6 +582,76 @@ func TestRestoreKeeps(t *testing.T) {
 	}
 }
 
+// TestRestoreFunctions checks that a restoration of the draft gives the project
+// the host functions that it declared as the release was published, whatever
+// it declares since, so that the expressions that the restoration writes, as
+// those that it leaves as they are, call what the release's call; that the
+// preview counts the project's change, and that of each expression that no
+// longer compiles; that the undo of the restoration gives
+// back those that the project declared before it, and the undo's own undo
+// those of the release; and that a change of the functions, as of any of the
+// project's content that a release holds, refuses a restoration that was
+// previewed before it.
+//
+// Verifies: FR-SNAP-05/AC2
+func TestRestoreFunctions(t *testing.T) {
+	t.Parallel()
+	r, _, _ := newRestoringProject(t)
+	h, create := newHarbour()
+	r.must(append([]wireCommand{{Type: "project.add_function", Payload: obj("function", hasItem)},
+		{Type: "project.add_function", Payload: obj("function", giveItem)}}, create...)...)
+	r.must(wireCommand{Type: "node.update", Payload: obj("id", h.quay, "on_enter", `give_item("coin", 2)`)},
+		wireCommand{Type: "branch_output.update", Payload: obj("id", h.when, "condition", `has_item("lantern")`)})
+	id := r.release()
+	uncompiled := func() (n int) {
+		t.Helper()
+		if err := r.conn.QueryRow(context.Background(),
+			"SELECT count(*) FROM expression WHERE project_id = $1 AND NOT is_valid", r.project).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	stale := r.preview(id)
+	carries := hasItem
+	carries.Name = "carries"
+	r.must(wireCommand{Type: "project.change_function", Payload: obj("name", "has_item", "function", carries)},
+		wireCommand{Type: "project.delete_function", Payload: obj("name", "give_item")})
+	if n := uncompiled(); n != 2 {
+		t.Fatalf("%d of the draft's expressions do not compile, want the 2 that call the functions", n)
+	}
+	before := readUndoState(t, r.conn, r.project)
+	r.refused("a restoration of a draft whose functions changed since its preview", r.send(restoreCommand(id, stale)),
+		http.StatusConflict, api.CodeDraftChanged, "draft_hash", before)
+	preview := r.preview(id)
+	var functions []string
+	for _, f := range preview.Project.Fields {
+		functions = append(functions, f.Function)
+	}
+	if want := []string{"carries", "give_item", "has_item"}; !slices.Equal(functions, want) {
+		t.Errorf("the preview lists the changes of the project's functions %q, want %q", functions, want)
+	}
+	if preview.Summary.Modified != 3 || preview.Summary.Kinds.Project.Modified != 1 ||
+		preview.Summary.Kinds.Node.Modified != 1 || preview.Summary.Kinds.BranchOutput.Modified != 1 ||
+		changes(preview) != len(functions)+2 {
+		t.Errorf("the preview counts %+v, want the project's change and those of the node and the branch's output "+
+			"whose expressions no longer compile alone", preview.Summary)
+	}
+
+	restored := r.restore(id)
+	r.wantRelease("the draft is restored", id)
+	r.wantDerived("the draft is restored")
+	if n := uncompiled(); n != 0 {
+		t.Errorf("%d expressions do not compile once the draft is restored, want none", n)
+	}
+	forward := readUndoState(t, r.conn, r.project)
+	undone := r.must(undoOf(t, restored)...)
+	r.wantState("the restoration is undone", before, true)
+	r.wantDerived("the restoration is undone")
+	r.must(undoOf(t, undone)...)
+	r.wantState("the restoration is redone", forward, true)
+	r.wantRelease("the restoration is redone", id)
+}
+
 // TestRestoreSwappedNames checks a restoration of a draft in which entities
 // have taken each other's names since the release, two boards their slugs,
 // two variables, two components, and two definitions their keys, and entities

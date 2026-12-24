@@ -238,6 +238,34 @@ static func instance_of(text: String) -> Dictionary:
 	return out
 
 
+## Returns what the addon shows, in messages, of the problem error of an
+## instance URL, as instance_of returns one.
+static func url_problem(messages, error: String) -> String:
+	if error == URL_EMPTY:
+		return messages.t("connection.url.empty")
+	if error == URL_SCHEME:
+		return messages.t("connection.url.scheme")
+	if error == URL_CREDENTIALS:
+		return messages.t("connection.url.credentials")
+	if error == URL_PORT:
+		return messages.t("connection.url.port")
+	if error == URL_PATH:
+		return messages.t("connection.url.path")
+	return messages.t("connection.url.host")
+
+
+## Returns what the addon shows, in messages, of the problem of the file at
+## path, as read returned it, or "" for none.
+static func file_problem(messages, read_result: Dictionary, path: String) -> String:
+	if read_result.error == FILE_INVALID:
+		return messages.t("connection.file.invalid", {"path": path, "detail": String(read_result.detail)})
+	if read_result.error == FILE_NOT_OBJECT:
+		return messages.t("connection.file.not_object", {"path": path})
+	if read_result.error == FILE_TOKEN:
+		return messages.t("connection.file.token", {"path": path})
+	return ""
+
+
 ## Returns the ID text, of the entity whose type prefix is prefix, as "prj",
 ## in the form that the server writes it, its prefix in lowercase and its body
 ## in uppercase, or "" if it is not one: the prefix, an underscore, and 26

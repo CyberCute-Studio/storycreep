@@ -112,6 +112,23 @@ func test_the_signals_are_listed_sorted():
 		assert_eq(p.list_signals(), PackedStringArray(["bell", "door_open"]))
 
 
+func test_the_host_functions_are_listed_sorted():
+	var p := StorycreepProject.load(GAME)
+	assert_eq(p.list_functions(), [] as Array[Dictionary], "a project that declares none has none")
+	var declared := [{"name": "take", "parameters": [{"name": "item", "type": "string"}], "pure": false,
+		"returns": "int"}, {"description": "What the crew carries.", "name": "load_of", "parameters": [], "pure": true,
+		"returns": "float"}]
+	_change(GAME, "project/settings.json", func(s): s.functions = declared)
+	p = StorycreepProject.load(GAME)
+	assert_not_null(p)
+	if p == null:
+		return
+	var functions := p.list_functions()
+	assert_eq(functions, [declared[1], declared[0]] as Array[Dictionary])
+	assert_true(functions.is_read_only() and functions[1].is_read_only() and functions[1].parameters.is_read_only()
+		and functions[1].parameters[0].is_read_only(), "read-only, at every depth")
+
+
 func test_a_board_is_read_by_its_id_or_slug_once_and_kept():
 	var reader := Reader.new()
 	var p := StorycreepProject._load(GAME, {}, reader)
@@ -300,7 +317,7 @@ func test_the_synthetic_version_loads_where_it_is_registered():
 func test_a_snapshot_of_newer_expressions_fails_load_project_and_loads_nothing():
 	var newer := Archives.sealed(Archives.release(PROJECT, R140), HARBOUR, "\"function\": \"visited\"",
 		"\"function\": \"visited_since\"")
-	newer = Archives.with_manifest(newer, func(m: Dictionary): m.astVersion = 2)
+	newer = Archives.with_manifest(newer, func(m: Dictionary): m.astVersion = 99)
 	Archives.write_game(GAME, newer)
 	var reader := Reader.new()
 	var runtime := _runtime(reader)
@@ -308,8 +325,8 @@ func test_a_snapshot_of_newer_expressions_fails_load_project_and_loads_nothing()
 	assert_signal_emit_count(runtime, "runtime_error", 1)
 	var args: Array = get_signal_parameters(runtime, "runtime_error")
 	assert_eq(args[0], "ast_unsupported")
-	assert_eq(args[1], GAME.path_join("storycreep.json") + " at /astVersion is 2, newer than the expressions that "
-		+ "this runtime evaluates, of version 1: update the Storycreep addon")
+	assert_eq(args[1], GAME.path_join("storycreep.json") + " at /astVersion is 99, newer than the expressions that "
+		+ "this runtime evaluates, of version 2: update the Storycreep addon")
 	assert_eq(runtime.snapshot_info(), {}, "it loads nothing")
 	assert_eq(reader.opened, PackedStringArray([GAME.path_join("storycreep.json")]), "nor reads any other file")
 

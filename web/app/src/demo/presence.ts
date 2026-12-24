@@ -1,4 +1,4 @@
-// Which demos the browser's tabs have open (PRD FR-PUB-03, plan note N149),
+// Which demos the browser's tabs have open (PRD FR-PUB-03, plan note N154),
 // each a database of its own (demo/store.ts), and the deletion of those
 // that none has had open for a day, as of a tab that closed, which a page of
 // the demo's and one of the app's each make after they start, as no browser

@@ -27,7 +27,13 @@ import type {
   Node,
 } from "@storycreep/shared/api";
 import { compareChildren } from "../project/orderkey";
-import { type AnyCommand, applyCommands, canonical, inOrder } from "./apply";
+import {
+  type AnyCommand,
+  applyCommands,
+  canonical,
+  expectedOf,
+  inOrder,
+} from "./apply";
 import {
   type Doc,
   Draft,
@@ -61,6 +67,8 @@ export interface Reconciled {
   doc: Doc;
   /** The entities to read from the server, by their IDs. */
   toRead: Set<string>;
+  /** Those of toRead that doc holds as of before the operation, at a revision before the one that it gave them. */
+  behind: ReadonlySet<string>;
   /** The parts to read again. */
   reread: Set<Part>;
   /** Whether to read the project anew, with every part that the document holds (Draft.readAnew), and so all of toRead and reread too. */
@@ -360,17 +368,73 @@ function passedOver(
   return passed;
 }
 
+/** The field of the payload of each type of command that creates a nested entity that names its owner. */
+const ownerFields: Readonly<Record<string, string>> = {
+  "attribute.create": "component_type_id",
+  "branch_output.create": "node_id",
+};
+
+/**
+ * Returns the ID of what command creates, as its payload names it, and of
+ * the owner of a nested entity, or undefined for a command that creates
+ * nothing, or, as a paste, what no applier predicts.
+ */
+function creationOf({
+  type,
+  payload,
+}: AnyCommand): { id: string; owner?: string } | undefined {
+  if (!type.endsWith(".create") && type !== "node.duplicate") {
+    return undefined;
+  }
+  const given = (payload ?? {}) as Record<string, unknown>;
+  const owner = Object.hasOwn(ownerFields, type)
+    ? given[ownerFields[type]]
+    : undefined;
+  return typeof given.id !== "string"
+    ? undefined
+    : {
+        id: canonical(given.id),
+        ...(typeof owner === "string" ? { owner: canonical(owner) } : {}),
+      };
+}
+
+/**
+ * Returns the revision that the server had of the entity of id as a batch
+ * applied, which left it at left: the one that the batch expected of it, as
+ * expected gives those, or, of one that it changed without expecting it, the
+ * one before left. A batch may have changed such an entity more than once,
+ * from an earlier revision, which its answer does not tell from another
+ * session's change before it.
+ */
+function appliedOver(
+  id: string,
+  left: number,
+  expected: ReadonlyMap<string, number>,
+): number {
+  return expected.get(id) ?? left - 1;
+}
+
 /**
  * Applies op to doc, which must be as of the seq before op's, and returns the
  * document as of op's seq, with what it leaves to read from the server. held
  * is what doc holds of each entity that op's revisions name, as entitiesOf
  * finds it, which a caller that has found it already passes, rather than it
- * be found again.
+ * be found again. behind gives the revision that the server had, as of doc,
+ * of each entity that doc has as of before an operation before op
+ * (Reconciled.behind): one that doc has at an earlier revision still stays
+ * as doc has it until it is read, op's change of it too, as doc does not
+ * have what changed in between, which would else show as it was at op's
+ * revision, and the next batch write over it unasked. own says that op is of
+ * a batch of the page's own, whose change of such an entity shows all the
+ * same, at the revision that doc has, as it did before op came
+ * (applyPending).
  */
 export function applyOperation(
   doc: Doc,
   op: Operation,
   held?: ReadonlyMap<string, Revised | undefined>,
+  behind: ReadonlyMap<string, number> = new Map(),
+  own = false,
 ): Reconciled {
   const revs = new Map<string, number>();
   for (const r of op.revisions) {
@@ -384,6 +448,7 @@ export function applyOperation(
   const after = entitiesOf(applied, draft.changes.keys());
   const out = new Writer(applied, op.time);
   const toRead = new Set<string>();
+  const left = new Set<string>();
   const reread = new Set(draft.rereads);
   for (const id of ownersFirst(draft.changes.keys())) {
     const change = draft.changes.get(id) as { sure: boolean };
@@ -406,6 +471,13 @@ export function applyOperation(
       }
       continue;
     }
+    const was = held.get(id);
+    if (was !== undefined && was.rev < (behind.get(id) ?? was.rev)) {
+      out.set(id, own ? { ...now, rev: was.rev } : was);
+      toRead.add(id);
+      left.add(id);
+      continue;
+    }
     // What the appliers were not sure of is the server's at the operation's
     // revision too, as the next batch that changes it expects, which the
     // read of it corrects, as the read's fields at the same revision win
@@ -420,10 +492,17 @@ export function applyOperation(
   // What went with another, without a revision of its own, as a connection
   // with its node to the trash, is marked gone, though no revision of the
   // operation names it, so that the list of a read that began before, which
-  // still has it, does not bring it back (wentSince).
+  // still has it, does not bring it back (wentSince). One that doc has as of
+  // before an operation before op is gone as of the revision that this gave
+  // it, and read once more, from after op, which tells whether it went: it
+  // may have been of another since, as a connection moved to another node.
   for (const [id, rev] of draft.quiet) {
     if (!draft.changes.has(id) && entityOf(applied, id) === undefined) {
-      out.gone(id, rev, op.seq);
+      const at = Math.max(rev, behind.get(id) ?? rev);
+      out.gone(id, at, op.seq);
+      if (at > rev) {
+        toRead.add(id);
+      }
     }
   }
   for (const [id, rev] of revs) {
@@ -433,11 +512,15 @@ export function applyOperation(
     const was = held.get(id);
     if (was !== undefined ? was.rev < rev : wouldHold(applied, id)) {
       toRead.add(id);
+      if (was !== undefined) {
+        left.add(id);
+      }
     }
   }
   return {
     doc: out.finish(op.seq),
     toRead,
+    behind: left,
     reread,
     anew: draft.anew,
     dropped: draft.dropped,
@@ -451,16 +534,32 @@ export function applyOperation(
  * page's user, where the page knows it, and, once the server has answered
  * that it applied it, gives what the appliers changed the revisions of the
  * answer, so that the next command expects them, as the operation's do once
- * it applies (applyOperation). What doc has as of the answer already, or
- * later, as a refusal of a later batch gave it, stays as doc has it, as the
- * operation leaves it too: the batch's change over it would show, at that
- * revision, or at the answer's, what another session has changed since, and
- * have the next change written over that unasked. An answer of
- * already_applied gives the revisions that the entities have now, which
- * tells the same of what doc has as of them, but not what the batch left,
- * whose revisions it then does not give. A document of before a database
- * restored from a backup has nothing as of an answer that came since,
- * whatever its revisions (Doc.outdated).
+ * it applies (applyOperation). The answer may come before the operations
+ * before the batch's, so what the batch changed of an entity that doc has as
+ * of before the revision that the batch applied over (appliedOver) shows at
+ * the revision that doc has: what another session changed in between, which
+ * doc does not show, is then what the next command is refused for, and
+ * compared with, or sent again past, rather than written over unasked, as no
+ * queued batch is moved past it either (moveQueued). What doc has as of the
+ * answer already, or later, as a refusal of a later batch gave it, stays as
+ * doc has it, as the operation leaves it too: the batch's change over it
+ * would show, at that revision, or at the answer's, what another session has
+ * changed since, and have the next change written over that unasked. So does
+ * what the answer gives no revision of, as the batch changed nothing of it,
+ * where doc has it as of the revision that the batch expected, or later, as
+ * of a name that another session had given the entity before the batch did,
+ * and has changed since. An answer of already_applied gives the revisions
+ * that the entities have now, which tells the same of what doc has as of
+ * them, but not what the batch left, whose revisions it then does not give.
+ * What the batch creates, and doc has already, tells that the server applied
+ * the batch, whole, as each is, though no answer came to it, as where the
+ * page read the project again since: doc has that as the batch left it, or
+ * later, so it stays as doc has it too, and is not created again, without
+ * what it was given since, nor are the nested entities that the batch gave
+ * it, of which one that it lacks went since. Anything else that the batch
+ * creates, and doc lacks, is created, as doc need not have read where it is.
+ * A document of before a database restored from a backup has nothing as of a
+ * batch that applied since, whatever its revisions (Doc.outdated).
  */
 export function applyPending(
   doc: Doc,
@@ -473,25 +572,60 @@ export function applyPending(
   for (const r of answer?.revisions ?? []) {
     revs.set(canonical(r.id), r.rev);
   }
-  const held = entitiesOf(doc, revs.keys());
-  const passed =
-    doc.outdated === true ? new Set<string>() : passedOver(revs, held);
+  const expected = expectedOf(commands);
+  // The revision that the batch left each entity at: of one that it expects,
+  // and that its answer gives none of, as it changed nothing of it, the one
+  // that it expects.
+  const leftAt = new Map([...(answer === undefined ? [] : expected), ...revs]);
+  const creations = commands.map(creationOf);
+  const held = entitiesOf(
+    doc,
+    new Set([...leftAt.keys(), ...creations.flatMap((c) => c?.id ?? [])]),
+  );
+  const outdated = doc.outdated === true;
+  const passed = outdated ? new Set<string>() : passedOver(leftAt, held);
+  const made = new Set(
+    creations.flatMap((c) =>
+      outdated || c === undefined || held.get(c.id) === undefined ? [] : c.id,
+    ),
+  );
+  for (const id of made) {
+    passed.add(id);
+  }
   const draft = new Draft(doc, time, passed, author);
-  applyCommands(draft, commands);
+  applyCommands(
+    draft,
+    commands.filter((_, i) => {
+      const c = creations[i];
+      return (
+        c === undefined ||
+        !(made.has(c.id) || (c.owner !== undefined && made.has(c.owner)))
+      );
+    }),
+  );
   const applied = draft.finish(doc.seq);
   const out = new Writer(applied, time);
-  const entities = entitiesOf(applied, revs.keys());
-  for (const id of ownersFirst(revs.keys())) {
+  const ids = new Set([...leftAt.keys(), ...made]);
+  const entities = entitiesOf(applied, ids);
+  for (const id of ownersFirst(ids)) {
     if (!draft.changes.has(id)) {
       continue;
     }
     // A nested entity is set, or taken out, after its owner, which may have
     // been set back with it.
     const entity = entities.get(id);
+    const left = revs.get(id);
     if (passed.has(id)) {
       out.set(id, held.get(id));
-    } else if (entity !== undefined && answer?.status === "applied") {
-      out.set(id, { ...entity, rev: revs.get(id) as number });
+    } else if (
+      entity !== undefined &&
+      left !== undefined &&
+      answer?.status === "applied"
+    ) {
+      const was = held.get(id)?.rev;
+      const behind =
+        was !== undefined && !outdated && was < appliedOver(id, left, expected);
+      out.set(id, { ...entity, rev: behind ? was : left });
     } else {
       out.set(id, entity);
     }

@@ -139,6 +139,7 @@ describe("the demo", () => {
       "Variables",
       "Components",
       "Component types",
+      "Functions",
       "Validation",
       "Dependencies",
     ]);
@@ -317,6 +318,53 @@ describe("the demo", () => {
     await user.click(within(confirm).getByRole("button", { name: /anyway/i }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(screen.queryByRole("button", { name: /^has_oil/ })).toBeNull();
+  });
+
+  // Verifies: FR-PUB-03/AC2
+  it("declares a host function, which it says that it keeps, once its name is one that no other has", async () => {
+    const user = userEvent.setup();
+    const { store, router } = await openAt();
+    await screen.findByRole("heading", { name: "Harbour Intro" });
+    await router.navigate({ href: `/projects/${store.projectId}/functions` });
+    const create = async (name: string) => {
+      await user.click(
+        await screen.findByRole("button", { name: "New function" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      if (name !== "") {
+        await user.type(
+          within(dialog).getByRole("textbox", { name: "Name" }),
+          name,
+        );
+      }
+      await user.click(
+        within(dialog).getByRole("button", { name: "Create the function" }),
+      );
+      return dialog;
+    };
+    const nameless = await create("");
+    expect(
+      await within(nameless).findByText(/^A name is at most 64 characters/),
+    ).toBeTruthy();
+    await user.click(within(nameless).getByRole("button", { name: "Cancel" }));
+    await create("has_item");
+    expect(
+      await screen.findByText("Function has_item is kept in this demo."),
+    ).toBeTruthy();
+    const taken = await create("has_item");
+    expect(
+      await within(taken).findByText(/^Another function of the project/),
+    ).toBeTruthy();
+    await user.click(within(taken).getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Delete has_item" }));
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Delete",
+      }),
+    );
+    expect(
+      await screen.findByText("Function has_item was deleted."),
+    ).toBeTruthy();
   });
 
   // Verifies: FR-PUB-03/AC2

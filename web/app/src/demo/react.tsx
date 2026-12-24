@@ -1,5 +1,5 @@
 // What the app's pages show on the demo's page alone (PRD FR-PUB-03, plan
-// note N149): the banner over every page, which says that nothing is saved,
+// note N154): the banner over every page, which says that nothing is saved,
 // and offers to sign up, to host Storycreep, and to start over or to delete
 // the demo; and the project's pages that need a server, which its navigation
 // shows disabled, with why.

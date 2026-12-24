@@ -1,4 +1,4 @@
-// The demo's start (PRD FR-PUB-03, plan note N149), which its entry loads
+// The demo's start (PRD FR-PUB-03, plan note N154), which its entry loads
 // once it has said that the page is the demo (main.ts): the tab's demo, made
 // of the sample project, or the one that the tab had before a reload, which
 // it offers to resume, or to start over, and the app over it (openDemo).

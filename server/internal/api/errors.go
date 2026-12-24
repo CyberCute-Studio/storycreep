@@ -56,7 +56,9 @@ const (
 	CodeTokenUsed              Code = "token_used"
 	CodeTokenExpired           Code = "token_expired"
 	CodeInviteEmailMismatch    Code = "invite_email_mismatch"
+	CodePlaytestPassword       Code = "playtest_password_required"
 	CodeNotFound               Code = "not_found"
+	CodePlaytestLinkInvalid    Code = "playtest_link_invalid"
 	CodeSlugTaken              Code = "slug_taken"
 	CodeFolderNotEmpty         Code = "folder_not_empty"
 	CodeKeyTaken               Code = "key_taken"
@@ -85,6 +87,7 @@ const (
 	CodeWarningsUnacknowledged Code = "warnings_unacknowledged"
 	CodeVersionNotNewer        Code = "version_not_newer"
 	CodeSnapshotNotReady       Code = "snapshot_not_ready"
+	CodePlaytestFeedbackClosed Code = "playtest_feedback_closed"
 	CodeExportInProgress       Code = "export_in_progress"
 	CodeExportNotReady         Code = "export_not_ready"
 	CodeImportInProgress       Code = "import_in_progress"
@@ -231,9 +234,9 @@ var codes = []codeSpec{
 			"instead, which `POST /api/v1/auth/login` sets (PRD FR-AUTH-04): every route of an account, its " +
 			"session, sessions, password, email address, and notifications, of a workspace's members, invitations, " +
 			"project grants, settings, usage, and audit log, of creating a workspace, of creating, deleting, and restoring projects " +
-			"and the trash, of API tokens, and of the instance admin, so that a token cannot make another, change " +
-			"a credential, change who has access, or administer a workspace. Every other route that needs a " +
-			"signed-in user takes a token that holds its scope, as its description says."},
+			"and the trash, of API tokens, of a project's playtest links, and of the instance admin, so that a token " +
+			"cannot make another credential, change one, change who has access, or administer a workspace. Every " +
+			"other route that needs a signed-in user takes a token that holds its scope, as its description says."},
 	{CodeOwnerRequired, http.StatusForbidden, i18n.K("error.owner_required"),
 		"Only an `owner` of the workspace may do this, and the signed-in user is an `admin`: grant the role " +
 			"`owner`, by a role change or an invitation, send an invitation as `owner` anew, demote or remove an " +
@@ -253,8 +256,9 @@ var codes = []codeSpec{
 		"Only the author of a comment may edit it, delete it, or restore it, whatever their role, and the " +
 			"signed-in user is not its author (PRD FR-COMMENT-01): a batch of `POST " +
 			"/api/v1/projects/{project_id}/commands` with a `comment.edit`, `comment.delete`, or `comment.restore` " +
-			"of another user's comment, or of one whose author's account is deleted, which nobody changes. Nothing " +
-			"of the batch applies. Anyone whose role allows commenting may reply to any comment, and resolve or " +
+			"of another user's comment, or of one whose author's account is deleted, which nobody changes. The " +
+			"feedback of a playtest has no author, so nobody edits it, and only a user who may create and revoke the " +
+			"project's playtest links deletes and restores it (FR-PLAY-07). Nothing of the batch applies. Anyone whose role allows commenting may reply to any comment, and resolve or " +
 			"unresolve any thread. `details.errors` names the command's `id`, with its `location` and a " +
 			"`message`, as for `validation_failed`."},
 	{CodeOwnerNotGrantable, http.StatusBadRequest, i18n.K("error.owner_not_grantable"),
@@ -328,6 +332,15 @@ var codes = []codeSpec{
 		"The invitation is to another email address than the account's, or than the one that the registration " +
 			"names, and only an account with that address may accept it (PRD FR-TEN-02 AC3). A link invitation, " +
 			"which is to no address, may be accepted by whoever holds its link."},
+	{CodePlaytestPassword, http.StatusForbidden, i18n.K("error.playtest_password_required"),
+		"The playtest link asks for a password, and the request has none, or another one (PRD FR-PLAY-07). Whoever " +
+			"made the link knows it. The rate limit of the requests made with a playtest link bounds how often an " +
+			"address tries one."},
+	{CodePlaytestLinkInvalid, http.StatusNotFound, i18n.K("error.playtest_link_invalid"),
+		"The token is no playtest link's, or the link does not work (PRD FR-PLAY-07): it was revoked, it has " +
+			"expired, its project is in the trash or was deleted, or the user who made it could not make it now, as " +
+			"once their account is suspended or their role on the project is below editor. The answer does not say " +
+			"which. Ask whoever gave the link for a new one."},
 	{CodeNotFound, http.StatusNotFound, i18n.K("error.not_found"),
 		"No route matches the path, or the resource it names does not exist, or is in its workspace's trash, as " +
 			"a deleted project is to every route but the one that restores it (PRD FR-PROJ-01 AC3), or the " +
@@ -558,13 +571,18 @@ var codes = []codeSpec{
 			"of the archive for the last chunk (PRD FR-DATA-01). `details.index` and `details.bytes` say which, with " +
 			"`details.expected_bytes` for an index that the upload has."},
 	{CodeSnapshotNotReady, http.StatusConflict, i18n.K("error.snapshot_not_ready"),
-		"The snapshot is not ready, and only a ready snapshot has files to export, to compare, or to restore the " +
-			"draft from (PRD FR-SYNC-01, FR-SYNC-02, FR-SNAP-05, §7.3): `GET " +
+		"The snapshot is not ready, and only a ready snapshot has files to export, to compare, to restore the draft " +
+			"from, or to play with a link (PRD FR-SYNC-01, FR-SYNC-02, FR-SNAP-05, FR-PLAY-07, §7.3): `GET " +
 			"/api/v1/projects/{project_id}/snapshots/{snapshot_id}/export` was asked for a snapshot, `POST " +
-			"/api/v1/projects/{project_id}/diff` for a diff of one, or a `draft.restore` command for one, that is " +
+			"/api/v1/projects/{project_id}/diff` for a diff of one, a `draft.restore` command for one, or `POST " +
+			"/api/v1/projects/{project_id}/playtest-links` for a link to one, that is " +
 			"`building`, whose build has not ended yet, or `failed`, which never has files. `details.status` is " +
 			"the snapshot's status: a client waits for a building snapshot's build, reading the snapshot until " +
 			"its status changes, and gives up on a failed one."},
+	{CodePlaytestFeedbackClosed, http.StatusConflict, i18n.K("error.playtest_feedback_closed"),
+		"The project takes no feedback of a playtest, as a comment is what it would be (PRD FR-PLAY-07): the project " +
+			"is archived, and so read-only, or has no board outside its trash that the comment could be on. The " +
+			"release still plays."},
 	{CodeSchemaUnsupported, http.StatusConflict, i18n.K("error.schema_unsupported"),
 		"The export was asked for a version of the published game format, its `schemaVersion`, that the server " +
 			"does not read, so it cannot render the files at it (PRD FR-SYNC-01 AC3, §6.4). `details.min` and " +
@@ -695,8 +713,8 @@ var codes = []codeSpec{
 		"The client made too many requests (PRD FR-API-04 AC3, NFR-SEC-06), or signing in with an email address " +
 			"failed too often in a row (FR-AUTH-05). The `Retry-After` header says how many seconds to wait. " +
 			"`details.reason` says which: `rate`, when the requests of a kind, its `details.bucket`, used up their " +
-			"limit for the client's IP address, its account, the API token that they are made with, or the email " +
-			"address that they name, until the " +
+			"limit for the client's IP address, its account, the API token or the playtest link that they are made " +
+			"with, or the email address that they name, until the " +
 			"`RateLimit-Reset` header's seconds have passed; or `locked`, when 10 sign-ins in a row with the email " +
 			"address failed, whether or not it belongs to an account, which locks it for a minute, and each further " +
 			"failure, once a lock ends, for twice as long as the lock before, up to 15 minutes. While the address " +
@@ -708,7 +726,10 @@ var codes = []codeSpec{
 			"`details.bucket` is `auth` for signing in and the other requests about credentials, among them " +
 			"making, listing, and revoking an API token, which the description of each operation that counts in it " +
 			"lists, and in which no request made with an API token counts, so that a token's requests cannot keep " +
-			"its owner from revoking it; `read` for every other request that reads; and `write` for every other " +
+			"its owner from revoking it; `playtest` for the two requests made with a playtest link, and " +
+			"`playtest_feedback` for the feedback left with one link, by all of its testers together (FR-PLAY-07); " +
+			"`export` for the exports, the imports, and the copies of projects whose descriptions say that they " +
+			"count in it; `read` for every other request that reads; and `write` for every other " +
 			"that changes something; `connect` for opening a WebSocket of `GET /api/v1/ws`, whose answer is then " +
 			"429 as for any other request, before it upgrades, and for a user who has 50 sockets open to the " +
 			"server already, with `details.reason` `connections`, until one of them closes. Every operation's " +

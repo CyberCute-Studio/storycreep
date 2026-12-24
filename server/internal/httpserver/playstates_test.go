@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -194,6 +195,110 @@ func TestPlayStates(t *testing.T) {
 	}
 	if got := list(); !slices.Equal(got, sorted(states...)) {
 		t.Errorf("after the undo, the play states listed are %v, want %v", got, sorted(states...))
+	}
+}
+
+// TestPlayStateStubs checks that a play state keeps the values that play mode
+// answered the calls of the project's host functions with, the author's stubs,
+// as it was saved with them (FR-EXPR-05 AC2), whether or not the project
+// declares the functions, which the server does not check a state for; that
+// one saved without them has none, {}; that a replacement of the state replaces
+// them too, and leaves none if it has none; and that its undo gives them
+// back.
+//
+// Verifies: FR-EXPR-05/AC2
+func TestPlayStateStubs(t *testing.T) {
+	t.Parallel()
+	s, _, owner, ws := inviteServer(t, "open", nil)
+	p := createProject(t, s.main, owner, ws, "Harbour")
+	id, bare := newPlayStateID(), newPlayStateID()
+	stubs := map[string]any{"has_item": true, "roll": -3, "chance": 0.25, "weather": "calm, then \"storm\""}
+	sendBatch(t, s.main, owner, p.ID,
+		wireCommand{Type: "project.add_function", Payload: map[string]any{"function": hasItem}},
+		wireCommand{Type: "play_state.create", Payload: map[string]any{"id": id, "name": "After act 1",
+			"state": emptyState(p.ID), "stubs": stubs}},
+		wireCommand{Type: "play_state.create", Payload: map[string]any{"id": bare, "name": "Before act 1",
+			"state": emptyState(p.ID)}})
+	want := func(what, id string, want map[string]any) {
+		t.Helper()
+		res := call(s.main, http.MethodGet, playStatePath(p.ID, id), nil, owner.header(false))
+		var body map[string]json.RawMessage
+		if res.status != http.StatusOK || json.Unmarshal(res.body, &body) != nil {
+			t.Fatalf("read the play state: %d %s", res.status, res.body)
+		}
+		data, err := json.Marshal(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := body["stubs"]; got == nil || !jsonEqual(t, got, data) {
+			t.Errorf("%s has the stubs %s, want %s", what, got, data)
+		}
+	}
+	want("the play state saved with stubs", id, stubs)
+	want("the play state saved without", bare, map[string]any{})
+
+	set := func(stubs map[string]any) commandResultBody {
+		t.Helper()
+		payload := map[string]any{"id": id, "state": emptyState(p.ID)}
+		if stubs != nil {
+			payload["stubs"] = stubs
+		}
+		return sendBatch(t, s.main, owner, p.ID, wireCommand{Type: "play_state.set_state", Payload: payload})
+	}
+	// The same state with other stubs is a change of the play state.
+	other := map[string]any{"has_item": false}
+	if res := set(other); len(res.Revisions) != 1 || res.Revisions[0].Rev != 2 {
+		t.Errorf("the replacement of the stubs alone changed %+v, want the play state, at 2", res.Revisions)
+	}
+	want("the play state whose stubs are replaced", id, other)
+	dropped := set(nil)
+	want("the play state replaced by one without stubs", id, map[string]any{})
+	sendBatch(t, s.main, owner, p.ID, undoCommands(dropped.Undo)...)
+	want("the play state once that is undone", id, other)
+}
+
+// TestPlayStateStubRefusals checks what the stubs of a play state are refused
+// for, each at its own location: a name that is no function's, a value that is
+// no boolean, number, or string, a number written with an exponent past what a
+// value may have; more stubs than a project may declare functions; and more
+// than MaxStubsBytes of them.
+//
+// Verifies: FR-EXPR-05/AC2
+func TestPlayStateStubRefusals(t *testing.T) {
+	t.Parallel()
+	s, _, owner, ws := inviteServer(t, "open", nil)
+	p := createProject(t, s.main, owner, ws, "Harbour")
+	many, big := map[string]any{}, map[string]any{}
+	for i := range playstate.MaxStubs + 1 {
+		many[fmt.Sprintf("f%d", i)] = true
+	}
+	for i := range 80 {
+		big[fmt.Sprintf("f%d", i)] = strings.Repeat("a", playstate.MaxStubsBytes/80)
+	}
+	for _, c := range []struct {
+		what, loc string
+		stubs     map[string]any
+	}{
+		{"a stub of no function's name", ".has item", map[string]any{"has item": true}},
+		{"a stub of a reserved word", ".board", map[string]any{"has_item": true, "board": true}},
+		{"a stub that is no value", ".has_item", map[string]any{"has_item": nil}},
+		{"a stub of a number past the exponent of a value", ".roll", map[string]any{"roll": json.Number("1e-1000")}},
+		{"more stubs than a project declares functions", "", many},
+		{"more bytes of stubs than a play state holds", "", big},
+	} {
+		for _, cmd := range []wireCommand{
+			{Type: "play_state.create", Payload: map[string]any{"id": newPlayStateID(), "name": "After act 1",
+				"state": emptyState(p.ID), "stubs": c.stubs}},
+			{Type: "play_state.set_state", Payload: map[string]any{"id": newPlayStateID(), "state": emptyState(p.ID),
+				"stubs": c.stubs}},
+		} {
+			res := call(s.main, http.MethodPost, commandsPath(p.ID), commandBatch(t, cmd), owner.header(true))
+			if code, locs, _ := problemsOf(t, res); res.status != http.StatusUnprocessableEntity ||
+				code != api.CodeValidationFailed || !slices.Contains(locs, "body.commands[0].payload.stubs"+c.loc) {
+				t.Errorf("%s with %s: %d %.600s, want 422 %s at its stubs%s", cmd.Type, c.what, res.status, res.body,
+					api.CodeValidationFailed, c.loc)
+			}
+		}
 	}
 }
 

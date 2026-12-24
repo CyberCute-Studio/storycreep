@@ -224,13 +224,13 @@ func test_a_release_of_newer_expressions_is_refused_before_any_write():
 	var newer := Archives.sealed(Archives.release(PROJECT, R140), HARBOUR, "\"function\": \"visited\"",
 		"\"function\": \"visited_since\"")
 	newer = Archives.sealed(newer, HARBOUR, "not visited(node(", "not visited_since(node(")
-	newer = Archives.with_manifest(newer, func(m: Dictionary): m.astVersion = 2)
+	newer = Archives.with_manifest(newer, func(m: Dictionary): m.astVersion = 99)
 	_export(instance, R140, 1, newer)
 	var before := _game()
 	var dock: Control = await _dock(instance)
 	await _review(dock, R140)
 	assert_eq(dock.releases().review_text(), "Update the Storycreep addon: release 1.4.0 uses expression features " +
-		"of version 2 of the expression language, and this addon supports version 1 at most. Nothing was written.")
+		"of version 99 of the expression language, and this addon supports version 2 at most. Nothing was written.")
 	assert_eq(_game(), before, "the game's files are as they were")
 	assert_eq(SnapshotCache.new(CACHE).entries(), [], "nothing is kept in the cache")
 	assert_false(dock.changes().apply_enabled())
@@ -247,7 +247,7 @@ func test_a_release_of_newer_expressions_is_refused_before_any_write():
 	for path in newer:
 		Disk.write_file(entry.path_join(path), Archives.with_manifest(newer, func(m: Dictionary):
 			m.snapshot.id = R130)[path])
-	assert_eq(cache.lookup(PROJECT, R130, 1), {"ok": false, "error": Archive.AST_UNSUPPORTED, "detail": "2"})
+	assert_eq(cache.lookup(PROJECT, R130, 1), {"ok": false, "error": Archive.AST_UNSUPPORTED, "detail": "99"})
 
 
 # A release whose manifest declares no astVersion, which every manifest

@@ -13,6 +13,7 @@ import type {
   PlayFlow,
   PlayLoaded,
 } from "./session";
+import { isFunctionKey } from "./stubs";
 import { type GroupNames, shownValue, valueGroups, valueLabel } from "./values";
 
 /** What the history names places by: where a node is, by its title and its board's name, or a board alone. */
@@ -185,15 +186,23 @@ export function reportLines(
   return linesOf(report).map((line) => {
     switch (line.kind) {
       case "dropped":
-        return t("play.saved.dropped", {
-          name: line.value.name ?? line.value.key,
-        });
+        return isFunctionKey(line.value.key)
+          ? t("play.saved.dropped_function", {
+              name: line.value.name ?? line.value.key,
+            })
+          : t("play.saved.dropped", {
+              name: line.value.name ?? line.value.key,
+            });
       case "dropped_visits":
         return t("play.saved.dropped_visits", { count: line.count });
       case "defaulted":
-        return t("play.saved.defaulted", { name: name(line.key) });
+        return isFunctionKey(line.key)
+          ? t("play.saved.defaulted_function", { name: name(line.key) })
+          : t("play.saved.defaulted", { name: name(line.key) });
       case "retyped":
-        return t("play.saved.retyped", { name: name(line.key) });
+        return isFunctionKey(line.key)
+          ? t("play.saved.retyped_function", { name: name(line.key) })
+          : t("play.saved.retyped", { name: name(line.key) });
     }
     // Where it started instead of at its cursor.
     const c = line.cursor;

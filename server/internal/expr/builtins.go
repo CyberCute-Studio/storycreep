@@ -185,10 +185,42 @@ func Builtins() []string {
 	return slices.Sorted(maps.Keys(builtins))
 }
 
+// IsBuiltin reports whether name is a built-in function's, or node, whose
+// call is a node reference rather than a function's (§5.8.4): a name that a
+// project declares no host function by (FR-EXPR-05).
+func IsBuiltin(name string) bool {
+	_, ok := builtins[name]
+	return ok || name == TypeNode
+}
+
+// olderThanHosts names the functions that were built-ins before a project
+// could declare a host function (hostVersion), so that no project ever
+// declared one of their names. No later built-in joins it, whose name a
+// project may have declared before the language had it, and a change of what
+// one of them does, which raises its version, takes none out of it.
+var olderThanHosts = map[string]bool{"min": true, "max": true, "abs": true, "floor": true, "ceil": true,
+	"round": true, "clamp": true, "to_int": true, "to_float": true, "to_string": true, "len": true, "contains": true,
+	"starts_with": true, "ends_with": true, "lower": true, "upper": true, "trim": true, "visited": true, "visits": true,
+	"signal": true}
+
+// MayBeDeclared reports whether a call of the name may be one of a host
+// function, now or once a project declares it (FR-EXPR-05): of any name but
+// node and those of olderThanHosts. A later built-in's name is one, as a
+// project that declared it before keeps its function (Project.Function).
+func MayBeDeclared(name string) bool {
+	return name != TypeNode && !olderThanHosts[name]
+}
+
 // ASTVersion is the ast_version of this package's language (FR-EXPR-04): the
 // highest of its constructs', the newest that Check accepts and that a
 // runtime must support to evaluate every AST that it accepts.
-const ASTVersion = 1
+const ASTVersion = 2
+
+// hostVersion is the ast_version that introduced the call of a host function
+// (FR-EXPR-05), a function that the project declares (Function): a runtime
+// of an older one takes each call that is not of a built-in for an unknown
+// construct.
+const hostVersion = 2
 
 // The ast_version that introduced each node kind and operator, or last
 // changed what it does (FR-EXPR-04).
@@ -210,14 +242,18 @@ var (
 // VersionOf returns the ast_version of the ASTs, as a snapshot's manifest
 // declares it of its expressions' ASTs, and as an expression stores it of its
 // own (FR-EXPR-04, PRD §6.4): the highest of the node kinds, the operators,
-// and the built-ins that they use, or 1, the first, for none, so that a
-// project that uses no construct of a newer version stays loadable by an
-// older runtime. It reads ASTs that Check accepted, of constructs that this
+// the built-ins, and the calls of host functions that they use, or 1, the
+// first, for none, so that a project that uses no construct of a newer
+// version stays loadable by an older runtime. declares reports whether the
+// project declares a host function of a name, whose call is one of it though
+// a later version of the language has a built-in of the name
+// (Project.Function); a call of what neither has counts as one of a host
+// function. It reads ASTs that Check accepted, of constructs that this
 // package knows; a node that is none of an AST's at its place, as a nil one
 // or one of a type of another package, counts for nothing, nor do its
 // children, and a node that it reaches twice once, so that it never reads
 // without end.
-func VersionOf(asts ...Node) int {
+func VersionOf(declares func(name string) bool, asts ...Node) int {
 	type visit struct {
 		n  Node
 		at place
@@ -237,15 +273,16 @@ func VersionOf(asts ...Node) int {
 			continue
 		}
 		seen[top.n] = true
-		v = max(v, versionOf(top.n))
+		v = max(v, versionOf(declares, top.n))
 		eachChild(top.n, func(c Node, at place) { stack = append(stack, visit{c, at}) })
 	}
 	return v
 }
 
 // versionOf returns the ast_version of n's own construct, a node that is not
-// nil: of its kind, and of its operator or its function, if it has one.
-func versionOf(n Node) int {
+// nil: of its kind, and of its operator or its function, if it has one, a
+// host function's where declares has its name (VersionOf).
+func versionOf(declares func(name string) bool, n Node) int {
 	v := kindVersions[n.Kind()]
 	switch n := n.(type) {
 	case *Unary:
@@ -255,7 +292,10 @@ func versionOf(n Node) int {
 	case *Assign:
 		v = max(v, assignVersions[n.Op])
 	case *Call:
-		v = max(v, builtins[n.Function].version)
+		if b, ok := builtins[n.Function]; ok && !declares(n.Function) {
+			return max(v, b.version)
+		}
+		v = max(v, hostVersion)
 	}
 	return v
 }

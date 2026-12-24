@@ -82,7 +82,7 @@ func TestPlayStateIsolation(t *testing.T) {
 			ws, p, _ := params(target)
 			id := ids.New()
 			err := queries.New(tx).InsertPlayState(ctx, queries.InsertPlayStateParams{ID: uuid(id), WorkspaceID: ws,
-				ProjectID: p, Name: "Added", State: []byte(`{}`), Names: []byte(`{}`)})
+				ProjectID: p, Name: "Added", State: []byte(`{}`), Names: []byte(`{}`), Stubs: []byte(`{}`)})
 			return []ids.UUID{id}, err
 		}},
 		{Name: "the revisions of play states", Run: func(ctx context.Context, tx pgx.Tx,
@@ -107,7 +107,7 @@ func TestPlayStateIsolation(t *testing.T) {
 			target *isolationtest.Workspace) ([]ids.UUID, error) {
 			ws, p, id := params(target)
 			_, err := queries.New(tx).UpdatePlayState(ctx, queries.UpdatePlayStateParams{State: []byte(`{"x":1}`),
-				Names: []byte(`{}`), WorkspaceID: ws, ProjectID: p, ID: id})
+				Names: []byte(`{}`), Stubs: []byte(`{}`), WorkspaceID: ws, ProjectID: p, ID: id})
 			return one(id, err)
 		}},
 		{Name: "delete a play state to the trash", Run: func(ctx context.Context, tx pgx.Tx,

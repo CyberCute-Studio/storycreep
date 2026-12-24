@@ -1,4 +1,4 @@
-// Whether the page is the demo sandbox (PRD FR-PUB-03, plan note N149): the
+// Whether the page is the demo sandbox (PRD FR-PUB-03, plan note N154): the
 // editor on the sample project, at /demo, which no server knows of. The demo
 // is the app as it is without a connection (FR-OFF-02, FR-OFF-03), on a
 // store of its own, so what a page does offline is what the demo does; and

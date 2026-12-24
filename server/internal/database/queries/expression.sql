@@ -219,6 +219,11 @@ SELECT id, component_type_id, key, type, is_runtime, enum_options FROM live_attr
 WHERE workspace_id = @workspace_id AND project_id = @project_id
 ORDER BY component_type_id, "order", id;
 
+-- name: ExpressionSettings :one
+-- ExpressionSettings returns the project's settings, which declare the host
+-- functions that its expressions call (package project, ExprFunctionsOf).
+SELECT settings FROM project WHERE workspace_id = @workspace_id AND id = @id;
+
 -- name: TrashedBoardVariables :many
 -- TrashedBoardVariables returns the variables of the project's boards
 -- board_ids, which are in its trash, that are there with their boards alone,

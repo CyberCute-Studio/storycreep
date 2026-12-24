@@ -10,7 +10,7 @@ The Go package `server/internal/semantics` runs every case of an operation again
 | [`strings.json`](strings.json) | `len`, comparison, concatenation and its bound, `contains`, `starts_with`, and `ends_with`, all of code points, and `upper`, `lower`, and `trim` by the tables of [`../unicode/`](../unicode/). |
 | [`formatting.json`](formatting.json) | `to_string`, and how a text value reference shows a value, with and without a format specifier (FR-TEXT-02). |
 | [`syntax.json`](syntax.json) | The parser: a condition's or a script's source, and the AST or the error that it gives, of each token, operator, and form of the grammar, and of each error (§5.8.1, §5.8.2, §5.8.8). Its format is [its own](#a-case-of-the-parser). |
-| [`compile.json`](compile.json) | The checker: a source on a board of a project, and the AST that it compiles to, its names resolved, or the error that it gives, of each form of a name, each operator's and built-in's types, each rule of purity, each limit of the sandbox, and each error (§5.8.3–§5.8.6). Its format is [its own](#a-case-of-the-checker). |
+| [`compile.json`](compile.json) | The checker: a source on a board of a project, and the AST that it compiles to, its names resolved, or the error that it gives, of each form of a name, each operator's, built-in's, and host function's types, each rule of purity, each limit of the sandbox, and each error (§5.8.3–§5.8.6). Its format is [its own](#a-case-of-the-checker). |
 
 ## A case
 
@@ -175,6 +175,7 @@ A runner compares a case's `ast` with its checker's as it compares the parser's 
 | `variables` | Each an `id`, a `key`, a `type`, `bool`, `int`, `float`, or `string`, and a `board`, the ID of the board whose variable it is, or absent for a global variable. |
 | `components` | Each an `id`, a `key`, and `attributes`, each an `id`, its attribute definition's, a `key`, a `type`, `bool`, `int`, `float`, `string`, `text`, or `enum`, `runtime`, `true` for an attribute that is part of the game's state, or absent, and an `enum`'s `options`. The components of one type list its definitions alike, each of the same `id`, `key`, `type`, `runtime`, and `options`, as `elara` and `mira` do, so that an `id` is listed by several components, though once by each. |
 | `nodes` | Each an `id`, and `jumper`, `true` for a jumper, or absent. |
+| `functions` | The host functions that the project declares (PRD FR-EXPR-05), each a `name`, by which a call names it, its `parameters`, in order, each a `name` and a `type`, the type that it `returns`, each type `bool`, `int`, `float`, or `string`, and `pure`, whether it is. |
 
 ### Names
 
@@ -202,7 +203,7 @@ An `unknown_identifier`, an `unknown_attribute`, and an `unknown_function` sugge
 | `<component>.<attribute>`, of an unknown component | The keys of the components that no variable of the board or global one shadows. | `<key>.<attribute>` |
 | `cmp.<component>.<attribute>`, of an unknown component | Every component's key. | `cmp.<key>.<attribute>` |
 | An unknown attribute | The keys of its component's `runtime` attributes. | `<component>.<key>`, or `cmp.<component>.<key>` |
-| An unknown function | The built-ins that the call's place can call: `signal` as a script's statement, and the others anywhere else. | `<name>` |
+| An unknown function | The functions that the call's place can call: as a script's statement, `signal` and the host functions that are not pure; where a script reads a value, the other built-ins and every host function; and in a condition, the other built-ins and the host functions that are pure. | `<name>` |
 
 A `variable_not_component` suggests `cmp.<component>.<attribute>` when that names a `runtime` attribute, and nothing otherwise. No other error suggests anything.
 
@@ -245,6 +246,8 @@ The built-ins (PRD §5.8.4) take and give:
 
 `signal` has an effect, and is called only as a script's statement: in a condition it is `condition_must_be_pure` (PRD FR-EXPR-04 AC3), and anywhere else in a script `signal_not_statement`. Every other built-in is pure, and a call of one as a statement, which would do nothing, is `invalid_statement`.
 
+The project's host functions (PRD FR-EXPR-05, §5.8.4) take a value of each of their parameters' types, in order, or an `int` for a `float`, and give a value of the type that they return. One that is `pure` is called where a value is read, in a condition or a script, and as a statement it is `invalid_statement`; one that is not is called in a script alone, where a value is read or as a statement, and in a condition it is `condition_must_be_pure`. A host function of a built-in's name, which only a built-in of a later version of the language than the project's declaration may have, is the one that a call names.
+
 A `type_mismatch` names its operand's `type`, and the types that its place takes, `expected`, in the order `bool`, `int`, `float`, `string`, `node` (PRD FR-EXPR-02 AC4).
 
 ### The first compile error
@@ -252,7 +255,7 @@ A `type_mismatch` names its operand's `type`, and the types that its place takes
 The checker reads an AST that the parser returns in two passes, and stops at the first error that it meets, so that every checker gives a source the same one:
 
 - The first pass reads the AST against the limits of the sandbox (PRD §5.8.6), before any name is resolved, each node before its children, and the children in order: a script's statements, a call's arguments, a unary operator's operand, a binary operator's left operand and then its right, and an assignment's target and then its value. The AST's root is 1 deep, and each child one deeper than its parent. At each node, in this order: the 513th node is `ast_too_large`, which no source gives, since the parser gives it first; a node 65 deep is `ast_too_deep`, as the innermost operands of a chain of 64 operators are, the first of them reported, in a condition that compares a chain of 63 `+`, the comparison 1 deep and the innermost `+` 64, though no parenthesis nests too deep; a script's 65th statement is `too_many_statements`, before any of its statements is read; a call's 9th argument is `too_many_arguments`, before its function is resolved or its arguments read; and, in a script, the 9th call of `signal`, wherever it is, is `too_many_signals`. A condition's calls of `signal` count for nothing, since each is `condition_must_be_pure`.
-- The second pass resolves names and checks types and purity, from left to right: each operand is read whole, and then checked against its place, before the next is read. So `true + trsut` is `type_mismatch` at `true`, and `trsut + true` `unknown_identifier` at `trsut`, an assignment's target comes before its value, and a statement before the next. A call's function is resolved first, `unknown_function` over its name, then its place is checked, `signal` in a condition, `signal` anywhere but as a statement, or a pure built-in as a statement, then its number of arguments, `wrong_argument_count` over the call, and then each argument in order. A signal's name is not read as an operand, but checked to be a string literal of a character or more, or `invalid_signal_name` over it, so that `signal(trsut)` is `invalid_signal_name`. A condition's expression, read whole, is a `bool`, or `type_mismatch` over all of it, without the parentheses around it. An assignment to an `enum` attribute reads its value whole before it checks it.
+- The second pass resolves names and checks types and purity, from left to right: each operand is read whole, and then checked against its place, before the next is read. So `true + trsut` is `type_mismatch` at `true`, and `trsut + true` `unknown_identifier` at `trsut`, an assignment's target comes before its value, and a statement before the next. A call's function is resolved first, `unknown_function` over its name, then its place is checked, `signal` or a host function that is not pure in a condition, `signal` anywhere but as a statement, or a pure function as a statement, then its number of arguments, `wrong_argument_count` over the call, and then each argument in order. A signal's name is not read as an operand, but checked to be a string literal of a character or more, or `invalid_signal_name` over it, so that `signal(trsut)` is `invalid_signal_name`. A condition's expression, read whole, is a `bool`, or `type_mismatch` over all of it, without the parentheses around it. An assignment to an `enum` attribute reads its value whole before it checks it.
 
 ### Compile errors
 
@@ -271,11 +274,11 @@ The checker reads an AST that the parser returns in two passes, and stops at the
 | `attribute_not_runtime` | An attribute that is not `runtime`, read or assigned (PRD FR-COMP-03 AC2). | The name. |
 | `unknown_node` | A node reference to a node that the project does not have, or has in the trash. | The `node("…")`. |
 | `node_ref_jumper` | A node reference to a jumper, whose visits are always none (PRD §5.8.5). | The `node("…")`. |
-| `unknown_function` | A call of a function that is not a built-in (PRD FR-EXPR-04 AC2). | The function's name. |
-| `condition_must_be_pure` | A call of `signal` in a condition (PRD FR-EXPR-04 AC3), as the parser gives an assignment's operator there. | The call. |
+| `unknown_function` | A call of a function that is neither a built-in nor a host function of the project (PRD FR-EXPR-04 AC2). | The function's name. |
+| `condition_must_be_pure` | A call of `signal`, or of a host function that is not pure, in a condition (PRD FR-EXPR-04 AC3), as the parser gives an assignment's operator there. | The call. |
 | `signal_not_statement` | A call of `signal` in a script anywhere but as a statement, where a value is read, which it has none of. | The call. |
-| `invalid_statement` | A statement that is a call of a pure built-in, which does nothing, as the parser gives a statement that is neither an assignment nor a call. | The call. |
-| `wrong_argument_count` | A call of a built-in of more or fewer arguments than it takes. | The call. |
+| `invalid_statement` | A statement that is a call of a pure function, a built-in or a host function, which does nothing, as the parser gives a statement that is neither an assignment nor a call. | The call. |
+| `wrong_argument_count` | A call of a function of more or fewer arguments than it takes. | The call. |
 | `invalid_signal_name` | A signal's name that is not a string literal, or is the empty one. | The name's argument. |
 | `type_mismatch` | An operand of a type that its place does not take (above), with its `type` and the `expected` types (PRD FR-EXPR-02 AC4). | The operand, without the parentheses around it. |
 | `invalid_enum_value` | An assignment to an `enum` attribute other than `=` of a string literal of one of its options. | The assignment's value. |

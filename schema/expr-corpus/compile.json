@@ -220,6 +220,66 @@
         "id": "nd_01HQ8ZN03K7MWVND2CQJ4RT9XB",
         "jumper": true
       }
+    ],
+    "functions": [
+      {
+        "name": "has_item",
+        "parameters": [
+          {
+            "name": "item",
+            "type": "string"
+          }
+        ],
+        "returns": "bool",
+        "pure": true
+      },
+      {
+        "name": "faction_standing",
+        "parameters": [
+          {
+            "name": "faction",
+            "type": "string"
+          },
+          {
+            "name": "factor",
+            "type": "float"
+          }
+        ],
+        "returns": "float",
+        "pure": true
+      },
+      {
+        "name": "player_level",
+        "parameters": [],
+        "returns": "int",
+        "pure": true
+      },
+      {
+        "name": "open_chest",
+        "parameters": [
+          {
+            "name": "chest",
+            "type": "string"
+          }
+        ],
+        "returns": "int",
+        "pure": false
+      },
+      {
+        "name": "play_sound",
+        "parameters": [
+          {
+            "name": "sound",
+            "type": "string"
+          },
+          {
+            "name": "loud",
+            "type": "bool"
+          }
+        ],
+        "returns": "bool",
+        "pure": false
+      }
     ]
   },
   "cases": [
@@ -6081,6 +6141,417 @@
         "code": "unexpected_end",
         "start": 11,
         "end": 11
+      }
+    },
+    {
+      "note": "PRD FR-EXPR-05: a condition calls a pure host function by its name",
+      "context": "condition",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "has_item(\"lantern\")",
+      "ast": {
+        "args": [
+          {
+            "kind": "lit",
+            "type": "string",
+            "value": "lantern"
+          }
+        ],
+        "function": "has_item",
+        "kind": "call"
+      }
+    },
+    {
+      "note": "a host function gives a value of its declared type, and an int is widened for a float parameter",
+      "context": "condition",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "faction_standing(player_name, 2) >= 1",
+      "ast": {
+        "kind": "binary",
+        "left": {
+          "args": [
+            {
+              "kind": "var",
+              "name": "player_name",
+              "ref": "var_01HQ8ZV05K7MWVND2CQJ4RT9XB"
+            },
+            {
+              "kind": "lit",
+              "type": "int",
+              "value": 2
+            }
+          ],
+          "function": "faction_standing",
+          "kind": "call"
+        },
+        "op": "gte",
+        "right": {
+          "kind": "lit",
+          "type": "int",
+          "value": 1
+        }
+      }
+    },
+    {
+      "note": "a host function without parameters",
+      "context": "condition",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "player_level() > 3",
+      "ast": {
+        "kind": "binary",
+        "left": {
+          "args": [],
+          "function": "player_level",
+          "kind": "call"
+        },
+        "op": "gt",
+        "right": {
+          "kind": "lit",
+          "type": "int",
+          "value": 3
+        }
+      }
+    },
+    {
+      "note": "a script reads a host function with an effect as a value",
+      "context": "script",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "gold += open_chest(\"cellar\")",
+      "ast": {
+        "kind": "script",
+        "statements": [
+          {
+            "kind": "assign",
+            "op": "+=",
+            "target": {
+              "kind": "var",
+              "name": "gold",
+              "ref": "var_01HQ8ZV03K7MWVND2CQJ4RT9XB"
+            },
+            "value": {
+              "args": [
+                {
+                  "kind": "lit",
+                  "type": "string",
+                  "value": "cellar"
+                }
+              ],
+              "function": "open_chest",
+              "kind": "call"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "note": "a script calls a host function with an effect as a statement, which drops its value",
+      "context": "script",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "play_sound(\"chest\", true)",
+      "ast": {
+        "kind": "script",
+        "statements": [
+          {
+            "args": [
+              {
+                "kind": "lit",
+                "type": "string",
+                "value": "chest"
+              },
+              {
+                "kind": "lit",
+                "type": "bool",
+                "value": true
+              }
+            ],
+            "function": "play_sound",
+            "kind": "call"
+          }
+        ]
+      }
+    },
+    {
+      "note": "a host function's argument may call another",
+      "context": "script",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "play_sound(to_string(open_chest(\"cellar\")), has_item(\"bell\"))",
+      "ast": {
+        "kind": "script",
+        "statements": [
+          {
+            "args": [
+              {
+                "args": [
+                  {
+                    "args": [
+                      {
+                        "kind": "lit",
+                        "type": "string",
+                        "value": "cellar"
+                      }
+                    ],
+                    "function": "open_chest",
+                    "kind": "call"
+                  }
+                ],
+                "function": "to_string",
+                "kind": "call"
+              },
+              {
+                "args": [
+                  {
+                    "kind": "lit",
+                    "type": "string",
+                    "value": "bell"
+                  }
+                ],
+                "function": "has_item",
+                "kind": "call"
+              }
+            ],
+            "function": "play_sound",
+            "kind": "call"
+          }
+        ]
+      }
+    },
+    {
+      "note": "a signal's value may be a host function's",
+      "context": "script",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "signal(\"level\", player_level())",
+      "ast": {
+        "kind": "script",
+        "statements": [
+          {
+            "args": [
+              {
+                "kind": "lit",
+                "type": "string",
+                "value": "level"
+              },
+              {
+                "args": [],
+                "function": "player_level",
+                "kind": "call"
+              }
+            ],
+            "function": "signal",
+            "kind": "call"
+          }
+        ]
+      }
+    },
+    {
+      "note": "PRD FR-EXPR-05: a host function with an effect in a condition is condition_must_be_pure, over the call",
+      "context": "condition",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "met_elara and open_chest(\"cellar\") > 0",
+      "error": {
+        "code": "condition_must_be_pure",
+        "start": 14,
+        "end": 34
+      }
+    },
+    {
+      "note": "a host function with an effect in a condition is condition_must_be_pure before its arguments are counted",
+      "context": "condition",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "open_chest() > 0",
+      "error": {
+        "code": "condition_must_be_pure",
+        "start": 0,
+        "end": 12
+      }
+    },
+    {
+      "note": "a call of a pure host function alone is invalid_statement, as it does nothing",
+      "context": "script",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "has_item(\"lantern\")",
+      "error": {
+        "code": "invalid_statement",
+        "start": 0,
+        "end": 19
+      }
+    },
+    {
+      "note": "a host function of too few arguments is wrong_argument_count, before the arguments' errors",
+      "context": "condition",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "faction_standing(trsut) > 0",
+      "error": {
+        "code": "wrong_argument_count",
+        "start": 0,
+        "end": 23
+      }
+    },
+    {
+      "note": "a host function of too many arguments is wrong_argument_count",
+      "context": "condition",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "player_level(1) > 0",
+      "error": {
+        "code": "wrong_argument_count",
+        "start": 0,
+        "end": 15
+      }
+    },
+    {
+      "note": "a host function's statement of too few arguments is wrong_argument_count",
+      "context": "script",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "play_sound(\"chest\")",
+      "error": {
+        "code": "wrong_argument_count",
+        "start": 0,
+        "end": 19
+      }
+    },
+    {
+      "note": "PRD FR-EXPR-05: a host function's argument is of its parameter's type",
+      "context": "condition",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "has_item(gold)",
+      "error": {
+        "code": "type_mismatch",
+        "start": 9,
+        "end": 13,
+        "type": "int",
+        "expected": ["string"]
+      }
+    },
+    {
+      "note": "a float parameter takes an int or a float",
+      "context": "condition",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "faction_standing(\"guild\", \"2\") > 0",
+      "error": {
+        "code": "type_mismatch",
+        "start": 26,
+        "end": 29,
+        "type": "string",
+        "expected": ["int", "float"]
+      }
+    },
+    {
+      "note": "a host function takes no node reference",
+      "context": "condition",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "has_item(node(\"nd_01HQ8ZN01K7MWVND2CQJ4RT9XB\"))",
+      "error": {
+        "code": "type_mismatch",
+        "start": 9,
+        "end": 46,
+        "type": "node",
+        "expected": ["string"]
+      }
+    },
+    {
+      "note": "a host function's value is of its declared type where it is read",
+      "context": "condition",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "has_item(\"lantern\") == 1",
+      "error": {
+        "code": "type_mismatch",
+        "start": 23,
+        "end": 24,
+        "type": "int",
+        "expected": ["bool"]
+      }
+    },
+    {
+      "note": "a condition's host function gives a bool, or is type_mismatch",
+      "context": "condition",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "player_level()",
+      "error": {
+        "code": "type_mismatch",
+        "start": 0,
+        "end": 14,
+        "type": "int",
+        "expected": ["bool"]
+      }
+    },
+    {
+      "note": "a float of a host function is not assigned to an int",
+      "context": "script",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "gold = faction_standing(\"guild\", 1.5)",
+      "error": {
+        "code": "type_mismatch",
+        "start": 7,
+        "end": 37,
+        "type": "float",
+        "expected": ["int"]
+      }
+    },
+    {
+      "note": "an unknown function is near the project's pure host functions in a condition",
+      "context": "condition",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "has_itm(\"lantern\")",
+      "error": {
+        "code": "unknown_function",
+        "start": 0,
+        "end": 7,
+        "suggestions": ["has_item"]
+      }
+    },
+    {
+      "note": "in a condition, unknown_function is near no host function with an effect",
+      "context": "condition",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "open_chst(\"cellar\") > 0",
+      "error": {
+        "code": "unknown_function",
+        "start": 0,
+        "end": 9
+      }
+    },
+    {
+      "note": "where a script reads a value, an unknown function is near a host function with an effect",
+      "context": "script",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "gold = open_chst(\"cellar\")",
+      "error": {
+        "code": "unknown_function",
+        "start": 7,
+        "end": 16,
+        "suggestions": ["open_chest"]
+      }
+    },
+    {
+      "note": "a statement's unknown function is near a host function with an effect",
+      "context": "script",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "play_sond(\"chest\", true)",
+      "error": {
+        "code": "unknown_function",
+        "start": 0,
+        "end": 9,
+        "suggestions": ["play_sound"]
+      }
+    },
+    {
+      "note": "a statement's unknown function is near no pure host function",
+      "context": "script",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "has_itm(\"lantern\")",
+      "error": {
+        "code": "unknown_function",
+        "start": 0,
+        "end": 7
+      }
+    },
+    {
+      "note": "a host function's name without a call is a name of a variable, which it is not",
+      "context": "condition",
+      "board": "bd_01HQ8ZA01K7MWVND2CQJ4RT9XB",
+      "source": "has_item",
+      "error": {
+        "code": "unknown_identifier",
+        "start": 0,
+        "end": 8
       }
     }
   ]

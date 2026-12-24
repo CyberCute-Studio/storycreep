@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto";
 import {
+  type AccountBody,
   type Attribute,
   type Board,
   type ComponentType,
@@ -29,7 +30,7 @@ import {
 import type { Engine, Frame } from "../canvas/engine";
 import type { ComponentEntry } from "../document/doc";
 import { focusIsNowhere } from "../shell/focus";
-import { renderApp, testSession } from "../test/app";
+import { renderApp, testAccount, testSession } from "../test/app";
 import { testConnection, testNode } from "../test/canvas";
 import "../test/editor";
 import { fakeApi, refused, startPage, testProject } from "../test/fake";
@@ -890,11 +891,13 @@ describe("play mode", () => {
 // history, in play's panel (PRD FR-PLAY-02, FR-PLAY-03, FR-PLAY-04, plan
 // note N79).
 describe("play mode's state", () => {
-  // startPlay plays the harbour from its entry node by P, and returns the
-  // panel once it shows the entry node.
-  async function startPlay() {
+  // startPlay plays the harbour from its entry node by P, in the account's
+  // shortcuts, none unless it says others, and returns the panel once it
+  // shows the entry node.
+  async function startPlay(shortcuts: AccountBody["shortcuts"] = {}) {
     renderApp(`/projects/${project.id}/boards/${harbour.id}`, {
       session: testSession,
+      account: { ...testAccount, shortcuts },
     });
     const canvas = await openBoard(harbour);
     canvas.focus();
@@ -946,6 +949,54 @@ describe("play mode's state", () => {
     expect(within(panel).getByText("No choice here is hidden.")).toBeDefined();
     expect((field as HTMLInputElement).value).toBe("7");
     expect(document.activeElement).toBe(field);
+  });
+
+  // The field of a value that an ending's on-exit changed shows what it left,
+  // which the ending's text does not (plan note N152): typed over with that
+  // very value, the field does not change, so that React reports no typing.
+  // Verifies: FR-PLAY-02/AC1
+  it("sets by Enter the value that a field shows, typed over with the same, which an ending's text then shows", async () => {
+    const user = userEvent.setup();
+    playProject(undefined, undefined, (operation, input) => {
+      const board = (input as { path?: Record<string, string> } | undefined)
+        ?.path?.board_id;
+      return operation === "listBoardNodes" && board === harbour.id
+        ? {
+            items: nodes
+              .filter((n) => n.board_id === board)
+              .map((n) =>
+                n.id === id("nd", "A") ? { ...n, is_ending: true } : n,
+              ),
+            next_cursor: null,
+          }
+        : undefined;
+    });
+    const panel = await startPlay();
+    const field = within(panel).getByRole("textbox", { name: "elara.trust" });
+    expect((field as HTMLInputElement).value).toBe("2");
+    await user.tripleClick(field);
+    await user.keyboard("2{Enter}");
+    expect(within(panel).getByText("Trust 2.")).toBeDefined();
+    expect((field as HTMLInputElement).value).toBe("2");
+    const history = within(panel).getByRole("region", { name: "History" });
+    expect(within(history).getAllByText(/elara\.trust/)).toHaveLength(1);
+    // Of a value that the text shows already, it sets nothing more.
+    await user.keyboard("{Enter}");
+    expect(within(history).getAllByText(/elara\.trust/)).toHaveLength(1);
+  });
+
+  // The account may give a command of the page Enter with Ctrl and Shift.
+  it("leaves an Enter of a shortcut to the page in a number's field that holds nothing unset", async () => {
+    const user = userEvent.setup();
+    playProject();
+    const panel = await startPlay({
+      "play.step_back": [{ mod: true, shift: "held", key: "Enter" }],
+    });
+    await user.click(within(panel).getByRole("button", { name: "Wait here" }));
+    expect(within(panel).getByText("You wait.")).toBeDefined();
+    within(panel).getByRole("textbox", { name: "gold" }).focus();
+    await user.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+    expect(within(panel).getByText("Trust 1.")).toBeDefined();
   });
 
   // Verifies: FR-PLAY-02/AC3
@@ -1497,6 +1548,7 @@ function savedStates(initial: PlayStateBody[] = []) {
                 updated_at: at,
                 state: c.payload.state,
                 names: c.payload.names,
+                stubs: c.payload.stubs,
               });
               break;
             case "play_state.rename":
@@ -1592,6 +1644,7 @@ describe("saved play states", () => {
                 [elaraComponent.id]: { [trust.id]: "elara.trust" },
               },
             },
+            stubs: {},
           },
         },
       ],
@@ -1642,6 +1695,107 @@ describe("saved play states", () => {
   // why, while the field holds it, and the rest of the refusal, of the state,
   // beside it; and a rename's refusal is said under the rename's field, not
   // the save's.
+  // The project's host functions answer with what the inspector sets, which
+  // the state keeps with it, and brings back as it loads.
+  // Verifies: FR-EXPR-05/AC2
+  it("saves what the author set each game function to answer with, and sets it again as the state loads", async () => {
+    const user = userEvent.setup();
+    const saved = savedStates();
+    const calls = playProject(undefined, undefined, (operation, input) => {
+      switch (operation) {
+        case "getProject":
+          return {
+            ...project,
+            functions: [
+              { name: "has_boat", parameters: [], returns: "bool", pure: true },
+              { name: "tide", parameters: [], returns: "int", pure: true },
+            ],
+          };
+        case "listBoardConnections": {
+          const board = (input as { path: { board_id: string } }).path.board_id;
+          return board === harbour.id
+            ? {
+                items: connections
+                  .filter((c) => c.board_id === board)
+                  .map((c) =>
+                    c.id === id("cn", "3")
+                      ? {
+                          ...c,
+                          condition: expression("has_boat() and tide() > 1"),
+                        }
+                      : c,
+                  ),
+                next_cursor: null,
+              }
+            : undefined;
+        }
+      }
+      return saved.answer(operation, input);
+    });
+    renderApp(`/projects/${project.id}/boards/${harbour.id}`, {
+      session: testSession,
+    });
+    const canvas = await openBoard(harbour);
+    canvas.focus();
+    fireEvent.keyDown(canvas, { key: "p", code: "KeyP" });
+    const panel = await screen.findByRole("region", { name: "Play" });
+    await within(panel).findByText("Trust 1.");
+    const functions = within(panel).getByRole("region", {
+      name: "Game functions",
+    });
+    expect(functions.textContent).toContain(
+      "Every call of a function returns the value that you set here.",
+    );
+    const boat = within(functions).getByRole("checkbox", {
+      name: "has_boat()",
+    }) as HTMLInputElement;
+    const tide = within(functions).getByRole("textbox", {
+      name: "tide()",
+    }) as HTMLInputElement;
+    expect(boat.checked).toBe(false);
+    expect(tide.value).toBe("0");
+    expect(within(panel).queryByText("Pay the toll")).toBeNull();
+    // The author view reads a stub as the condition did.
+    await user.click(
+      within(panel).getByRole("checkbox", { name: "Show hidden choices" }),
+    );
+    expect(within(panel).getByText("has_boat() is false")).toBeDefined();
+    await user.click(boat);
+    await user.clear(tide);
+    await user.type(tide, "2{Enter}");
+    await within(panel).findByRole("button", { name: "Pay the toll" });
+    await user.type(
+      within(panel).getByRole("textbox", { name: "Name of the state to save" }),
+      "High tide",
+    );
+    await user.click(within(panel).getByRole("button", { name: "Save state" }));
+    await within(panel).findByText("Saved “High tide”.");
+    expect(sentBatches(calls)[0][0]).toMatchObject({
+      type: "play_state.create",
+      payload: { name: "High tide", stubs: { has_boat: true, tide: 2 } },
+    });
+    await user.click(boat);
+    await waitFor(() =>
+      expect(
+        within(panel).queryByRole("button", { name: "Pay the toll" }),
+      ).toBeNull(),
+    );
+    await user.click(
+      within(panel).getByRole("button", { name: "Load “High tide”" }),
+    );
+    await within(panel).findByText("Loaded “High tide” as it was saved.");
+    expect(
+      within(panel).getByRole("button", { name: "Pay the toll" }),
+    ).toBeDefined();
+    expect(
+      (
+        within(panel).getByRole("checkbox", {
+          name: "has_boat()",
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
+  });
+
   it("keeps the name of a refused save, and says a refusal under the field of its own form", async () => {
     const user = userEvent.setup();
     const saved = savedStates();
@@ -1748,6 +1902,7 @@ describe("saved play states", () => {
           visits: { [id("nd", "A")]: 1 },
         },
         names: {},
+        stubs: {},
       },
     ]);
     // Each read of the state is answered once release is called.
@@ -1840,6 +1995,7 @@ describe("saved play states", () => {
           visits: { [id("nd", "A")]: 1 },
         },
         names: { variables: { [gold.id]: "gold", [gone]: "rumours" } },
+        stubs: {},
       },
     ]);
     playProject(undefined, undefined, (operation, input) =>
@@ -1987,6 +2143,7 @@ describe("saved play states", () => {
           visits: {},
         },
         names: {},
+        stubs: {},
       },
     ]);
     // The first rename is answered once refuse is called, with the
@@ -2104,6 +2261,7 @@ describe("saved play states", () => {
           visits: { [id("nd", "A")]: 1, [id("nd", "E")]: 1 },
         },
         names: {},
+        stubs: {},
       },
     ]);
     playProject(undefined, undefined, saved.answer);
@@ -2156,6 +2314,7 @@ describe("saved play states", () => {
         visits: {},
       },
       names: {},
+      stubs: {},
     });
     const saved = savedStates([
       state("1", "Romance path"),
@@ -2230,6 +2389,7 @@ describe("saved play states", () => {
           visits: {},
         },
         names: {},
+        stubs: {},
       },
     ]);
     playProject(undefined, undefined, saved.answer);
@@ -2290,6 +2450,7 @@ describe("saved play states", () => {
         visits: {},
       },
       names: {},
+      stubs: {},
     });
     const saved = savedStates([state("1", "After act 1")]);
     let failing = false;
@@ -2377,6 +2538,7 @@ describe("saved play states", () => {
           visits: {},
         },
         names: {},
+        stubs: {},
       },
     ]);
     // Every try gets no answer while unanswered is set: the queue tries
@@ -2464,6 +2626,7 @@ describe("saved play states", () => {
           visits: {},
         },
         names: {},
+        stubs: {},
       },
     ]);
     playProject(undefined, undefined, saved.answer);
@@ -2522,6 +2685,7 @@ describe("saved play states", () => {
           visits: {},
         },
         names: {},
+        stubs: {},
       },
     ]);
     playProject(undefined, undefined, saved.answer);
@@ -2605,6 +2769,7 @@ describe("saved play states", () => {
           visits: {},
         },
         names: {},
+        stubs: {},
       },
     ]);
     playProject(undefined, undefined, (operation, input) =>

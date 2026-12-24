@@ -67,6 +67,8 @@ const screens = [
   "variables",
   "a variable's panel",
   "new variable dialog",
+  "functions",
+  "new function dialog",
   "components",
   "a component's panel",
   "component types",
@@ -80,10 +82,15 @@ const screens = [
   "the draft's restoration",
   "publish dialog",
   "export dialog",
+  "playtest link dialog",
+  "playtest link",
+  "a playtest's password",
+  "a playtest",
   "project trash",
   "project settings",
   "project access",
   // A board of the sample.
+  "why a node is gated",
   "canvas with a node selected and its inspector",
   "a node's context menu",
   "the canvas's Tidy menu",
@@ -205,6 +212,20 @@ async function check(page: Page, name: Screen): Promise<void> {
       .filter({ visible: true }),
     `${name} still says that it is in progress`,
   ).toHaveCount(0, { timeout: 30_000 });
+  // A dialog or a menu that is open takes presses: Radix has it take them
+  // only in the render after the one that shows it, until when what is under
+  // it, as a dialog's backdrop, takes the presses of its controls, which
+  // layoutProblems would find covered. Of several, the last is the topmost,
+  // the only one that takes them.
+  const layers = page
+    .locator('[role="dialog"], [role="alertdialog"], [role="menu"]')
+    .filter({ visible: true });
+  if ((await layers.count()) > 0) {
+    await expect(
+      layers.last(),
+      `the dialog or menu of ${name} takes no presses`,
+    ).toHaveCSS("pointer-events", "auto");
+  }
   const problems = await layoutProblems(page);
   await test.info().attach(name, {
     body: await page.screenshot({ fullPage: true, animations: "disabled" }),
@@ -255,6 +276,8 @@ interface Sample {
   board: { id: string; name: string };
   /** An element of the board, with a title. */
   node: { id: string; title: string };
+  /** A node of the board that a connection with a condition leads to. */
+  gated: { id: string; title: string };
 }
 
 /** Opens the sample project in the first workspace of the account of session, through the API. */
@@ -287,10 +310,23 @@ async function openSample(
   if (node?.title === undefined) {
     throw new Error("Harbour Intro has no element with a title");
   }
+  const connections = await listed<{ to_node_id: string; condition?: object }>(
+    request,
+    projectId,
+    `boards/${board.id}/connections`,
+  );
+  const conditional = connections.find((c) => c.condition != null);
+  const gated = nodes.find((n) => n.id === conditional?.to_node_id);
+  if (!gated?.title) {
+    throw new Error(
+      "Harbour Intro has no node with a title that a condition gates",
+    );
+  }
   return {
     projectId,
     board,
     node: { id: node.id, title: node.title },
+    gated: { id: gated.id, title: gated.title },
   };
 }
 
@@ -548,6 +584,21 @@ test("a project's screens fit their Czech text", async ({ page }) => {
     }),
     { type: "board.create", payload: { id: sketch, name: "Náčrt" } },
     { type: "board.delete", payload: { id: sketch, confirm: true } },
+    {
+      type: "project.add_function",
+      payload: {
+        function: {
+          name: "has_item",
+          parameters: [
+            { name: "item", type: "string" },
+            { name: "count", type: "int" },
+          ],
+          returns: "bool",
+          pure: true,
+          description: "Zda má hráč u sebe alespoň tolik kusů předmětu.",
+        },
+      },
+    },
   ]);
   await publish(page.request, session, projectId, "1.0.0", "První vydání");
   const variable = (
@@ -608,6 +659,17 @@ test("a project's screens fit their Czech text", async ({ page }) => {
   const variablePanel = panelOf(page, variable.key);
   await expect(variablePanel).toBeVisible();
   await check(page, "a variable's panel");
+
+  await page.goto(`${at}/functions`);
+  await titled(page, "functions.title");
+  await expect(page.getByText("has_item(")).toBeVisible();
+  await check(page, "functions");
+  await checkDialog(
+    page,
+    "functions.new",
+    page.getByRole("dialog", { name: t("functions.create_title") }),
+    "new function dialog",
+  );
 
   await page.goto(`${at}/components`);
   await titled(page, "components.title");
@@ -697,6 +759,50 @@ test("a project's screens fit their Czech text", async ({ page }) => {
     },
   );
 
+  // A playtest link to the release, made from its dialog, whose URL it
+  // shows, and the link's own page, before and after its password.
+  await press(
+    page.getByRole("button", {
+      name: t("playtest.links.make_of", { version: "1.0.0" }),
+    }),
+  );
+  const sharing = page.getByRole("dialog");
+  await expect(sharing).toBeVisible();
+  await check(page, "playtest link dialog");
+  await sharing
+    .getByRole("textbox", { name: t("playtest.links.name"), exact: true })
+    .fill("Přátelé z vypravěčského kroužku");
+  await sharing
+    .getByRole("textbox", { name: t("playtest.links.password") })
+    .fill("sezame otevři se");
+  await press(
+    sharing.getByRole("button", { name: t("playtest.links.make_submit") }),
+  );
+  const link = sharing.getByRole("textbox", {
+    name: t("playtest.links.url"),
+    exact: true,
+  });
+  await expect(link).toHaveValue(/#token=/);
+  const url = await link.inputValue();
+  await press(sharing.getByRole("button", { name: t("playtest.links.done") }));
+  await expect(
+    page
+      .getByRole("list", { name: t("playtest.links.title") })
+      .getByRole("listitem"),
+  ).toHaveCount(1);
+  await check(page, "playtest link");
+  await page.goto(url);
+  await titled(page, "playtest.title");
+  const typed = page.getByLabel(t("playtest.password"), { exact: true });
+  await expect(typed).toBeVisible();
+  await check(page, "a playtest's password");
+  await typed.fill("sezame otevři se");
+  await press(page.getByRole("button", { name: t("playtest.open") }));
+  await expect(
+    page.getByRole("region", { name: t("playtest.scene") }),
+  ).toBeVisible();
+  await check(page, "a playtest");
+
   await page.goto(`${at}/releases/restore`);
   await titled(page, "releases.restore.title");
   await expect(page.getByText(t("releases.compare.loading"))).toBeHidden();
@@ -729,8 +835,23 @@ test("a board's screens fit their Czech text", async ({ page }) => {
     }),
   ]);
 
-  await page.goto(`${at}?node=${node.id}`);
+  // The explanation of a node's conditions, which reads the project whole,
+  // with its path unfolded.
+  await page.goto(`${at}?node=${sample.gated.id}`);
   const canvas = canvasOf(page, board.name);
+  await drawn(canvas);
+  await expect(canvas).toHaveAttribute("data-selected", "1");
+  const explained = await inspect(page, sample.gated.title);
+  const why = explained.getByRole("region", { name: t("gating.title") });
+  await press(why.getByRole("button", { name: t("gating.show") }));
+  await expect(
+    why.getByRole("list", { name: t("gating.conditions") }),
+  ).toBeVisible();
+  await press(why.locator("summary"));
+  await expect(why.locator("details ol")).toBeVisible();
+  await check(page, "why a node is gated");
+
+  await page.goto(`${at}?node=${node.id}`);
   await drawn(canvas);
   await expect(canvas).toHaveAttribute("data-selected", "1");
   const inspector = await inspect(page, node.title);

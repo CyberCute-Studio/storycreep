@@ -1,5 +1,5 @@
 // The sample project as the demo opens it (PRD FR-PUB-03, FR-PROJ-05, plan
-// note N149): its authoring export, server/internal/sample, which a server
+// note N154): its authoring export, server/internal/sample, which a server
 // imports as a project of its own (package importer), read here as the
 // project's document (document/doc.ts), every entity as the server's API
 // answers it once it has imported the archive, but for the IDs, which are

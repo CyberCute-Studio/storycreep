@@ -1,5 +1,5 @@
 // What the demo says where the app says that it is offline (PRD FR-PUB-03,
-// FR-OFF-03 AC3, plan note N149): the demo is the app without a connection,
+// FR-OFF-03 AC3, plan note N154): the demo is the app without a connection,
 // whose pages say what needs one, and what becomes of a change until the
 // server has it, and none of it is true of a page that never has a server,
 // nor that a rename of a key rewrites what names it, as the server does;
@@ -39,6 +39,8 @@ export const demoWords: Readonly<Record<string, string>> = {
   "deletion.body_variable": t("demo.words.deleted_variable"),
   "error.network": t("demo.words.not_kept"),
   "expr.error.unknown_node": t("demo.words.node_unknown"),
+  "functions.deleted_kept": t("functions.deleted"),
+  "functions.saved_kept": t("demo.words.function_kept"),
   "history.needs_connection": t("demo.words.history"),
   "inspector.duplicate_offline": t("demo.words.duplicate"),
   "inspector.speaker_unknown": t("demo.words.speaker_unknown"),
