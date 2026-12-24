@@ -1,5 +1,5 @@
 // The dialog that declares a host function of the project, or changes the
-// declaration of one (PRD FR-EXPR-05, plan note N149): its name, by which
+// declaration of one (PRD FR-EXPR-05, plan note N150): its name, by which
 // expressions call it and the game registers it, its parameters, in order,
 // the type of what it gives, whether it has an effect in the game, which
 // conditions may then not call it for, and what it does. A change sends the

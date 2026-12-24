@@ -1,6 +1,6 @@
 // What a change of a host function's declaration becomes where another
 // member changed the same function meanwhile (PRD §7.10 item 1, plan note
-// N149). The command that changes a function takes it whole, so that what the
+// N150). The command that changes a function takes it whole, so that what the
 // dialog sends is made of both, field by field: each field that the user
 // changed as they left it, and any other as the project has it now, rather
 // than as the dialog showed it, which would take the other's change back

@@ -1,5 +1,5 @@
 // The confirmation that a host function is declared no more (PRD
-// FR-EXPR-05, plan note N149): the expressions that call it stay as they
+// FR-EXPR-05, plan note N150): the expressions that call it stay as they
 // are, and no longer compile, which the validation reports, so that the
 // confirmation says so, and undoing the deletion mends them.
 

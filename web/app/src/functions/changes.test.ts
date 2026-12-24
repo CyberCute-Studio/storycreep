@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { mergeFunction } from "./changes";
 
 // What a change of a host function becomes over another member's change of
-// it (PRD §7.10 item 1, plan note N149): every way that each field may have
+// it (PRD §7.10 item 1, plan note N150): every way that each field may have
 // changed on either side.
 
 const was: HostFunction = {

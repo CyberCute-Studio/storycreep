@@ -23,7 +23,7 @@ import { PlaySession, type SavedStart } from "./session";
 import { functionKey, savedStubs, stubOf } from "./stubs";
 
 // The host functions of the project in play mode (PRD FR-EXPR-05 AC2, plan
-// note N149): each answers with its stub, its type's zero value until the
+// note N150): each answers with its stub, its type's zero value until the
 // author sets another, which the session keeps from start to start, and a
 // saved play state keeps with it.
 

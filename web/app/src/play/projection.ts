@@ -74,6 +74,7 @@ import {
   tryParseRichTextOfAnySize,
 } from "@storycreep/shared/richtext";
 import { byCodePoints } from "../canvas/edit";
+import { canonical } from "../document/apply";
 import type { Doc } from "../document/doc";
 import { hundredths } from "../document/hundredths";
 import { compareChildren } from "../project/orderkey";
@@ -205,7 +206,7 @@ export type StandIn = {
  * play mode's inspector lists with its value (FR-PLAY-02, plan note N79), or
  * a host function that the project declares, which it lists with its stub,
  * the value that play mode answers every call of it with (FR-EXPR-05 AC2,
- * plan note N149).
+ * plan note N150).
  */
 export type ProjectedValue = {
   /** Its key: of the runtime's state, the variable's ID, or attributeKey of the component and the attribute definition; and of a host function functionKey of its name, which no ID is. */
@@ -823,8 +824,13 @@ export async function projectDraft(
   }
 
   // The project's entry: its node, of its board, or its board's entry node.
+  // The project keeps it as it was sent, its IDs' letters in either case (the
+  // document's appliers), so its IDs are read as the server writes them.
   let entry: Entry | undefined;
-  const e = project.entry;
+  const e = {
+    board_id: canonical(project.entry.board_id),
+    node_id: canonical(project.entry.node_id),
+  };
   if (e.node_id !== undefined) {
     const n = nodes.get(e.node_id);
     if (

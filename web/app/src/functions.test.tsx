@@ -13,7 +13,7 @@ import { fakeApi, refused, startPage, testProject } from "./test/fake";
 import { fakeRealtime } from "./test/realtime";
 
 // The page of a project's host functions, as the router shows it, over a
-// fake of the API's client (PRD FR-EXPR-05, plan note N149): the list, what
+// fake of the API's client (PRD FR-EXPR-05, plan note N150): the list, what
 // the dialogs send, their refusals, and what a viewer sees.
 
 afterEach(() => {

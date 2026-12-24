@@ -298,7 +298,7 @@ func _functions(data: Dictionary) -> bool:
 	var names := {}
 	for i in functions.size():
 		var f = functions[i]
-		var at := "/functions/%d" % i
+		var at: String = "/functions/%d" % i
 		if typeof(f) != TYPE_DICTIONARY:
 			return _bad(at, "is not an object")
 		if not (_string_at(f, "name", at, true, true) and _string_at(f, "description", at, false)

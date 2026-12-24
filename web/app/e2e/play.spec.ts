@@ -20,7 +20,7 @@ import {
 // state, which loads after the draft changed, with what it dropped (plan
 // note N80); and a function of the game, declared on the project's page of
 // them, whose calls play mode answers with the value that the author sets
-// (PRD FR-EXPR-05, plan note N149).
+// (PRD FR-EXPR-05, plan note N150).
 
 /** A rich text of one paragraph of inline nodes. */
 function paragraph(...content: unknown[]) {

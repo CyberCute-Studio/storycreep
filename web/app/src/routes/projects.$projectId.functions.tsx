@@ -32,7 +32,7 @@ type Open =
   | { dialog: "create"; opener: Opener }
   | { dialog: "change" | "delete"; function: HostFunction; opener: Opener };
 
-// A project's host functions (PRD FR-EXPR-05, plan note N149): the functions
+// A project's host functions (PRD FR-EXPR-05, plan note N150): the functions
 // that the game provides, which the project's expressions call by the
 // signatures that it declares here, the game answers through
 // register_function, and play mode with the values that its inspector sets.
