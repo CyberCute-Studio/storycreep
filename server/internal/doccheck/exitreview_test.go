@@ -50,13 +50,18 @@ func TestExitReview(t *testing.T) {
 // TestV1ExitReview checks the review of v1's exit criteria
 // (docs/exit-review-v1.md, plan item 139): that it has a row for each exit
 // criterion of PRD §12.2, in order, and for no other; that each gives its
-// evidence; and that every Go test and web test that the review cites
-// exists. Package release holds 1.0.0 and every later release to the rows'
-// states.
+// evidence; that it has a row for what else v1's release waits for; and that
+// every Go test and web test that the review cites exists. Package release
+// holds 1.0.0 and every later release to the rows' states.
 func TestV1ExitReview(t *testing.T) {
 	t.Parallel()
 	review := readDoc(t, "exit-review-v1.md")
 	checkCriteria(t, review, "12.2", 4)
+	// As for the MVP's, a row that is lost would hold nothing up.
+	waits := []string{"The Godot addon's first release"}
+	if _, got := reviewTable(t, review, "Before the release"); !slices.Equal(got, waits) {
+		t.Errorf("the review says that the release waits for %v, want %v", got, waits)
+	}
 	checkCitedTests(t, review)
 }
 

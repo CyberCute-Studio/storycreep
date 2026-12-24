@@ -38,7 +38,8 @@ func fixture() map[string]string {
 
 // v1Review is a closed review of v1's exit criteria.
 const v1Review = "# Review of v1\n\n## Criteria\n\n| # | Criterion | State | Evidence |\n| --- | --- | --- | --- |\n" +
-	"| 1 | Czech | met | CI |\n| 2 | The demo | met | CI |\n"
+	"| 1 | Czech | met | CI |\n| 2 | The demo | met | CI |\n\n" +
+	"## Before the release\n\n| What | What is missing | State |\n| --- | --- | --- |\n| The addon | Its zip | landed |\n"
 
 // ofV1 makes the fixture's release 1.0.0, which may go too: the release of
 // v1, which the review of v1's exit criteria holds beside the MVP's.
@@ -152,11 +153,14 @@ func TestCheck(t *testing.T) {
 			ofV1(files)
 			replace("docs/exit-review-v1.md", "| The demo | met |", "| The demo | open |")(files)
 		}, want: []string{"docs/exit-review-v1.md: exit criterion 2 is open"}},
-		{name: "v1 with a change that it waits for", version: "1.0.0", change: func(files map[string]string) {
+		{name: "v1 with a thing open that it waits for", version: "1.0.0", change: func(files map[string]string) {
 			ofV1(files)
-			files["docs/exit-review-v1.md"] += "\n## Before the release\n\n| Pull request | What the main branch lacks | State |\n" +
-				"| --- | --- | --- |\n| #200 | A fix | open |\n"
-		}, want: []string{"docs/exit-review-v1.md: #200 is open"}},
+			replace("docs/exit-review-v1.md", "| landed |", "| open |")(files)
+		}, want: []string{"docs/exit-review-v1.md: The addon is open"}},
+		{name: "v1 without the table of what it waits for", version: "1.0.0", change: func(files map[string]string) {
+			ofV1(files)
+			replace("docs/exit-review-v1.md", "## Before the release", "## Later")(files)
+		}, err: `docs/exit-review-v1.md: its section "Before the release" has no table`},
 		{name: "v1 with an open criterion of the MVP's", version: "1.0.0", change: func(files map[string]string) {
 			ofV1(files)
 			replace("docs/exit-review.md", "| met |", "| open |")(files)

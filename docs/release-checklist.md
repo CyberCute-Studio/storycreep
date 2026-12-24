@@ -86,6 +86,6 @@ If it fails before it publishes the image, nothing is released: delete the tag a
    pnpm --filter @storycreep/app walkthrough
    ```
 
-3. [Release the Godot addon](../CONTRIBUTING.md#releasing-the-addon), if it has no release yet, or changed since its last one. The documentation has its readers download the zip of its newest release, and v1's exit review waits for the first one (criterion 3).
+3. [Release the Godot addon](../CONTRIBUTING.md#releasing-the-addon), if it has no release yet, or changed since its last one. The documentation has its readers download the zip of its newest release, and `v1.0.0` waits for the first one ([v1's exit review](exit-review-v1.md#before-the-release), whose row you then set to `landed`).
 
 From then on, CI compares the API with this release's, and upgrades a database from this release's migrations (PRD FR-API-01 AC3, FR-ADMIN-04 AC2): each finds the newest release's tag itself. Before the first release, both go by the main branch, and an `API-Break` trailer may allow a change that breaks the API, which a release ends.
