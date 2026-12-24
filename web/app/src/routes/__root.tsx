@@ -10,7 +10,7 @@ import { useTranslation } from "react-i18next";
 import { accountQuery, instanceQuery, sessionQuery } from "../api";
 import { loadSessionState } from "../auth/session";
 import { applyLocale } from "../i18n";
-import { offlineRoutes } from "../offline/OfflinePages";
+import { demoRoutes, offlineRoutes } from "../offline/OfflinePages";
 import { online } from "../offline/online";
 import type { RouterContext } from "../router";
 import { NotFound } from "../shell/NotFound";
@@ -37,7 +37,8 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     // While the browser has no connection, a page that reads the server
     // alone says that it needs one (RouteError), before its loader would
     // wait for the connection (PRD FR-OFF-02, offlineRoutes).
-    if (!online() && !matches.some((m) => offlineRoutes.has(m.routeId))) {
+    const shown = context.demo === undefined ? offlineRoutes : demoRoutes;
+    if (!online() && !matches.some((m) => shown.has(m.routeId))) {
       throw new NetworkError(new Error("The page needs a connection."));
     }
     // The account that the page loaded for, or null if it loaded signed

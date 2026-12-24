@@ -56,6 +56,13 @@ export interface ClientOptions {
   /** The fetch that calls the server; the global one if not set. */
   fetch?: typeof fetch;
   /**
+   * Reports, at each call, whether it is to be left unsent, as on a page
+   * that has no server: the call then rejects with a NetworkError, as one
+   * that no answer came to, and nothing is fetched. Every call is sent if
+   * not set.
+   */
+  unsent?: () => boolean;
+  /**
    * Returns the headers that every call sends, as the locale that the
    * server's messages are to be in, which it reads at each call: a call's
    * own headers, and its operation's, replace them.
@@ -140,6 +147,9 @@ export function createClient<Ops extends Record<keyof Ops, OperationShape>>(
       globalThis.fetch(input, init));
   return {
     async call(operation, ...[input, callOptions]) {
+      if (options.unsent?.() === true) {
+        throw new NetworkError(new Error("The page has no server to ask."));
+      }
       const route = routes[operation];
       const parts = (input ?? {}) as OperationShape["input"];
       const headers = new Headers(options.headers?.());

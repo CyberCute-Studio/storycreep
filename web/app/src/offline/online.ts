@@ -3,9 +3,12 @@
 // until the browser says otherwise, so a page that loads offline, as the
 // installed app opened on a flight, would be online to it: the app reads
 // the browser instead, to say that a page is offline, and what of it then
-// works from the device's copies of projects (PRD FR-OFF-02).
+// works from the device's copies of projects (PRD FR-OFF-02). The demo
+// (demo/mode.ts), which has no server, has no connection either, whatever
+// the browser says.
 
 import { useSyncExternalStore } from "react";
+import { isDemo } from "../demo/mode";
 
 /** What online reads of a window. */
 export type Connected = Pick<
@@ -15,16 +18,19 @@ export type Connected = Pick<
   navigator: Pick<Navigator, "onLine">;
 };
 
-/** Reports whether the browser of win says that it has a connection. */
+/** Reports whether the browser of win says that it has a connection, which the demo never has. */
 export function online(win: Connected = window): boolean {
-  return win.navigator.onLine !== false;
+  return !isDemo() && win.navigator.onLine !== false;
 }
 
-/** Calls listener with whether the browser of win has a connection, each time that it changes, until what it returns is called. */
+/** Calls listener with whether the browser of win has a connection, each time that it changes, until what it returns is called: never on the demo's page, which stays without one. */
 export function onConnection(
   listener: (online: boolean) => void,
   win: Connected = window,
 ): () => void {
+  if (isDemo()) {
+    return () => {};
+  }
   const on = () => listener(true);
   const off = () => listener(false);
   win.addEventListener("online", on);

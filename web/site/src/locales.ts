@@ -68,11 +68,11 @@ export function localisedPath(path: string, locale: Locale): string {
 
 /**
  * The paths of the server's own routes, which have no version in another
- * language: the tool, its sign-in, the API, and the health and version
- * checks.
+ * language: the tool, its sign-in, the demo, the API, and the health and
+ * version checks.
  */
 const serverPathRE =
-  /^\/(?:login|healthz|readyz|version|(?:app|api)(?:\/.*)?)$/;
+  /^\/(?:login|demo|healthz|readyz|version|(?:app|api)(?:\/.*)?)$/;
 
 /**
  * Returns the address in locale of a link of a page of locale to url: the

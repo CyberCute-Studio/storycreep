@@ -972,6 +972,14 @@ export interface DocumentOptions {
    * for it (takeQueue); always, if not set.
    */
   takesQueue?: boolean;
+  /**
+   * Returns the commands of a batch that the page makes on view, the
+   * document as the page shows it, as they are to be applied, or throws the
+   * refusal that send then rejects with, the batch changing nothing: the
+   * demo's, whose changes no server checks (demo/rules.ts, PRD FR-PUB-03);
+   * none if not set, as the server is what checks the app's.
+   */
+  rules?: (commands: readonly Command[], view: Doc) => readonly Command[];
   /** Returns a number in [0, 1), which spreads the queue's tries again (backoff); Math.random, if not set. */
   random?: () => number;
   /** How long, in milliseconds, a try waits for its answer before the document keeps its batch as one that no answer comes to (stalled); answerWait, if not set. */
@@ -3786,6 +3794,15 @@ export class ProjectDocument {
     commands: readonly Command[],
     options: SendOptions = {},
   ): Promise<SendResult> {
+    // Before what undo took out goes, as a batch refused changes nothing.
+    const { rules } = this.options;
+    if (rules !== undefined) {
+      try {
+        commands = rules(commands, this.store.getState().view);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    }
     // A new change, after which what undo took out of the device's queue is
     // not put back (AC4); but for one that fails, as one that the device
     // refuses to keep, as for its quota, or that the server refuses, which

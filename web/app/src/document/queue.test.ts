@@ -24,13 +24,13 @@ import { createErrorLog } from "../errors/log";
 import { OfflineDatabase, type QueueRecord } from "../offline/db";
 import {
   deviceQueue,
+  pageLocks,
   type QueueBroadcast,
   type QueueLocks,
   type QueueNews,
 } from "../offline/queue";
 import { testSession } from "../test/app";
 import { fakeApi, refused, testProject } from "../test/fake";
-import { fakeLocks } from "../test/locks";
 import { fakeRealtime } from "../test/realtime";
 import { Documents } from "./documents";
 import type { QueueStore } from "./queue";
@@ -311,7 +311,7 @@ describe("the device's queue of the page's batches", () => {
     );
     const net = connection(false);
     const db = new OfflineDatabase();
-    const first = await open(db, fakeLocks(), net);
+    const first = await open(db, pageLocks(), net);
     await expect(first.doc.send([rename("bd_a", "Quay", 3)])).resolves.toEqual({
       status: "queued",
     });
@@ -329,7 +329,7 @@ describe("the device's queue of the page's batches", () => {
     first.doc.dispose();
     await db.close();
     const again = new OfflineDatabase();
-    const second = await open(again, fakeLocks(), net);
+    const second = await open(again, pageLocks(), net);
     expect(shownName(second.doc)).toBe("Quay");
     expect(second.doc.store.getState()).toMatchObject({ queued: 1 });
     expect(batches).toEqual([]);
@@ -354,9 +354,9 @@ describe("the device's queue of the page's batches", () => {
         }),
     );
     const db = new OfflineDatabase();
-    const offline = await open(db, fakeLocks(), connection(false));
+    const offline = await open(db, pageLocks(), connection(false));
     const onlineDb = new OfflineDatabase();
-    const online = await open(onlineDb, fakeLocks(), connection(true));
+    const online = await open(onlineDb, pageLocks(), connection(true));
     const batch = [rename("bd_a", "Quay", 3)];
     await offline.doc.send(batch);
     void online.doc.send(batch);
@@ -389,7 +389,7 @@ describe("the device's queue of the page's batches", () => {
     const db = new OfflineDatabase();
     const { doc } = await open(
       db,
-      fakeLocks(),
+      pageLocks(),
       connection(true),
       testSession,
       undefined,
@@ -552,7 +552,7 @@ describe("the device's queue of the page's batches", () => {
     const db = new OfflineDatabase();
     const { doc } = await open(
       db,
-      fakeLocks(),
+      pageLocks(),
       net,
       testSession,
       undefined,
@@ -620,7 +620,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(true);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     // The device's write of the batch that no answer came to waits, and is
     // refused, as for its quota, once the batch is on its way again.
     let refuse = () => {};
@@ -653,7 +653,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     await doc.send([rename("bd_a", "Pier", 3)]);
     net.set(true);
@@ -692,7 +692,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     net.set(true);
     await until(doc, (s) => s.queued === 0);
@@ -706,7 +706,7 @@ describe("the device's queue of the page's batches", () => {
     const batches = serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const net = connection(false);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     await doc.send([rename("bd_a", "Pier", 3)]);
     expect(doc.store.getState()).toMatchObject({
@@ -758,7 +758,7 @@ describe("the device's queue of the page's batches", () => {
       throw new NetworkError(new TypeError("Failed to fetch"));
     });
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     expect(batches).toHaveLength(1);
     expect(doc.store.getState()).toMatchObject({
@@ -773,7 +773,7 @@ describe("the device's queue of the page's batches", () => {
   it("takes the batches of another tab's document once it has gone, and not while it is kept", async () => {
     const batches = serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const other = await open(db, locks, net);
     await other.doc.send([rename("bd_a", "Quay", 3)]);
@@ -794,7 +794,7 @@ describe("the device's queue of the page's batches", () => {
   it("refuses a batch that the device cannot keep, as for its quota, as it would without a queue", async () => {
     serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const db = new OfflineDatabase();
-    const { doc, log } = await open(db, fakeLocks(), connection(false));
+    const { doc, log } = await open(db, pageLocks(), connection(false));
     vi.spyOn(db, "saveQueued").mockRejectedValue(
       new DOMException("Full.", "QuotaExceededError"),
     );
@@ -811,7 +811,7 @@ describe("the device's queue of the page's batches", () => {
   it("keeps the batches while the page holds the session that the device kept, without its CSRF token, until it has its own", async () => {
     const batches = serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const db = new OfflineDatabase();
-    const { doc, queryClient } = await open(db, fakeLocks(), connection(true), {
+    const { doc, queryClient } = await open(db, pageLocks(), connection(true), {
       ...testSession,
       csrf_token: "",
     });
@@ -831,7 +831,7 @@ describe("the device's queue of the page's batches", () => {
     const batches = serve(() => applied(5, [{ id: "bd_a", rev: 4 }]));
     const net = connection(false);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     net.set(true);
     await vi.waitFor(() => expect(batches).toHaveLength(1));
@@ -852,7 +852,7 @@ describe("the device's queue of the page's batches", () => {
     );
     const net = connection(false);
     const db = new OfflineDatabase();
-    const first = await open(db, fakeLocks(), net);
+    const first = await open(db, pageLocks(), net);
     await first.doc.send([rename("bd_a", "Quay", 3)]);
     expect((await db.queued(user, testProject.id))[0]?.sent).toBe(false);
     net.set(true);
@@ -862,7 +862,7 @@ describe("the device's queue of the page's batches", () => {
     first.doc.dispose();
     net.set(false);
     const again = new OfflineDatabase();
-    const second = await open(again, fakeLocks(), net);
+    const second = await open(again, pageLocks(), net);
     expect(second.doc.store.getState()).toMatchObject({
       queued: 1,
       undoLocal: false,
@@ -875,7 +875,7 @@ describe("the device's queue of the page's batches", () => {
   it("reaches the server, as it says, once the page has its own session, whether or not it keeps a batch", async () => {
     serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const db = new OfflineDatabase();
-    const { doc, queryClient } = await open(db, fakeLocks(), connection(true), {
+    const { doc, queryClient } = await open(db, pageLocks(), connection(true), {
       ...testSession,
       csrf_token: "",
     });
@@ -891,7 +891,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     net.set(true);
     await until(doc, (s) => s.review === 1);
@@ -905,7 +905,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     net.set(true);
     await vi.waitFor(async () => {
@@ -931,7 +931,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const { doc, log } = await open(db, fakeLocks(), net);
+    const { doc, log } = await open(db, pageLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     net.set(true);
     await until(doc, (s) => s.review === 1);
@@ -954,7 +954,7 @@ describe("the device's queue of the page's batches", () => {
       throw fault;
     });
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), connection(true));
+    const { doc } = await open(db, pageLocks(), connection(true));
     await expect(doc.send([rename("bd_a", "Quay", 3)])).rejects.toBe(fault);
     expect(doc.store.getState()).toMatchObject({ queued: 0, holding: false });
     expect(await db.queued(user, testProject.id)).toEqual([]);
@@ -986,7 +986,7 @@ describe("the device's queue of the page's batches", () => {
       () => seq,
     );
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), connection(true));
+    const { doc } = await open(db, pageLocks(), connection(true));
     await doc.send([rename("bd_a", "Quay", 3)]);
     const pier = doc.send([rename("bd_a", "Pier", 4)]);
     await vi.waitFor(() => expect(failing).toBeDefined());
@@ -1033,7 +1033,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     await doc.send([rename("bd_a", "Pier", 3)]);
     await doc.undo();
@@ -1063,7 +1063,7 @@ describe("the device's queue of the page's batches", () => {
   it("hears of another tab's batches each time that it keeps some, as once its queue was empty as this one opened", async () => {
     serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const hub = fakeBroadcast();
     const db = new OfflineDatabase();
     const other = await open(
@@ -1102,7 +1102,7 @@ describe("the device's queue of the page's batches", () => {
   it("writes none of the batches that signing out took off the device there again, in this tab or another, but those made since", async () => {
     const batches = serve(() => new Promise<never>(() => {}));
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const hub = fakeBroadcast();
     const db = new OfflineDatabase();
     const queue = deviceQueue(db, {
@@ -1142,7 +1142,7 @@ describe("the device's queue of the page's batches", () => {
   it("takes what signing out could not take off the device off it before a document takes the account's batches again, and keeps a batch made after", async () => {
     const batches = serve(() => new Promise<never>(() => {}));
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const queue = deviceQueue(db, {
       secure: true,
@@ -1199,7 +1199,7 @@ describe("the device's queue of the page's batches", () => {
   it("takes the changes that the user discarded from the review off the device once it can, where it refused to as the page signed out with no change to send", async () => {
     serve(() => new Promise<never>(() => {}));
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const queue = deviceQueue(db, {
       secure: true,
@@ -1255,7 +1255,7 @@ describe("the device's queue of the page's batches", () => {
   it("takes what the user signed out anyway with off the device before a document takes the account's batches again, as of a tab that closed before it had, but not once forgotten, as of a page still signed in", async () => {
     const batches = serve(() => new Promise<never>(() => {}));
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const queue = deviceQueue(db, {
       secure: true,
@@ -1288,7 +1288,7 @@ describe("the device's queue of the page's batches", () => {
   it("takes off the device too what another tab remembers as it takes off it what signing out could not, rather than forget it", async () => {
     serve(() => new Promise<never>(() => {}));
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const queue = deviceQueue(db, {
       secure: true,
@@ -1327,7 +1327,7 @@ describe("the device's queue of the page's batches", () => {
   it("neither takes off the device nor takes what a sign-out under way names until the server has answered, and tells the other tabs once it has signed the page out", async () => {
     const batches = serve(() => new Promise<never>(() => {}));
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const hub = fakeBroadcast();
     const queue = deviceQueue(db, {
@@ -1387,7 +1387,7 @@ describe("the device's queue of the page's batches", () => {
   it("has a document that passed over what a sign-out under way names take it once the page is still signed in, and keeps it for review rather than write it over a change made after it", async () => {
     const batches = serveBoard();
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const hub = fakeBroadcast();
     const queue = deviceQueue(db, {
@@ -1440,7 +1440,7 @@ describe("the device's queue of the page's batches", () => {
   it("keeps what a sign-out under way names once the page is still signed in, though a take read it before, and the locks after", async () => {
     const batches = serve(() => new Promise<never>(() => {}));
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const queue = deviceQueue(db, {
       secure: true,
@@ -1490,7 +1490,7 @@ describe("the device's queue of the page's batches", () => {
         }),
     );
     const net = connection(true);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const queue = deviceQueue(db, { secure: true, locks });
     const { doc } = await open(db, locks, net, testSession, queue, {
@@ -1555,7 +1555,7 @@ describe("the device's queue of the page's batches", () => {
       () => seq,
     );
     const net = connection(true);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const device = deviceQueue(db, { secure: true, locks }) as QueueStore;
     // The device's writes wait, as behind a slow one, until it is let go.
@@ -1606,7 +1606,7 @@ describe("the device's queue of the page's batches", () => {
         }),
     );
     const db = new OfflineDatabase();
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const realtime = fakeRealtime();
     const { doc } = await open(
       db,
@@ -1660,7 +1660,7 @@ describe("the device's queue of the page's batches", () => {
       () => seq,
     );
     const db = new OfflineDatabase();
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const { doc } = await open(
       db,
       locks,
@@ -1719,7 +1719,7 @@ describe("the device's queue of the page's batches", () => {
       () => seq,
     );
     const db = new OfflineDatabase();
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const { doc } = await open(
       db,
       locks,
@@ -1783,7 +1783,7 @@ describe("the device's queue of the page's batches", () => {
       () => seq,
     );
     const db = new OfflineDatabase();
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const { doc } = await open(
       db,
       locks,
@@ -1859,7 +1859,7 @@ describe("the device's queue of the page's batches", () => {
       throw new Error(`unexpected ${operation}`);
     });
     const db = new OfflineDatabase();
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const { doc } = await open(
       db,
       locks,
@@ -1934,7 +1934,7 @@ describe("the device's queue of the page's batches", () => {
       throw new Error(`unexpected ${operation}`);
     });
     const db = new OfflineDatabase();
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const { doc } = await open(
       db,
       locks,
@@ -1965,7 +1965,7 @@ describe("the device's queue of the page's batches", () => {
   it("sends another tab's batch, taken as that tab closed, as it was made, and keeps it for review where this one's changed what it changes, rather than write over it", async () => {
     const batches = serveBoard();
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const other = await open(db, locks, net);
     await other.doc.send([rename("bd_a", "Dock", 3)]);
@@ -1988,7 +1988,7 @@ describe("the device's queue of the page's batches", () => {
   it("moves a batch made on top of another tab's, taken as that tab closed, past it once it applies, as the next page does after this one closed too", async () => {
     const batches = serveBoard();
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const other = await open(db, locks, net);
     await other.doc.send([rename("bd_a", "Dock", 3)]);
@@ -2017,7 +2017,7 @@ describe("the device's queue of the page's batches", () => {
   it("undoes the latest change that the queue keeps offline, by when it was made, as of another tab's that it took after its own as that tab closed", async () => {
     serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const other = await open(db, locks, net);
     await other.doc.send([rename("bd_a", "Dock", 3)]);
@@ -2061,7 +2061,7 @@ describe("the device's queue of the page's batches", () => {
     );
     const net = connection(true);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     const first = doc.send([rename("bd_a", "Quay", 3)]);
     await vi.waitFor(() => expect(doc.store.getState().sending).toBe(1));
     // The browser goes offline as the first is on its way.
@@ -2085,7 +2085,7 @@ describe("the device's queue of the page's batches", () => {
         }),
     );
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const other = await open(db, locks, net);
     await other.doc.send([rename("bd_a", "Quay", 3)]);
@@ -2110,7 +2110,7 @@ describe("the device's queue of the page's batches", () => {
   it("counts a batch as the queue's once the device has written it, which what waits for the page's batches waits for, as a reload", async () => {
     serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), connection(false));
+    const { doc } = await open(db, pageLocks(), connection(false));
     const save = db.saveQueued.bind(db);
     let write = () => {};
     vi.spyOn(db, "saveQueued").mockImplementation(async (...args) => {
@@ -2144,7 +2144,7 @@ describe("the device's queue of the page's batches", () => {
   it("puts nothing back by redo of a change that undo took out of the queue as the device refused to keep it", async () => {
     const batches = serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), connection(false));
+    const { doc } = await open(db, pageLocks(), connection(false));
     let refuse = () => {};
     const saves = vi.spyOn(db, "saveQueued").mockImplementationOnce(
       () =>
@@ -2172,7 +2172,7 @@ describe("the device's queue of the page's batches", () => {
   it("puts back by redo a change that undo took out of the queue though a change made after it failed, as the device refused to keep it", async () => {
     const batches = serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), connection(false));
+    const { doc } = await open(db, pageLocks(), connection(false));
     await doc.send([rename("bd_a", "Quay", 3)]);
     await expect(doc.undo()).resolves.toBe(true);
     expect(doc.store.getState()).toMatchObject({
@@ -2213,7 +2213,7 @@ describe("the device's queue of the page's batches", () => {
       });
     });
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), connection(true));
+    const { doc } = await open(db, pageLocks(), connection(true));
     await expect(doc.send([rename("bd_a", "Quay", 3)])).resolves.toEqual({
       status: "queued",
     });
@@ -2242,7 +2242,7 @@ describe("the device's queue of the page's batches", () => {
       const db = new OfflineDatabase();
       const { doc, queryClient } = await open(
         db,
-        fakeLocks(),
+        pageLocks(),
         connection(true),
       );
       const first = doc.send([rename("bd_a", "Quay", 3)]);
@@ -2291,7 +2291,7 @@ describe("the device's queue of the page's batches", () => {
       () => seq,
     );
     const db = new OfflineDatabase();
-    const { doc, queryClient } = await open(db, fakeLocks(), connection(true));
+    const { doc, queryClient } = await open(db, pageLocks(), connection(true));
     await doc.send([rename("bd_a", "Quay", 3)]);
     const undoing = doc.undo();
     await vi.waitFor(() => expect(calls).toBe(2));
@@ -2319,7 +2319,7 @@ describe("the device's queue of the page's batches", () => {
           }),
       );
       const net = connection(true);
-      const locks = fakeLocks();
+      const locks = pageLocks();
       const db = new OfflineDatabase();
       const { doc, queryClient } = await open(db, locks, net);
       const first = doc.send([rename("bd_a", "Quay", 3)]);
@@ -2366,7 +2366,7 @@ describe("the device's queue of the page's batches", () => {
       );
       const net = connection(true);
       const db = new OfflineDatabase();
-      const { doc, queryClient } = await open(db, fakeLocks(), net);
+      const { doc, queryClient } = await open(db, pageLocks(), net);
       const first = doc.send([rename("bd_a", "Quay", 3)]);
       const second = doc.send([rename("bd_a", "Pier", 3)]);
       await vi.waitFor(() => expect(batches).toHaveLength(1));
@@ -2400,7 +2400,7 @@ describe("the device's queue of the page's batches", () => {
     serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const net = connection(false);
     const db = new OfflineDatabase();
-    const first = await open(db, fakeLocks(), net);
+    const first = await open(db, pageLocks(), net);
     await first.doc.send([rename("bd_a", "Quay", 3)]);
     first.doc.dispose();
     await db.close();
@@ -2416,7 +2416,7 @@ describe("the device's queue of the page's batches", () => {
       await blocked;
       return opening();
     });
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const second = await open(
       again,
       locks,
@@ -2436,13 +2436,13 @@ describe("the device's queue of the page's batches", () => {
     serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const net = connection(false);
     const db = new OfflineDatabase();
-    const first = await open(db, fakeLocks(), net);
+    const first = await open(db, pageLocks(), net);
     await first.doc.send([rename("bd_a", "Quay", 3)]);
     first.doc.dispose();
     await first.doc.lettingGo();
     // The browser restarts, and another tab, which took first, holds the
     // lock of the project's take, as one whose database does not open.
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const release = await locks.hold(
       `storycreep-queue-take:${user}:${testProject.id}`,
     );
@@ -2470,7 +2470,7 @@ describe("the device's queue of the page's batches", () => {
     const db = new OfflineDatabase();
     let refuse: () => void = () => {};
     const locks: QueueLocks = {
-      ...fakeLocks(),
+      ...pageLocks(),
       hold: () =>
         new Promise((_, reject) => {
           refuse = () =>
@@ -2507,7 +2507,7 @@ describe("the device's queue of the page's batches", () => {
     const batches = serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const net = connection(false);
     const db = new OfflineDatabase();
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const { doc } = await open(db, locks, net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     const save = db.saveQueued.bind(db);
@@ -2540,7 +2540,7 @@ describe("the device's queue of the page's batches", () => {
     );
     const net = connection(true);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     const first = doc.send([rename("bd_a", "Quay", 3)]);
     await vi.waitFor(() => expect(batches).toHaveLength(1));
     net.set(false);
@@ -2571,7 +2571,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     let refuse = () => {};
     const saves = vi.spyOn(db, "saveQueued").mockImplementationOnce(
       () =>
@@ -2601,7 +2601,7 @@ describe("the device's queue of the page's batches", () => {
     const db = new OfflineDatabase();
     const { doc, queryClient, log } = await open(
       db,
-      fakeLocks(),
+      pageLocks(),
       connection(false),
     );
     const save = db.saveQueued.bind(db);
@@ -2634,7 +2634,7 @@ describe("the device's queue of the page's batches", () => {
   it("takes the batches that another tab's document took as their tab closed once that one has gone too, as it tells the other tabs that it took them", async () => {
     serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const hub = fakeBroadcast();
     const tab = async () => {
       const db = new OfflineDatabase();
@@ -2673,7 +2673,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const realtime = fakeRealtime();
     const { doc } = await open(
       db,
@@ -2704,7 +2704,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const { doc } = await open(
       db,
       locks,
@@ -2739,7 +2739,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const { doc } = await open(
       db,
       locks,
@@ -2784,7 +2784,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const { doc } = await open(
       db,
       locks,
@@ -2830,7 +2830,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const locks = fakeLocks();
+    const locks = pageLocks();
     // Each wait is 2% of its ceiling: 20 ms for the first of a run, and
     // 320 ms after four in a row.
     const { doc } = await open(
@@ -2874,7 +2874,7 @@ describe("the device's queue of the page's batches", () => {
       return applied(testProject.seq + 1, [{ id: "bd_a", rev: 4 }]);
     });
     const db = new OfflineDatabase();
-    const locks = fakeLocks();
+    const locks = pageLocks();
     // Each wait is 2% of its ceiling: 20 ms for the first of a run, and
     // 640 ms after five in a row.
     const { doc } = await open(
@@ -2903,7 +2903,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const { doc } = await open(
       db,
       locks,
@@ -2942,7 +2942,7 @@ describe("the device's queue of the page's batches", () => {
       realtime.send(testProject.id, commands, [{ id: "bd_a", rev: 4 }]);
       throw new NetworkError(new TypeError("Failed to fetch"));
     });
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const { doc } = await open(
       db,
@@ -2973,7 +2973,7 @@ describe("the device's queue of the page's batches", () => {
       throw new NetworkError(new TypeError("Failed to fetch"));
     });
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const { doc } = await open(
       db,
@@ -3005,7 +3005,7 @@ describe("the device's queue of the page's batches", () => {
       }
       throw new NetworkError(new TypeError("Failed to fetch"));
     });
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const { doc } = await open(
       db,
@@ -3039,7 +3039,7 @@ describe("the device's queue of the page's batches", () => {
           answer = resolve;
         }),
     );
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const { doc } = await open(
       db,
@@ -3102,7 +3102,7 @@ describe("the device's queue of the page's batches", () => {
       }
       throw new Error(`unexpected ${operation}`);
     });
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const other = await open(db, locks, connection(false));
     await other.doc.send([rename("bd_a", "Pier", 3)]);
@@ -3146,7 +3146,7 @@ describe("the device's queue of the page's batches", () => {
       }
       return applied(2, [{ id: "bd_a", rev: 4 }]);
     });
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     // The tab's queue, which its documents share, as the page's do.
     const queue = deviceQueue(db, {
@@ -3186,7 +3186,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     net.set(true);
     await vi.waitFor(async () => {
@@ -3220,7 +3220,7 @@ describe("the device's queue of the page's batches", () => {
     );
     const net = connection(true);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     await expect(doc.undo()).resolves.toBe(true);
     expect(doc.store.getState().redoable).toBe(1);
@@ -3245,7 +3245,7 @@ describe("the device's queue of the page's batches", () => {
   it("leaves another tab's batches, as it closes, to the page that opens the project next, rather than to the keeper's document, which no page shows, until a page shows that", async () => {
     serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const hub = fakeBroadcast();
     const dbs: OfflineDatabase[] = [];
     const tab = async () => {
@@ -3340,7 +3340,7 @@ describe("the device's queue of the page's batches", () => {
       });
     });
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), connection(true));
+    const { doc } = await open(db, pageLocks(), connection(true));
     let refuse = () => {};
     const saves = vi.spyOn(db, "saveQueued").mockImplementationOnce(
       () =>
@@ -3374,7 +3374,7 @@ describe("the device's queue of the page's batches", () => {
       ]);
     });
     const net = connection(false);
-    const { doc, log } = await open(db, fakeLocks(), net);
+    const { doc, log } = await open(db, pageLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     // The device refuses every write from now on, as Safari's database does
     // once its connection is lost.
@@ -3409,7 +3409,7 @@ describe("the device's queue of the page's batches", () => {
       ]);
     });
     const net = connection(false);
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     // The device is full from now on.
     vi.spyOn(db, "saveQueued").mockRejectedValue(
@@ -3438,7 +3438,7 @@ describe("the device's queue of the page's batches", () => {
     // It has opened before the document asks for it, which waits for no more
     // than the open that the test holds up below, however slow the machine.
     await db.open();
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const { doc } = await open(
       db,
       locks,
@@ -3467,7 +3467,7 @@ describe("the device's queue of the page's batches", () => {
   it("takes none of the batches of a tab that closed once dropped as the device's database opened, which it would hold, having let go of its lock, and send none of", async () => {
     serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const closing = await open(db, locks, net);
     await closing.doc.send([rename("bd_a", "Quay", 3)]);
@@ -3532,7 +3532,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     net.set(true);
     await until(doc, (s) => s.queued === 0);
@@ -3559,7 +3559,7 @@ describe("the device's queue of the page's batches", () => {
     const db = new OfflineDatabase();
     const { doc } = await open(
       db,
-      fakeLocks(),
+      pageLocks(),
       connection(true),
       testSession,
       undefined,
@@ -3585,7 +3585,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     const refusedAt = Date.now();
     net.set(true);
@@ -3610,7 +3610,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     const refusedAt = Date.now();
     net.set(true);
@@ -3625,7 +3625,7 @@ describe("the device's queue of the page's batches", () => {
   it("lets a read go on once the device's database does not open in time as the document takes the batches let go while it took none, and takes them once it opens", async () => {
     serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const { doc } = await open(
       db,
@@ -3666,7 +3666,7 @@ describe("the device's queue of the page's batches", () => {
   it("sends a queued batch made before one that needs review, which holds only those after it", async () => {
     const batches = serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const closed = await open(db, locks, net);
     await closed.doc.send([rename("bd_a", "Quay", 3)]);
@@ -3718,7 +3718,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, pageLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
     await doc.undo();
     expect(shownName(doc)).toBe("Harbour");
@@ -3767,7 +3767,7 @@ describe("the device's queue of the page's batches", () => {
       () => seq,
     );
     const net = connection(true);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const db = new OfflineDatabase();
     const first = await open(
       db,
@@ -3826,7 +3826,7 @@ describe("the device's queue of the page's batches", () => {
   it("shows the batches that the keeper's document takes as a page asks for it once the page's read of a part that it holds resolves, as of a tab that closed meanwhile", async () => {
     serve(() => applied(2, [{ id: "bd_a", rev: 4 }]));
     const net = connection(false);
-    const locks = fakeLocks();
+    const locks = pageLocks();
     const hub = fakeBroadcast();
     const log = createErrorLog();
     const queryClient = createQueryClient(log);
@@ -3891,7 +3891,7 @@ describe("the device's queue of the page's batches", () => {
       log,
       online: () => net.online,
       onConnection: (listener) => net.listen(listener),
-      queue: deviceQueue(db, { secure: true, locks: fakeLocks() }),
+      queue: deviceQueue(db, { secure: true, locks: pageLocks() }),
     });
     onTestFinished(() => documents.close());
     const doc = documents.get(testProject.id);
@@ -3966,7 +3966,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const { doc, log, queryClient } = await open(db, fakeLocks(), net);
+    const { doc, log, queryClient } = await open(db, pageLocks(), net);
     await doc.send([
       { type: "board.create", payload: { id: "bd_new", name: "Quay" } },
     ]);
@@ -4079,7 +4079,7 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(false);
     const db = new OfflineDatabase();
-    const { doc, queryClient } = await open(db, fakeLocks(), net);
+    const { doc, queryClient } = await open(db, pageLocks(), net);
     await doc.send([
       { type: "board.create", payload: { id: "bd_new", name: "Quay" } },
     ]);

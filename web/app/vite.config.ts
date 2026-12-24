@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, type ProxyOptions } from "vite";
+import { defineConfig, type Plugin, type ProxyOptions } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 import { hoverCheck } from "./lint/hover.ts";
 import { webManifest } from "./src/pwa/manifest.ts";
@@ -20,7 +20,7 @@ const outDir = fileURLToPath(
 );
 
 /**
- * What the server replaces, in each response of index.html, with a nonce of
+ * What the server replaces, in each response of an entry page, with a nonce of
  * that response's Content-Security-Policy (server/internal/httpserver,
  * pages.go). Vite writes it as the nonce of the page's scripts and styles,
  * and of a meta element, from which the app reads it for the styles that it
@@ -42,6 +42,48 @@ const apiServer = process.env.STORYCREEP_DEV_API_URL || "http://localhost:8080";
  * http://localhost:8080/, would not be.
  */
 const apiOrigin = new URL(apiServer).origin;
+
+/**
+ * The hosted service's address, which the demo's banner offers to sign up
+ * at (PRD FR-PUB-03), of the variable that the public site's build reads
+ * too (web/site/src/settings.ts), or an empty text for none. A value that
+ * is no http or https URL fails the build, as it does the site's.
+ */
+const hostedURL = process.env.STORYCREEP_SITE_HOSTED_URL?.trim() ?? "";
+if (
+  hostedURL !== "" &&
+  !(URL.canParse(hostedURL) && /^https?:$/.test(new URL(hostedURL).protocol))
+) {
+  throw new Error(
+    `STORYCREEP_SITE_HOSTED_URL: ${JSON.stringify(hostedURL)} is not an absolute http or https URL`,
+  );
+}
+
+/**
+ * The page of the demo (PRD FR-PUB-03), which the server serves at /demo
+ * (server/internal/httpserver/pages.go), an entry page of its own beside
+ * the app's.
+ */
+const demoPage = "demo.html";
+
+/** What the names of the scripts that the demo's page alone loads begin with, in assetsDir. */
+const demoScript = "demo-";
+
+/**
+ * Leaves the app's web manifest, which vite-plugin-pwa links every page to,
+ * out of the demo's page, which installs no app.
+ */
+const demoWithoutManifest: Plugin = {
+  name: "storycreep:demo-without-manifest",
+  enforce: "post",
+  transformIndexHtml: {
+    order: "post",
+    handler: (html, { filename }) =>
+      filename.endsWith(demoPage)
+        ? html.replace(/\s*<link rel="manifest"[^>]*>/, "")
+        : html,
+  },
+};
 
 /**
  * The directory of the build where Vite writes the files whose names hold a
@@ -122,7 +164,14 @@ export default defineConfig({
       includeManifestIcons: false,
       injectManifest: {
         globPatterns: ["**/*"],
-        globIgnores: ["manifest.webmanifest"],
+        // The demo's page is the public site's, outside the worker's scope,
+        // so the worker would keep it, and the scripts that it alone loads,
+        // for no page (PRD FR-PUB-03).
+        globIgnores: [
+          "manifest.webmanifest",
+          demoPage,
+          `${assetsDir}/${demoScript}*.js`,
+        ],
         // The list names the entry page by the path that the server answers
         // with it, /app/, rather than by the file's name, which the server
         // redirects to /app/.
@@ -137,11 +186,29 @@ export default defineConfig({
       },
       devOptions: { enabled: false },
     }),
+    demoWithoutManifest,
   ],
+  define: { __STORYCREEP_HOSTED_URL__: JSON.stringify(hostedURL) },
   html: { cspNonce },
   // Vite would write a small image or font as a data: URL, which the entry
   // page's Content-Security-Policy refuses: every file is one of the build.
-  build: { outDir, assetsDir, emptyOutDir: true, assetsInlineLimit: 0 },
+  build: {
+    outDir,
+    assetsDir,
+    emptyOutDir: true,
+    assetsInlineLimit: 0,
+    rolldownOptions: {
+      input: ["index.html", demoPage].map((page) =>
+        fileURLToPath(new URL(page, import.meta.url)),
+      ),
+      output: {
+        // The demo's entry is named after its page, as demo-….js, and what
+        // it loads for itself alone, src/demo/start.tsx, beside it.
+        chunkFileNames: ({ facadeModuleId }) =>
+          `${assetsDir}/${facadeModuleId?.includes("/src/demo/") ? demoScript : ""}[name]-[hash].js`,
+      },
+    },
+  },
   server: {
     proxy: {
       "/api": { ...proxy, ws: true },

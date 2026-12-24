@@ -42,6 +42,8 @@ COPY web/app/ web/app/
 COPY schema/unicode/fold.json schema/unicode/tables.json schema/unicode/
 COPY schema/published/v1/ schema/published/v1/
 COPY schema/save-state/v1/ schema/save-state/v1/
+# The sample project, which the demo's script holds (PRD FR-PUB-03).
+COPY server/internal/sample/the-lighthouse-keeper.zip server/internal/sample/
 # Vite writes the bundle to server/internal/webassets/dist/app.
 RUN pnpm --filter @storycreep/app build
 # The site's sources, the release notes that its changelog lists (PRD

@@ -9,11 +9,14 @@
 // that the account may no longer read, opens the project list instead, and
 // a browser whose storage throws, as in a private window, or holds what this
 // code did not write, keeps nothing, rather than keep the app from starting.
+// The demo keeps its own in its own storage, and never the cookie, which the
+// server reads (demo/mode.ts).
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { notFoundBy } from "../api";
 import type { CanvasView, SavedView } from "../canvas/controller";
 import { maxZoom, minZoom } from "../canvas/viewport";
+import { deviceStorage, isDemo } from "../demo/mode";
 import { type ProjectReads, readBoard } from "./queries";
 
 /** What the device last showed an account: a board of a project, and what the canvas showed of it, once it had. */
@@ -111,7 +114,7 @@ function viewOf(value: unknown): SavedView | undefined {
 export function lastOpened(userId: string): LastOpened | undefined {
   let value: unknown;
   try {
-    const kept = localStorage.getItem(storageKey(userId));
+    const kept = deviceStorage().getItem(storageKey(userId));
     value = kept === null ? undefined : JSON.parse(kept);
   } catch {
     return undefined;
@@ -141,7 +144,7 @@ function keep(userId: string, last: LastOpened, renew = false): void {
     return;
   }
   try {
-    localStorage.setItem(storageKey(userId), JSON.stringify(last));
+    deviceStorage().setItem(storageKey(userId), JSON.stringify(last));
   } catch {
     // A browser that keeps nothing, as a private window's, opens the
     // project list next, as a device that never showed the board does.
@@ -203,7 +206,7 @@ export function rememberView(
 export function forgetLastOpened(userId: string, boardId: string): void {
   if (lastOpened(userId)?.boardId === boardId) {
     try {
-      localStorage.removeItem(storageKey(userId));
+      deviceStorage().removeItem(storageKey(userId));
     } catch {
       // A browser whose storage throws keeps nothing to forget.
     }
@@ -248,7 +251,8 @@ function cookieEntriesOf(): string[] {
  * Writes the cookie with entry, if it is not undefined, as the account
  * userId's, first, and the entries of the other accounts after it, the
  * most recent of them, or removes the cookie once it has none: where that
- * changes it, or if renew, so that it lasts from now. The page's own scheme
+ * changes it, or if renew, so that it lasts from now; nothing on the demo's
+ * page, whose board is no server's. The page's own scheme
  * says whether it is Secure, as an https page's is, and __Host- prefixed
  * (cookieName): the cookie holds no secret, and goes to the page's own host
  * alone.
@@ -258,6 +262,9 @@ function writeCookie(
   entry: string | undefined,
   renew = false,
 ): void {
+  if (isDemo()) {
+    return;
+  }
   const was = cookieEntriesOf();
   const others = was.filter((e) => !isEntryOf(e, userId));
   const entries = (entry === undefined ? others : [entry, ...others]).slice(

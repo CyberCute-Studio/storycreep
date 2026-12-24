@@ -242,6 +242,75 @@ func TestPagesOfBundle(t *testing.T) {
 	}
 }
 
+// TestDemo checks the demo's entry page (PRD FR-PUB-03): at /demo while the
+// public site is on, with a nonce of its own in each response, for no search
+// engine, with a session as without one, which leads to no board as / does;
+// at /demo alone, which /demo/ and the file's own path in the bundle redirect
+// to; and nowhere with the public site off, nor from a binary whose bundle
+// does not have it, as the placeholder's.
+//
+// Verifies: FR-PUB-03/AC1, FR-PUB-04/AC1
+func TestDemo(t *testing.T) {
+	entry := []byte(`<!doctype html><title>app</title><script nonce="` + noncePlaceholder + `"></script>`)
+	demo := []byte(`<!doctype html><title>demo</title><script nonce="` + noncePlaceholder + `"></script>`)
+	bundle := fstest.MapFS{"index.html": {Data: entry}, "demo.html": {Data: demo}}
+	site := fstest.MapFS{"index.html": {Data: []byte("site")}}
+	muxOf := func(app fs.FS, publicSite bool) *api.Mux {
+		m := api.NewMux(api.MuxOptions{
+			Middleware: []func(http.Handler) http.Handler{securityHeaders(false), noindexApp},
+		})
+		registerPages(m, app, site, publicSite, testOrigin, func(http.ResponseWriter, *http.Request) (string, bool) {
+			return "/app/projects/prj_1", true
+		})
+		return m
+	}
+
+	t.Run("on", func(t *testing.T) {
+		m := muxOf(bundle, true)
+		nonces := map[string]bool{}
+		for _, path := range []string{"/demo", "/demo?x=1"} {
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				res := do(m, method, path, nil)
+				nonce := checkEntry(t, method, path, res, demo)
+				if nonces[nonce] {
+					t.Errorf("%s %s: the nonce %s of an earlier response", method, path, nonce)
+				}
+				nonces[nonce] = true
+				if got := res.header.Get("X-Robots-Tag"); got != "noindex" {
+					t.Errorf("%s %s: X-Robots-Tag %q, want noindex", method, path, got)
+				}
+			}
+		}
+		for path, want := range map[string]string{
+			"/demo/": "/demo", "/demo/?x=1": "/demo?x=1", "/app/demo.html": "/demo", "/app/demo.html?x=1": "/demo?x=1",
+		} {
+			res := do(m, http.MethodGet, path, nil)
+			if res.status != http.StatusMovedPermanently || res.header.Get("Location") != want {
+				t.Errorf("GET %s: status %d, Location %q; want 301 to %s", path, res.status,
+					res.header.Get("Location"), want)
+			}
+		}
+		// Its pages are in the address's fragment, so there is none under it.
+		if res := do(m, http.MethodGet, "/demo/projects", nil); res.status != http.StatusNotFound {
+			t.Errorf("GET /demo/projects: status %d, want 404", res.status)
+		}
+	})
+
+	for name, m := range map[string]*api.Mux{
+		"off":               muxOf(bundle, false),
+		"not in the bundle": muxOf(fstest.MapFS{"index.html": {Data: entry}}, true),
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, path := range []string{"/demo", "/demo/", "/app/demo.html"} {
+				res := do(m, http.MethodGet, path, nil)
+				if res.status != http.StatusNotFound || res.code() != api.CodeNotFound {
+					t.Errorf("GET %s: status %d, code %q; want 404 not_found", path, res.status, res.code())
+				}
+			}
+		})
+	}
+}
+
 // TestShellPaths checks the paths of schema/app-shell/paths.json, which the
 // web app's service worker runs too (web/app/src/sw/shell.ts): the server
 // answers each of entry with the entry page, which the worker answers a
@@ -266,6 +335,7 @@ func TestShellPaths(t *testing.T) {
 		noncePlaceholder + `"></script>`)
 	app := fstest.MapFS{
 		"index.html":           {Data: page},
+		"demo.html":            {Data: page},
 		"favicon.svg":          {Data: []byte("<svg></svg>")},
 		"manifest.webmanifest": {Data: []byte("{}")},
 		"sw.js":                {Data: []byte("export {};")},

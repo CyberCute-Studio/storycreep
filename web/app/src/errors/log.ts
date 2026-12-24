@@ -5,6 +5,7 @@
 
 import { ApiError } from "@storycreep/shared/api";
 import { useSyncExternalStore } from "react";
+import { isDemo } from "../demo/mode";
 
 /** Where an error was caught. */
 export type ErrorSource = "error" | "rejection" | "render" | "request";
@@ -48,7 +49,8 @@ export interface LoggedError extends ErrorDetails {
   /**
    * The page that was open, as its URL without its query or fragment, which
    * may hold a link's secret, as the fragment of a link that resets a
-   * password does (plan note N26), and which a report must not give away.
+   * password does (plan note N26), and which a report must not give away;
+   * but a page of the demo's has the fragment that names it (currentPage).
    */
   page: string;
   /** How many times in a row it happened. */
@@ -135,10 +137,14 @@ export function createErrorLog(options: ErrorLogOptions = {}): ErrorLog {
   };
 }
 
-/** Returns the URL of the page that is open, without its query or fragment. */
+/** Returns the URL of the page that is open, without its query or fragment, but, on the demo's page, with the fragment, which names the page there and holds no secret, up to that page's own query. */
 function currentPage(): string {
   const location = globalThis.location;
-  return location === undefined ? "" : location.origin + location.pathname;
+  if (location === undefined) {
+    return "";
+  }
+  const [page] = isDemo() ? location.hash.split("?") : [""];
+  return location.origin + location.pathname + page;
 }
 
 /**

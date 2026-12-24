@@ -3,8 +3,14 @@
 // routeTree.gen.ts, under /app, where the server serves the app.
 
 import type { QueryClient } from "@tanstack/react-query";
-import { createRouter, parseSearchWith } from "@tanstack/react-router";
+import {
+  createBrowserHistory,
+  createHashHistory,
+  createRouter,
+  parseSearchWith,
+} from "@tanstack/react-router";
 import type { i18n as I18n } from "i18next";
+import type { Demo } from "./demo/react";
 import type { Documents } from "./document/documents";
 import type { Realtime } from "./document/realtime";
 import type { OfflineKeeper } from "./offline/keeper";
@@ -47,6 +53,12 @@ export interface RouterContext {
    * the account's screens, or none, as in a test that gives none.
    */
   offline?: OfflineKeeper;
+  /**
+   * The demo that the page is (PRD FR-PUB-03), whose banner the shell shows,
+   * and which leaves out of the pages what needs an account, or none, on the
+   * app's.
+   */
+  demo?: Demo;
 }
 
 /**
@@ -65,14 +77,24 @@ export const parseSearch = parseSearchWith((value) =>
   value.startsWith('"') ? JSON.parse(value) : value,
 );
 
-/** Returns the app's router. */
+/**
+ * Returns the app's router: of the pages under /app, whose addresses are
+ * the browser's own, but for the demo's, which are all pages of /demo, one
+ * file, which a host of static files serves as the server does, and so are
+ * in the address's fragment, as /demo#/projects/prj_…. The demo's keeps no
+ * scroll positions, which the router keeps in the tab's session storage
+ * under a key of its own, where the demo keeps nothing but under its own
+ * (demo/store.ts).
+ */
 export function createAppRouter(context: RouterContext) {
+  const demo = context.demo !== undefined;
   const router = createRouter({
     routeTree,
-    basepath: "/app",
+    basepath: demo ? "/" : "/app",
+    history: demo ? createHashHistory() : createBrowserHistory(),
     context,
     parseSearch,
-    scrollRestoration: true,
+    scrollRestoration: !demo,
     // An error that the root route's error page could not show, as one of
     // that page itself, reaches the app's CrashBoundary, which shows the
     // error console, rather than the router's own boundary, whose page is in

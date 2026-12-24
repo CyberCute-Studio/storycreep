@@ -7,6 +7,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useDemo } from "../demo/react";
 import { focusIsNowhere } from "../shell/focus";
 import { Button } from "../ui/Button";
 import { ariaKeyShortcuts } from "./keys";
@@ -36,10 +37,15 @@ function focused(): HTMLElement | null {
     : null;
 }
 
-/** Registers the app's own commands while signedIn, and shows their dialogs. */
+/**
+ * Registers the app's own commands while signedIn, and shows their dialogs:
+ * on the demo's page, which has no account, those that go to the account's
+ * pages cannot run (PRD FR-PUB-03).
+ */
 export function AppCommands({ signedIn }: { signedIn: boolean }) {
   const registry = useRegistry();
   const navigate = useNavigate();
+  const enabled = useDemo() === undefined;
   const [palette, setPalette] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
@@ -62,10 +68,17 @@ export function AppCommands({ signedIn }: { signedIn: boolean }) {
               setShortcuts(true);
             },
           },
-          "go.projects": { run: () => void navigate({ to: "/projects" }) },
-          "go.account": { run: () => void navigate({ to: "/account" }) },
+          "go.projects": {
+            run: () => void navigate({ to: "/projects" }),
+            enabled,
+          },
+          "go.account": {
+            run: () => void navigate({ to: "/account" }),
+            enabled,
+          },
           "go.notifications": {
             run: () => void navigate({ to: "/notifications" }),
+            enabled,
           },
         }
       : {},
@@ -85,7 +98,7 @@ export function AppCommands({ signedIn }: { signedIn: boolean }) {
         open={shortcuts}
         opener={tableOpener}
         onOpenChange={setShortcuts}
-        signedIn={signedIn}
+        signedIn={signedIn && enabled}
       />
     </>
   );

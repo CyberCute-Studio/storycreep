@@ -28,6 +28,10 @@ import { otherAppliers } from "./appliers/other";
 import { variableAppliers } from "./appliers/variable";
 import type { Draft } from "./doc";
 
+// What the server derives from a name, which the demo's rules make unique
+// (demo/rules.ts), exported here as those are.
+export { derivedSlug } from "./appliers/board";
+export { derivedKey } from "./appliers/component";
 // Whether a draft's batch changes what the names of expressions name, which
 // orders it among the changes of the device's queue (review.ts), and the
 // order of a branch's outputs (reconcile.ts), exported here, as the appliers

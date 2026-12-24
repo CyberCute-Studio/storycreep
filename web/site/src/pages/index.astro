@@ -1,9 +1,10 @@
 ---
 // The home page (PRD FR-PUB-01, J1 step 1): what Storycreep is, the
 // cross-conversation problem that it solves, the tool in three annotated
-// screenshots, and the ways to start, self-hosting always and the hosted
-// service once the build names it (settings.ts), in the language of its
-// path, as every page of the site (pages/cs/, locales.ts).
+// screenshots, and the ways to start, the demo, which runs in the browser
+// alone (FR-PUB-03), and self-hosting always, and the hosted service once
+// the build names it (settings.ts), in the language of its path, as every
+// page of the site (pages/cs/, locales.ts).
 
 import { HOME_TYPE } from "../check";
 import Screenshot from "../components/Screenshot.astro";
@@ -60,8 +61,13 @@ const games = [
     <p class="mt-5 max-w-2xl text-lg text-fg-muted">{t("site.home.lead")}</p>
     <div class="mt-8 flex flex-wrap gap-3">
       <a
-        href="/self-hosting"
+        href="/demo"
         class="rounded-md bg-accent px-4 py-2.5 font-medium text-accent-fg no-underline hover:bg-accent-hover hover:text-accent-fg"
+        >{t("site.cta.demo")}</a
+      >
+      <a
+        href="/self-hosting"
+        class="rounded-md border border-border px-4 py-2.5 font-medium text-fg no-underline hover:bg-surface-hover hover:text-fg"
         >{t("site.cta.self_host")}</a
       >
       {l.hosted && (

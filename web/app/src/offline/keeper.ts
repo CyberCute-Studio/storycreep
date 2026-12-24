@@ -219,10 +219,39 @@ export function tabsBroadcast(): Broadcast | undefined {
   };
 }
 
+/**
+ * Returns the reads of what db keeps, which the page's queries read once
+ * the server does not answer (offline/kept.ts): none where the database
+ * does not open within openWait, as a browser's open of it may never
+ * settle, which would else keep the page loading, rather than show that the
+ * server does not answer (copySource); and of the copies of this version's
+ * format alone, which a document starts from (copyFormat).
+ */
+export function readsOf(db: OfflineDatabase): KeptReads {
+  const opensSoon = () => opensWithin(db, openWait);
+  return {
+    session: async () => ((await opensSoon()) ? db.session() : undefined),
+    project: async (userId, projectId) =>
+      (await opensSoon())
+        ? (await db.copies(userId)).find(
+            (c) => c.format === copyFormat && c.project_id === projectId,
+          )?.project
+        : undefined,
+    workspace: async (userId, workspaceId) =>
+      (await opensSoon())
+        ? (await db.copies(userId)).find(
+            (c) => c.format === copyFormat && c.workspace.id === workspaceId,
+          )?.workspace
+        : undefined,
+  };
+}
+
 /** The device's pins and copies of the page's account. */
 export class OfflineKeeper {
   readonly store: StoreApi<OfflineState>;
   readonly db: OfflineDatabase;
+  /** The reads of what the device keeps (readsOf). */
+  readonly reads: KeptReads;
   readonly options: KeeperOptions;
   readonly now: () => string;
   /** The projects whose copies this tab keeps, once it is the writer, by their IDs. */
@@ -245,6 +274,7 @@ export class OfflineKeeper {
   constructor(options: KeeperOptions) {
     this.options = options;
     this.db = options.db ?? new OfflineDatabase();
+    this.reads = readsOf(this.db);
     this.now = options.now ?? (() => new Date().toISOString());
     this.pace = new Pace(
       options.pace?.burst ?? readBurst,
@@ -255,36 +285,6 @@ export class OfflineKeeper {
       userId: undefined,
       pins: new Map(),
     }));
-  }
-
-  /**
-   * The reads of what the device keeps, which the page's queries read once
-   * the server does not answer (offline/kept.ts): none where the device's
-   * database does not open within openWait, as a browser's open of it may
-   * never settle, which would else keep the page loading, rather than show
-   * that the server does not answer (copySource); and of the copies of this
-   * version's format alone, which a document starts from (copyFormat).
-   */
-  readonly reads: KeptReads = {
-    session: async () =>
-      (await this.opensSoon()) ? this.db.session() : undefined,
-    project: async (userId, projectId) =>
-      (await this.opensSoon())
-        ? (await this.db.copies(userId)).find(
-            (c) => c.format === copyFormat && c.project_id === projectId,
-          )?.project
-        : undefined,
-    workspace: async (userId, workspaceId) =>
-      (await this.opensSoon())
-        ? (await this.db.copies(userId)).find(
-            (c) => c.format === copyFormat && c.workspace.id === workspaceId,
-          )?.workspace
-        : undefined,
-  };
-
-  /** Resolves to whether the device's database opens within openWait. */
-  private opensSoon(): Promise<boolean> {
-    return opensWithin(this.db, openWait);
   }
 
   /** Resolves once the next read of the downloads of the copies may be made, at their pace (Pace). */

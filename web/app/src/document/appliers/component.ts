@@ -18,6 +18,7 @@ import { zeroOf } from "../../content/values";
 import { compareChildren } from "../../project/orderkey";
 import { type Appliers, canonical } from "../apply";
 import { type ComponentEntry, type Draft, typeOfAttribute } from "../doc";
+import { asciiWords } from "./names";
 import {
   folderChildren,
   idOrNone,
@@ -56,7 +57,7 @@ const maxSuffixLength = 10;
  * one of a batch that applied though no answer came to it, which the page
  * has read since, has the key that it is held with.
  */
-function derivedKey(
+export function derivedKey(
   id: string,
   name: string,
   fallback: string,
@@ -96,12 +97,7 @@ function derivedKey(
  * if it starts with a digit, or fallback for none.
  */
 function keyOf(name: string, fallback: string): string {
-  const key = name
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
+  const key = asciiWords(name, "_");
   if (key === "") {
     return fallback;
   }

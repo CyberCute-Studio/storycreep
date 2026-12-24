@@ -1,5 +1,6 @@
 import { ApiError } from "@storycreep/shared/api";
 import { describe, expect, it, vi } from "vitest";
+import { runAsDemo } from "../demo/mode";
 import { createErrorLog, describeError } from "./log";
 
 const at = new Date("2026-11-01T12:00:00Z");
@@ -37,6 +38,23 @@ describe("createErrorLog", () => {
       history.pushState(null, "", before);
     }
     expect(l.entries()[0]?.page).toBe(`${location.origin}/app/reset-password`);
+  });
+
+  // Verifies: FR-PUB-03/AC2
+  it("records which page of the demo's it is, which its fragment holds, without that page's query", () => {
+    const l = createErrorLog({ now: () => at });
+    const before = location.href;
+    const asPage = runAsDemo();
+    history.pushState(null, "", "/demo#/projects/prj_1/boards/bd_1?node=nd_1");
+    try {
+      l.record("error", new Error("a"));
+    } finally {
+      asPage();
+      history.pushState(null, "", before);
+    }
+    expect(l.entries()[0]?.page).toBe(
+      `${location.origin}/demo#/projects/prj_1/boards/bd_1`,
+    );
   });
 
   it("counts an error that happens again in a row as one entry", () => {

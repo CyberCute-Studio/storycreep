@@ -25,8 +25,20 @@ const appPrefix = "/app/"
 // public/ there, whose name has none).
 const appAssets = "assets/"
 
-// noncePlaceholder is what the tool's entry page, index.html, holds where
-// each response of it has the nonce of the response's
+// demoPage is the entry page of the demo (PRD FR-PUB-03), the editor on the
+// sample project, which keeps everything in the visitor's browser and asks
+// the server for nothing: a file of the tool's bundle beside its own entry
+// page (demoPage, in web/app/vite.config.ts), which the placeholder of a
+// binary built without the bundle does not have. The server serves it at
+// demoPath, as a page of the public site, whose pages of the demo are in the
+// address's fragment, so that a host of static files can serve it too.
+const (
+	demoPage = "demo.html"
+	demoPath = "/demo"
+)
+
+// noncePlaceholder is what the tool's entry page, index.html, and the demo's
+// hold where each response of them has the nonce of the response's
 // Content-Security-Policy: Vite writes it as the nonce of the page's scripts
 // and styles, and of a meta element that the app reads it from
 // (web/app/vite.config.ts).
@@ -94,7 +106,9 @@ func typeOf(name string) fileType {
 // server's public URL (registerSite), with its home page at /. With the
 // public site off, / is the tool's entry page, whose router shows its
 // sign-in screen there, and which no search engine indexes, and robots.txt
-// keeps crawlers out of the whole instance (PRD FR-PUB-04, NFR-SEO-05).
+// keeps crawlers out of the whole instance (PRD FR-PUB-04, NFR-SEO-05). The
+// demo's entry page is served with the public site alone, at /demo, which no
+// search engine indexes either, for a session as for none (registerDemo).
 // /login redirects to the sign-in screen, with the request's query, whose
 // redirect names where signing in goes back to. An authenticated request to
 // / or /login goes where land says instead (FR-PUB-05), with a 302, whatever
@@ -128,6 +142,7 @@ func registerPages(m *api.Mux, app, site fs.FS, publicSite bool, origin string, 
 		}
 		siteFiles = newFiles(site)
 		registerSite(m, site, siteFiles)
+		registerDemo(m, app)
 	} else {
 		m.HandlePage("/robots.txt", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			h := w.Header()
@@ -165,11 +180,7 @@ func registerPages(m *api.Mux, app, site fs.FS, publicSite bool, origin string, 
 	// there, and so does /app/index.html, whose path the app's router has no
 	// page of.
 	toApp := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		target := appPrefix
-		if r.URL.RawQuery != "" {
-			target += "?" + r.URL.RawQuery
-		}
-		http.Redirect(w, r, target, http.StatusMovedPermanently)
+		redirectTo(w, r, appPrefix)
 	})
 	m.HandlePage("/app", toApp)
 	m.HandlePage(appPrefix+"*", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -179,6 +190,13 @@ func registerPages(m *api.Mux, app, site fs.FS, publicSite bool, origin string, 
 			serveEntry(w, entry)
 		case name == "index.html":
 			toApp(w, r)
+		case name == demoPage:
+			// The file as it is has no nonce that a policy allows.
+			if publicSite && isFile(app, demoPage) {
+				redirectTo(w, r, demoPath)
+				return
+			}
+			api.WriteError(w, r, api.NewError(api.CodeNotFound))
 		case !fs.ValidPath(strings.TrimSuffix(name, "/")):
 			// A path with . or .. in it, or an empty segment, names no page.
 			api.WriteError(w, r, api.NewError(api.CodeNotFound))
@@ -196,6 +214,34 @@ func registerPages(m *api.Mux, app, site fs.FS, publicSite bool, origin string, 
 	}))
 }
 
+// registerDemo registers the demo's entry page, of the tool's bundle app, at
+// /demo, and a redirect to it from /demo/, if the bundle has it.
+func registerDemo(m *api.Mux, app fs.FS) {
+	page, err := fs.ReadFile(app, demoPage)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		// The bundle is embedded in the binary, whose files can be read.
+		panic(err)
+	}
+	m.HandlePage(demoPath, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Robots-Tag", "noindex")
+		serveEntry(w, page)
+	}))
+	m.HandlePage(demoPath+"/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectTo(w, r, demoPath)
+	}))
+}
+
+// redirectTo redirects r to target for good, with the request's query.
+func redirectTo(w http.ResponseWriter, r *http.Request, target string) {
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	http.Redirect(w, r, target, http.StatusMovedPermanently)
+}
+
 // entryPolicy is the Content-Security-Policy of a response of the tool's
 // entry page: the server's, with the response's nonce added to the sources
 // of scripts and styles (PRD NFR-SEC-09), which the page's own scripts and
@@ -206,14 +252,14 @@ func entryPolicy(nonce string) string {
 	return contentSecurityPolicy + "; script-src " + source + "; style-src " + source
 }
 
-// serveEntry answers with the tool's entry page, page, whose nonce
-// placeholders hold a new nonce, which the response's Content-Security-Policy
-// allows. The nonce is 130 random bits, as base32, whose letters and digits
-// are among those of a nonce's base64 (CSP Level 3). No HTTP cache stores the
-// page, since each response has a nonce of its own; the app's service worker
-// keeps it, and gives each of its own answers of it a new nonce, of the same
-// form, in place of this one, in the page and in the policy alike
-// (web/app/src/sw/shell.ts).
+// serveEntry answers with page, the tool's entry page or the demo's, whose
+// nonce placeholders hold a new nonce, which the response's
+// Content-Security-Policy allows. The nonce is 130 random bits, as base32,
+// whose letters and digits are among those of a nonce's base64 (CSP Level 3).
+// No HTTP cache stores the page, since each response has a nonce of its own;
+// the app's service worker keeps the tool's, and gives each of its own
+// answers of it a new nonce, of the same form, in place of this one, in the
+// page and in the policy alike (web/app/src/sw/shell.ts).
 func serveEntry(w http.ResponseWriter, page []byte) {
 	nonce := rand.Text()
 	body := bytes.ReplaceAll(page, []byte(noncePlaceholder), []byte(nonce))

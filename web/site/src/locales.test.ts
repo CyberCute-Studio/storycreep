@@ -82,6 +82,7 @@ describe("the site's languages", () => {
       ["/sitemap.xml", "/sitemap.xml"],
       ["/_astro/canvas.abc.avif", "/_astro/canvas.abc.avif"],
       ["/login", "/login"],
+      ["/demo", "/demo"],
       ["/app", "/app"],
       ["/app/projects", "/app/projects"],
       ["/api/v1/openapi.json", "/api/v1/openapi.json"],

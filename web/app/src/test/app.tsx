@@ -38,11 +38,10 @@ import { copySource, OfflineDatabase, openWait } from "../offline/db";
 import { OfflineKeeper } from "../offline/keeper";
 import { keepReads } from "../offline/kept";
 import { onConnection } from "../offline/online";
-import { deviceQueue } from "../offline/queue";
+import { deviceQueue, pageLocks } from "../offline/queue";
 import type { AppShell } from "../pwa/worker";
 import { parseSearch } from "../router";
 import { routeTree } from "../routeTree.gen";
-import { fakeLocks } from "./locks";
 
 /** An instance whose setup has completed, which anyone may register on. */
 export const testInstance: InstanceBody = {
@@ -174,7 +173,7 @@ export function renderApp(path: string, options: RenderAppOptions = {}) {
         ? undefined
         : deviceQueue(offlineDb, {
             secure,
-            locks: fakeLocks(),
+            locks: pageLocks(),
             storage: window.localStorage,
           }),
   });

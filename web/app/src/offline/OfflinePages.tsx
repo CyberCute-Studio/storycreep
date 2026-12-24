@@ -17,6 +17,7 @@
 
 import { formatDateTime } from "@storycreep/shared/i18n";
 import { useTranslation } from "react-i18next";
+import { useDemo } from "../demo/react";
 import { useDocuments } from "../document/react";
 import { TextLink } from "../ui/Page";
 import { useOnline } from "./online";
@@ -36,6 +37,11 @@ export const offlineRoutes: ReadonlySet<string> = new Set([
   "/projects/$projectId",
   "/account/offline",
 ]);
+
+/** The routes that the demo's page shows (PRD FR-PUB-03), which is offline for good: those above but the storage panel, which is of the projects that an account keeps on the device. */
+export const demoRoutes: ReadonlySet<string> = new Set(
+  [...offlineRoutes].filter((route) => route !== "/account/offline"),
+);
 
 /**
  * The routes of a project's pages that read its document, which the
@@ -107,9 +113,10 @@ export function OfflineNotice({
   );
 }
 
-/** What a page that reads the server alone shows in its place while the browser has no connection. */
+/** What a page that reads the server alone shows in its place while the browser has no connection, or on the demo's page, with the way back to its project. */
 export function NeedsConnection() {
   const { t } = useTranslation();
+  const demo = useDemo();
   return (
     <div className="space-y-2">
       <h1 className="text-2xl font-semibold">
@@ -117,7 +124,11 @@ export function NeedsConnection() {
       </h1>
       <p>{t("offline.needs_connection.body")}</p>
       <p>
-        <KeptLink />
+        {demo === undefined ? (
+          <KeptLink />
+        ) : (
+          <TextLink to="/">{t("demo.project_link")}</TextLink>
+        )}
       </p>
     </div>
   );

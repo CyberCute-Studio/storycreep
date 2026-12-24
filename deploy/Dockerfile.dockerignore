@@ -1,5 +1,6 @@
 # The build context of deploy/Dockerfile is the repository's root. Only the
 # sources of the server, of the web app, and of the public site go into it,
+# among the server's the sample project, which the app's demo holds too,
 # with the release notes that the site lists, the documents of the
 # repository that its documentation shows (web/site/src/docs.ts), and the
 # sources of its references, the OpenAPI document and every JSON Schema of
