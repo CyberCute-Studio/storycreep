@@ -1,5 +1,5 @@
 // What the web app asks the server of the playtest links of a project (PRD
-// FR-PLAY-07, plan item 135, note N149): the links that its editors make,
+// FR-PLAY-07, plan item 135, note N151): the links that its editors make,
 // list, and revoke, and, of a link's own page, which needs no account, the
 // release that the link opens, and the feedback that its tester leaves.
 

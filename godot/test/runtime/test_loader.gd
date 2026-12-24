@@ -82,6 +82,23 @@ func test_each_problem_of_the_manifest_and_the_projects_files_fails_the_load():
 		["a signal twice", func(): _change(SETTINGS, func(s): s.signals = ["bell", "bell"]),
 			INVALID, SETTINGS, "/signals/1"],
 		["an empty signal", func(): _change(SETTINGS, func(s): s.signals = [""]), INVALID, SETTINGS, "/signals/0"],
+		["functions that are no array", func(): _change(SETTINGS, func(s): s.functions = {}), INVALID, SETTINGS,
+			"/functions"],
+		["a function without pure", func(): _declare({"name": "f", "parameters": [], "returns": "int"}), INVALID,
+			SETTINGS, "/functions/0"],
+		["a function's type that the format does not have", func(): _declare({"name": "f", "parameters": [],
+			"pure": true, "returns": "list"}), UNKNOWN, SETTINGS, "/functions/0/returns"],
+		["a parameter's type that the format does not have", func(): _declare({"name": "f",
+			"parameters": [{"name": "a", "type": "text"}], "pure": true, "returns": "int"}), UNKNOWN, SETTINGS,
+			"/functions/0/parameters/0/type"],
+		["a parameter without a name", func(): _declare({"name": "f", "parameters": [{"type": "int"}], "pure": true,
+			"returns": "int"}), INVALID, SETTINGS, "/functions/0/parameters/0"],
+		["a function of more than 8 parameters", func(): _declare({"name": "f", "parameters": range(9).map(func(i):
+			return {"name": "p%d" % i, "type": "int"}), "pure": true, "returns": "int"}), INVALID, SETTINGS,
+			"/functions/0/parameters"],
+		["two functions of a name", func(): _change(SETTINGS, func(s): s.functions = [
+			{"name": "f", "parameters": [], "pure": true, "returns": "int"},
+			{"name": "f", "parameters": [], "pure": false, "returns": "bool"}]), INVALID, SETTINGS, "/functions/1/name"],
 		["a variable's type that the format does not have", func(): _change(VARIABLES, func(v):
 			v.variables[0].type = "list"), UNKNOWN, VARIABLES, "/variables/0/type"],
 		["an int's default that is not whole", func(): _change(VARIABLES, func(v): v.variables[5].default = 2.5),
@@ -200,6 +217,11 @@ func test_each_problem_of_the_manifest_and_the_projects_files_fails_the_load():
 		assert_null(StorycreepProject.load(GAME, error), c[0])
 		assert_eq([error.get("code"), error.get("context", {}).get("file"), error.get("context", {}).get("pointer")],
 			[c[2], c[3], c[4]], "%s: %s" % [c[0], error.get("message")])
+
+
+# _declare has the settings declare the host function f alone.
+func _declare(f: Dictionary) -> void:
+	_change(SETTINGS, func(s): s.functions = [f])
 
 
 func test_each_problem_of_a_board_fails_its_board_alone():

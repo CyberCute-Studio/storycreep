@@ -3,7 +3,8 @@
 // server/internal/expr's Project.
 
 import { isCanonicalId } from "../ids";
-import { isKey } from "./ast";
+import { isKey, MAX_ARGUMENTS } from "./ast";
+import type { HostFunction } from "./builtins";
 import { UsageError } from "./error";
 
 /**
@@ -94,7 +95,8 @@ function projectError(message: string): UsageError {
 /**
  * What a project's expressions can name: its variables, global and of each
  * board, its components and their attributes, and its nodes, those that are
- * not in the trash, by their keys and IDs. Project.of returns one, and with
+ * not in the trash, by their keys and IDs, and the host functions that it
+ * declares, by their names. Project.of returns one, and with
  * one of another's names and a board's, which check reads and never changes,
  * so that one Project serves every expression of the project.
  */
@@ -111,11 +113,13 @@ export class Project {
   private readonly componentIds: Map<string, ComponentEntry>;
   // nodes say of each node, by its ID, whether it is a jumper.
   private readonly nodes = new Map<string, boolean>();
+  // functions are the host functions by their names.
+  private readonly functions: Map<string, HostFunction>;
   // base is the Project that with added this one's names to, or undefined
   // for one that Project.of returns. A Project that with returns shares
-  // base's globals and components, and its other maps hold what with added
-  // alone, so that a read of a board's variables, of a key's boards, of a
-  // variable by its ID, or of a node goes on to base's.
+  // base's globals, components, and functions, and its other maps hold what
+  // with added alone, so that a read of a board's variables, of a key's
+  // boards, of a variable by its ID, or of a node goes on to base's.
   private readonly base: Project | undefined;
 
   private constructor(base: Project | undefined) {
@@ -123,25 +127,28 @@ export class Project {
     this.globals = base?.globals ?? new Map();
     this.components = base?.components ?? new Map();
     this.componentIds = base?.componentIds ?? new Map();
+    this.functions = base?.functions ?? new Map();
   }
 
   /** A Project that names nothing. */
   static readonly EMPTY: Project = new Project(undefined);
 
   /**
-   * Returns the Project of the variables, the components, and the nodes, or
-   * throws a UsageError of the kind project for what is not a project's: an
-   * ID that is not one of its entity's, in its canonical spelling, a key that
-   * is not an identifier, a type that is not a variable's or an attribute's,
-   * a text attribute that is runtime, an enum's options that it does not
-   * have, an entity whose ID, or whose key in its scope, is another's, or an
-   * attribute definition that two components list unalike, or one component
-   * twice. It copies what it reads.
+   * Returns the Project of the variables, the components, the nodes, and the
+   * host functions, or throws a UsageError of the kind project for what is not
+   * a project's: an ID that is not one of its entity's, in its canonical
+   * spelling, a key that is not an identifier, a type that is not a variable's
+   * or an attribute's, a text attribute that is runtime, an enum's options
+   * that it does not have, an entity whose ID, or whose key in its scope, is
+   * another's, an attribute definition that two components list unalike, or
+   * one component twice, or a host function of another's name, of more than
+   * MAX_ARGUMENTS parameters, or of two of one name. It copies what it reads.
    */
   static of(
     variables: readonly Variable[],
     components: readonly Component[],
     nodes: readonly BoardNode[],
+    functions: readonly HostFunction[] = [],
   ): Project {
     const p = new Project(undefined);
     for (const v of variables) {
@@ -229,6 +236,9 @@ export class Project {
     }
     for (const n of nodes) {
       p.addNode(n);
+    }
+    for (const f of functions) {
+      p.addFunction(f);
     }
     return p;
   }
@@ -324,6 +334,56 @@ export class Project {
   private addNode(n: BoardNode): void {
     this.id("node", n.id);
     this.nodes.set(n.id, n.jumper === true);
+  }
+
+  // addFunction adds the host function f.
+  private addFunction(given: HostFunction): void {
+    const f: HostFunction = {
+      name: given.name,
+      parameters: given.parameters.map((a) => ({ name: a.name, type: a.type })),
+      returns: given.returns,
+      pure: given.pure === true,
+    };
+    key(f.name);
+    if (this.functions.has(f.name)) {
+      throw projectError(`two functions have the name ${f.name}`);
+    }
+    if (f.parameters.length > MAX_ARGUMENTS) {
+      throw projectError(
+        `the function ${f.name} has more than ${MAX_ARGUMENTS} parameters`,
+      );
+    }
+    if (!variableTypes.has(f.returns)) {
+      throw projectError(
+        `${JSON.stringify(f.returns)} is no type that a function gives`,
+      );
+    }
+    const named = new Set<string>();
+    for (const a of f.parameters) {
+      key(a.name);
+      if (named.has(a.name)) {
+        throw projectError(
+          `two parameters of the function ${f.name} have the name ${a.name}`,
+        );
+      }
+      named.add(a.name);
+      if (!variableTypes.has(a.type)) {
+        throw projectError(
+          `${JSON.stringify(a.type)} is no type of a parameter`,
+        );
+      }
+    }
+    this.functions.set(f.name, f);
+  }
+
+  /** Returns the host function of the name, or undefined. */
+  function(name: string): HostFunction | undefined {
+    return this.functions.get(name);
+  }
+
+  /** Returns the host functions, in the order that the Project was given them. */
+  hostFunctions(): HostFunction[] {
+    return [...this.functions.values()];
   }
 
   /** Returns the global variable of the key, or undefined. */

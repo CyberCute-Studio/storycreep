@@ -13,6 +13,7 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { nodeTitleText } from "../content/textNames";
 import { typeName, valueText } from "../content/ValueField";
+import { hostSignatureOf } from "../expr/messages";
 import { marked } from "../script/RichText";
 import { Button, currentClass } from "../ui/Button";
 import { textLink } from "../ui/Page";
@@ -169,6 +170,7 @@ export function ReleaseView({
         )}
       </section>
       <VariablesList content={content} />
+      <FunctionsList content={content} />
       <ComponentTypesList content={content} />
       <ComponentsList content={content} />
     </div>
@@ -409,6 +411,51 @@ function Choices({
   );
 }
 
+/** The host functions that the release declares (PRD FR-EXPR-05), each with what it takes and gives, and nothing for none, as most projects declare none. */
+function FunctionsList({ content }: { content: ReleaseContent }) {
+  const { t } = useTranslation();
+  const { items, rest, more } = useShown(content.functions);
+  if (content.functions.length === 0) {
+    return null;
+  }
+  return (
+    <section aria-labelledby="release-functions" className="space-y-2">
+      <h2 id="release-functions" className="text-xl font-semibold">
+        {t("releases.view.functions")}
+      </h2>
+      <ul>
+        {items.map((f) => (
+          <li key={f.name} className="space-y-1 border-t border-border py-2">
+            <p className="break-words">
+              <code className="font-mono">{hostSignatureOf(f)}</code>
+              <span className="text-fg-muted">
+                {" · "}
+                {typeName(t, f.returns)}
+                {" · "}
+                {f.pure
+                  ? t("functions.called_in_all")
+                  : t("functions.called_in_scripts")}
+              </span>
+            </p>
+            {f.parameters.map((p) => (
+              <p key={p.name} className="break-words text-fg-muted">
+                <code className="font-mono">{p.name}</code>
+                {" · "}
+                {typeName(t, p.type)}
+              </p>
+            ))}
+            {f.description !== undefined && (
+              <p className="break-words whitespace-pre-line">{f.description}</p>
+            )}
+          </li>
+        ))}
+      </ul>
+      <ShowMore rest={rest} more={more} />
+    </section>
+  );
+}
+
+/** The project's variables, each with its type, its scope, and its default. */
 function VariablesList({ content }: { content: ReleaseContent }) {
   const { t } = useTranslation();
   const { items, rest, more } = useShown(content.variables);

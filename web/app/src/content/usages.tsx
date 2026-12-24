@@ -18,6 +18,7 @@ import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { api, pagedQuery } from "../api";
 import { refusalOf } from "../auth/refusal";
+import type { FollowLink } from "../canvas/Links";
 import { useDocumentState, useProjectDocument } from "../document/react";
 import { whenSent } from "../document/sent";
 import type { ProjectDocument } from "../document/store";
@@ -246,6 +247,7 @@ export function UsageItem({
   usage,
   use,
   componentName,
+  onFollow,
 }: {
   projectId: string;
   usage: Usage;
@@ -253,8 +255,11 @@ export function UsageItem({
   use?: Use;
   /** The names of the project's components, which a component's description is named by (useComponentNames). */
   componentName: (id: string) => string | undefined;
+  /** Told of a click of the link to the site's node, where the list is on a board's canvas, whose address the link may name already. */
+  onFollow?: FollowLink;
 }) {
   const { t } = useTranslation();
+  const { board_id: boardId, node_id: nodeId } = usage;
   const site = siteText(
     t,
     usage,
@@ -267,13 +272,14 @@ export function UsageItem({
       {use !== undefined && (
         <span className="text-fg-muted">{t("usage.use", { use })} · </span>
       )}
-      {usage.board_id !== undefined && usage.node_id !== undefined ? (
+      {boardId !== undefined && nodeId !== undefined ? (
         <>
           <Link
             to="/projects/$projectId/boards/$boardId"
-            params={{ projectId, boardId: usage.board_id }}
-            search={{ node: usage.node_id }}
+            params={{ projectId, boardId }}
+            search={{ node: nodeId }}
             className={textLink}
+            onClick={(e) => onFollow?.(e, boardId, nodeId)}
           >
             {site}
           </Link>

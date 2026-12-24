@@ -49,7 +49,8 @@ type compiler struct {
 }
 
 // newCompiler returns a compiler of the draft's expressions, which names its
-// variables, its components with their types' definitions, and its nodes.
+// variables, its components with their types' definitions, its nodes, and its
+// host functions.
 func newCompiler(t *testing.T, d *serializer.Draft) *compiler {
 	t.Helper()
 	var vars []expr.Variable
@@ -69,7 +70,7 @@ func newCompiler(t *testing.T, d *serializer.Draft) *compiler {
 	for _, n := range d.Nodes {
 		nodes = append(nodes, expr.BoardNode{ID: n.ID, Jumper: n.Type == published.NodeJumper})
 	}
-	p, err := expr.NewProject(vars, comps, nodes)
+	p, err := expr.NewProject(vars, comps, nodes, published.ExprFunctions(d.Project.Functions)...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,5 +1,5 @@
 // Package playtest keeps the shareable playtest links (PRD FR-PLAY-07, plan
-// note N149): links that a project's owners, admins, and editors make to one
+// note N151): links that a project's owners, admins, and editors make to one
 // of its snapshots, with which whoever holds one plays the snapshot in the
 // browser, without an account, until the link expires or is revoked, and
 // leaves feedback, which is a comment of the project.

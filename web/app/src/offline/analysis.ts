@@ -11,6 +11,9 @@
 // gives a page that starts offline, whole. A document that has not read the
 // whole project, as one that started from the server and read a board or
 // two, cannot be analysed, and the page says that it needs a connection.
+// The explanation of what a node or a choice is gated by, which the server
+// has none of, runs the engine online too, once it has read what the
+// document has not of the project (gating/WhyGated.tsx, FR-DEP-05).
 
 import {
   type MuteItem,
@@ -171,7 +174,8 @@ const analyses = new WeakMap<Doc, LocalAnalysis>();
  * every component whole, and the mutes of the validation's findings, as a
  * page that started offline from the device's copy does, or "unread" where
  * it did not, or "inconsistent" where view holds what no project does, as
- * two components of one key, for a moment. Whether a view held the whole
+ * two components of one key, for a moment, or while a change that the
+ * server refused waits for the user's review. Whether a view held the whole
  * project is told as it is the document's (isWhole), as a part whose read
  * is under way is in the view already, without its entities.
  */
@@ -238,6 +242,23 @@ function useSettled<T>(
   return now ? value : settled;
 }
 
+/** What a page has of its own analysis of a document's view (useSettledAnalysis). */
+export interface SettledAnalysis {
+  /** The analysis, as useLocalAnalysis returns it. */
+  readonly analysis: LocalAnalysis | "unread" | undefined;
+  /** Whether the view that settled last, whole, holds what no project does, so that the analysis is of a view before it, or "unread" for none, though nothing is left to read. */
+  readonly inconsistent: boolean;
+}
+
+/** Returns the analysis that useSettledAnalysis does, for a page that shows the one before of a view that holds what no project does, without saying so. */
+export function useLocalAnalysis(
+  doc: ProjectDocument,
+  enabled: boolean,
+  settle = settleWait,
+): LocalAnalysis | "unread" | undefined {
+  return useSettledAnalysis(doc, enabled, settle).analysis;
+}
+
 /**
  * Returns the analysis of doc's view, once it has settled, while enabled,
  * as while the page cannot reach the server, or "unread" where doc has not
@@ -247,16 +268,17 @@ function useSettled<T>(
  * that the page has just begun to analyse, is analysed at once, rather than
  * said to be unread meanwhile; any other, once it has stayed as it is for
  * settle milliseconds. A view that holds what no project does, for a
- * moment, gives the analysis of the view before, which the page made since
- * it was last enabled, if any. The content of a board that the page made,
- * which the server has yet to answer, is held with no read
- * (ProjectDocument.madeUnanswered).
+ * moment, or for as long as a change that the server refused waits for the
+ * user's review, gives the analysis of the view before, which the page made
+ * since it was last enabled, if any, and is said to be inconsistent. The
+ * content of a board that the page made, which the server has yet to
+ * answer, is held with no read (ProjectDocument.madeUnanswered).
  */
-export function useLocalAnalysis(
+export function useSettledAnalysis(
   doc: ProjectDocument,
   enabled: boolean,
   settle = settleWait,
-): LocalAnalysis | "unread" | undefined {
+): SettledAnalysis {
   // The document's view while enabled, which the state's every change
   // renders this again for, as the end of a read, which leaves the view as
   // it was where it read nothing new, and whether it holds the whole
@@ -297,16 +319,16 @@ export function useLocalAnalysis(
       if (!enabled) {
         last.current = undefined;
       }
-      return enabled ? "unread" : undefined;
+      return { analysis: enabled ? "unread" : undefined, inconsistent: false };
     }
     const analysis = analyse(settled.view, settled.whole);
     if (analysis === "inconsistent") {
-      return last.current ?? "unread";
+      return { analysis: last.current ?? "unread", inconsistent: true };
     }
     if (analysis !== "unread") {
       last.current = analysis;
     }
-    return analysis;
+    return { analysis, inconsistent: false };
   }, [enabled, settled]);
 }
 

@@ -171,7 +171,28 @@ type Project struct {
 	Name        string `json:"name" doc:"The project's name."`
 	Slug        string `json:"slug" doc:"The project's slug."`
 	Description string `json:"description" doc:"The project's description."`
-	Settings    Value  `json:"settings" doc:"The project's settings."`
+	Settings    Value  `json:"settings" doc:"The project's settings, but for the host functions that it declares, which functions holds."`
+	// Functions is left out where it is none, as an archive made before a
+	// project declared any (plan item 134) does not hold it, so that a server
+	// of before refuses only an archive that holds some, whose expressions it
+	// could not compile, by a field that it does not know, rather than read
+	// it without them.
+	Functions []Function `json:"functions,omitempty" maxItems:"200" doc:"The host functions that the project declares, which its expressions call and the game registers (PRD FR-EXPR-05), sorted by name. Without it, none."`
+}
+
+// Function is a host function that the project declares.
+type Function struct {
+	Name        string      `json:"name" doc:"The function's name, by which expressions call it and the game registers it."`
+	Parameters  []Parameter `json:"parameters" maxItems:"8" nullable:"false" doc:"Its parameters, in order."`
+	Returns     string      `json:"returns" enum:"bool,int,float,string" doc:"The type of what it gives."`
+	Pure        bool        `json:"pure" doc:"Whether it has no effect, so that conditions may call it."`
+	Description string      `json:"description,omitempty" doc:"What it does. Without it, it has no description."`
+}
+
+// Parameter is a parameter of a host function.
+type Parameter struct {
+	Name string `json:"name" doc:"The parameter's name."`
+	Type string `json:"type" enum:"bool,int,float,string" doc:"The type of its value."`
 }
 
 // Folder is a folder of boards, variables, or components.
@@ -340,6 +361,7 @@ type PlayState struct {
 	Name      string    `json:"name" doc:"Its name."`
 	State     Value     `json:"state" doc:"The save state, as schema/save-state defines it."`
 	Names     Value     `json:"names" doc:"The names of the state's values, as play mode named them when it saved the state."`
+	Stubs     Value     `json:"stubs,omitempty" doc:"The values that play mode answered the calls of the project's host functions with when it saved the state, by the functions' names. Without it, none."`
 	CreatedBy string    `json:"createdBy,omitempty" doc:"Who saved it, whom people.json names."`
 	CreatedAt time.Time `json:"createdAt" doc:"When it was saved."`
 }

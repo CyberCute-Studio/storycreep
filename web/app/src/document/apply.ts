@@ -73,6 +73,25 @@ export const appliers: Appliers = {
 export interface AnyCommand {
   type: string;
   payload: unknown;
+  /** The revision that it expects of each entity, by its ID, as a command of the page's own has it, and none that the channel brings. */
+  expected_rev?: Record<string, number>;
+}
+
+/**
+ * Returns the revisions that commands expect of each entity: what the
+ * server had of it once it had every operation before their batch, as the
+ * batch applied.
+ */
+export function expectedOf(
+  commands: readonly AnyCommand[],
+): Map<string, number> {
+  const expected = new Map<string, number>();
+  for (const command of commands) {
+    for (const [id, rev] of Object.entries(command.expected_rev ?? {})) {
+      expected.set(canonical(id), rev);
+    }
+  }
+  return expected;
 }
 
 /**

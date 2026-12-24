@@ -82,6 +82,17 @@ type Env interface {
 	// Signal reports the signal of the name name that a script emits, with
 	// its value, or with nil for none (§5.8.4).
 	Signal(name string, value *Value)
+	// Function returns the host function of the name that the project
+	// declares (FR-EXPR-05), or nil for none, whose call is a built-in's.
+	Function(name string) *Function
+	// Call calls the host function f with args, a value of each of its
+	// parameters' types, and returns what it gives, a value of the type
+	// f.Returns: its zero value (Zero) of a function that the game did not
+	// register, or that gave no value of its type, which Call reports, as
+	// FunctionUnregistered or FunctionResultInvalid. The evaluation drops
+	// what a statement's call gives, of any type or none, which is no error
+	// then.
+	Call(f *Function, args []Value, statement bool) Value
 	// Error reports the runtime error code, which the evaluation goes on
 	// after, but for StepBudgetExceeded.
 	Error(code semantics.RuntimeError)
@@ -98,6 +109,24 @@ const MaxSteps = 10_000
 // StepBudgetExceeded is the runtime error of an evaluation that reaches a
 // node beyond MaxSteps steps, of which the evaluation evaluates nothing more.
 const StepBudgetExceeded semantics.RuntimeError = "step_budget_exceeded"
+
+// The runtime errors of a call of a host function (FR-EXPR-05), which an Env
+// reports as it gives the zero value of the function's type for the call.
+const (
+	// FunctionUnregistered is the runtime error of a call of a function that
+	// the game registered nothing for.
+	FunctionUnregistered semantics.RuntimeError = "function_unregistered"
+	// FunctionResultInvalid is the runtime error of a call whose value is
+	// not one of the function's type, as a string of an int's function is,
+	// or is none that an expression holds, as an int beyond ±(2^53 − 1), a
+	// float that is not finite, or a string of more than MaxStringLength
+	// characters.
+	FunctionResultInvalid semantics.RuntimeError = "function_result_invalid"
+)
+
+// Zero returns the zero value of the type typ, one of a variable's: false, 0,
+// 0.0, or "" (§5.8.7).
+func Zero(typ string) Value { return Value{Type: typ} }
 
 // Condition evaluates n, the AST of a condition, against env, and returns its
 // value (§5.8.5): false when its evaluation exceeds MaxSteps, as the zero
@@ -141,7 +170,10 @@ func Run(s *Script, env Env) {
 				e.assign(st)
 			}
 		case *Call:
-			e.eval(st)
+			if st != nil {
+				e.step()
+				e.call(st, true)
+			}
 		}
 	}
 }
@@ -225,14 +257,34 @@ func (e *evaluator) eval(n Node) Value {
 	case *Binary:
 		return e.binary(n)
 	case *Call:
-		b, ok := builtins[n.Function]
-		f := evaluations[n.Function]
-		if !ok || f == nil || !b.takes(len(n.Args)) {
-			return Value{}
-		}
-		return f(e, n.Args)
+		return e.call(n, false)
 	}
 	return Value{}
+}
+
+// call evaluates the call n, a script's statement if statement is set, of a
+// host function of the project, whose arguments it evaluates in order, each
+// int widened for a float, or else of a built-in.
+func (e *evaluator) call(n *Call, statement bool) Value {
+	if f := e.env.Function(n.Function); f != nil {
+		if len(n.Args) != len(f.Parameters) {
+			return Value{}
+		}
+		args := make([]Value, len(n.Args))
+		for i, a := range n.Args {
+			args[i] = e.eval(a)
+			if f.Parameters[i].Type == value.Float && args[i].Type == value.Int {
+				args[i] = FloatValue(args[i].float())
+			}
+		}
+		return e.env.Call(f, args, statement)
+	}
+	b, ok := builtins[n.Function]
+	f := evaluations[n.Function]
+	if !ok || f == nil || !b.takes(len(n.Args)) {
+		return Value{}
+	}
+	return f(e, n.Args)
 }
 
 // binary evaluates the binary operation n, its left operand first, as the

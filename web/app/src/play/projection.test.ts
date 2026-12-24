@@ -49,6 +49,7 @@ import {
   text,
 } from "../test/play";
 import { encoded, ProjectionError, projectDraft } from "./projection";
+import { functionKey } from "./stubs";
 
 const now = new Date("2026-11-14T12:00:00.250Z");
 
@@ -164,12 +165,15 @@ describe("the conformance suite's snapshots", () => {
       ).toEqual([
         ...snapshot.variables,
         ...snapshot.attributes.map(([c, a]) => attributeKey(c, a)),
+        ...[...snapshot.functions.keys()].map(functionKey),
       ]);
       for (const v of projected.values) {
         expect(v.type, `${name}: ${v.name}`).toBe(
           v.kind === "variable"
             ? snapshot.declared.get(v.variable)?.type
-            : snapshot.declaredTypes.get(v.key),
+            : v.kind === "function"
+              ? snapshot.functions.get(v.function)?.returns
+              : snapshot.declaredTypes.get(v.key),
         );
         if (v.type === "enum") {
           expect(v.options).toEqual(snapshot.options.get(v.key));
@@ -688,6 +692,48 @@ test("a target or an entry of a node on another board than it names says so", as
     reason: "board",
   });
 });
+
+// The server takes an ID in either case, and keeps the project's entry as it
+// was sent, where it answers every other ID in its own spelling; its own
+// snapshot has the entry by that spelling (package serializer).
+test.each([
+  { as: "in lowercase", spell: (id: string) => id.toLowerCase() },
+  { as: "in capitals", spell: (id: string) => id.toUpperCase() },
+])(
+  "the project's entry is found where a client of the API sent its IDs $as",
+  async ({ spell }) => {
+    const cove = testBoard("bd_0000000000000000000000000B", "Cove", {
+      entry_node_id: "nd_0000000000000000000000000A",
+    });
+    const nodes = [
+      testNode("nd_0000000000000000000000000A", 0, 0, { board_id: cove.id }),
+      testNode("nd_0000000000000000000000000C", 0, 200, { board_id: cove.id }),
+    ];
+    const entryOf = async (node?: string) => {
+      const { files, standIns } = await projectDraft(
+        testDraft({
+          boards: [cove],
+          nodes,
+          entry: {
+            board_id: spell(cove.id),
+            ...(node === undefined ? {} : { node_id: spell(node) }),
+          },
+        }),
+        { now },
+      );
+      expect(standIns).toEqual([]);
+      return JSON.parse(
+        decoder.decode(files.get("project/settings.json") as Uint8Array),
+      ).entry;
+    };
+    expect(await entryOf(nodes[1].id)).toEqual({
+      boardId: cove.id,
+      nodeId: nodes[1].id,
+    });
+    // Of a board alone, its entry node.
+    expect(await entryOf()).toEqual({ boardId: cove.id, nodeId: nodes[0].id });
+  },
+);
 
 // What the projection cannot write at all: a component whose values the
 // document does not hold, which its type's defaults would stand in for

@@ -69,6 +69,20 @@ visits(node("nd_01HQ8Z41M9D2PK7VW3RB6XGHTY")) < 2 and elara.trust >= 3
 
 Editor kontroluje každý výraz už při psaní, jeho názvy i typy, a kontrola projektu vypisuje všechny problémy projektu, například proměnnou, kterou podmínka uvádí, ale nikdo ji nenastavuje, nebo uzel, ke kterému nevede žádný tok.
 
+## Funkce hry
+
+Na to, co ví hra, ale příběh ne, například zda má hráč určitý předmět, se výraz hry zeptá: zavolá **funkci**, kterou hra poskytuje.
+
+```
+has_item("lantern") and elara.trust >= 3
+```
+
+Funkce projektu jsou v části *Funkce*, kde je editoři deklarují: název funkce, její parametry a jejich typy, typ toho, co vrací, a zda jen odpovídá a ve hře nic nemění. Funkci, která jen odpovídá, smí volat podmínky i skripty. Funkci, která něco mění, například `give_item`, nebo odpovídá náhodně, smí volat jen skripty, protože podmínka se vyhodnocuje už při nabídnutí volby, a to třeba i vícekrát, ne až když si ji hráč vybere. Editor kontroluje každé volání podle deklarace.
+
+Výraz volá funkci jejím názvem, takže přejmenování funkce na rozdíl od přejmenování proměnné žádný výraz nepřepíše: výrazy, které ji volají starým názvem, nejsou platné, dokud je neupravíte, stejně jako výrazy, které volají smazanou funkci. Vypíše je kontrola projektu.
+
+Na volání odpovídá hra. V Godotu registruje každou funkci jejím názvem pomocí `register_function()` doplňku. Režim hraní se nemá které hry zeptat, a tak jeho inspektor funkce vypisuje a každé volání vrátí hodnotu, kterou tam nastavíte, na začátku `false`, 0 nebo prázdný text. Hodnoty zůstanou i při dalším hraní a uložený stav si pamatuje své, které se při hraní z něj vrátí.
+
 ## Jak prochází tok
 
 Když tok opouští uzel po spojení:
@@ -81,17 +95,19 @@ Když tok opouští uzel po spojení:
 
 Ve skoku se tok nikdy nezastaví: hned pokračuje v jeho cíli. Tok končí v konci, v uzlu, ze kterého nevychází žádné spojení, tam, kde neplatí podmínka žádné volby, nebo ve větvení, které nenajde další cestu. Chyba ve výrazu hru nikdy nepřeruší: operace, která selže, dá nulovou hodnotu svého typu, se kterou výraz pokračuje, a chyba se ohlásí. V přísném režimu, který režim hraní používá vždy a doplněk pro Godot ve výchozím nastavení v ladicích sestaveních, se pak tok zastaví, aby si chyby někdo všiml. Režim hraní i doplněk pro Godot se řídí stejnými pravidly a sada testů shody v repozitáři k nim zavazuje každé běhové prostředí.
 
+To, co musí platit, aby tok došel do uzlu, bývá rozptýlené v podmínkách před ním, někdy i na několika tabulích. Část inspektoru **Čím je to podmíněno?** u uzlu i u spojení je shromáždí. Tlačítko **Zobrazit vysvětlení** ukáže cestu od vstupu tabule, nebo od vstupu jiné tabule či projektu, pokud žádná cesta od vstupu tabule nemůže být nikdy otevřená, s každou podmínkou na ní vyjádřenou běžnými slovy a se všemi skripty, které zapisují to, co podmínky čtou. Pokud tam tok nikdy nemůže dojít, řekne, která podmínka nemůže být nikdy splněna, například proto, že vyžaduje změnu proměnné, kterou žádný skript nezapisuje, nebo že tam nevede vůbec žádná cesta. Podmínky každého spojení posuzuje samostatně, takže nepozná dvě podmínky na cestě, z nichž každá splněna být může, ale nikdy ne jedna po druhé; to ukáže režim hraní. Co vrátí funkce hry, ví jen hra, takže podmínku, která ji volá, bere jako splnitelnou, pokud by nebyla nesplnitelná při jakékoli vrácené hodnotě. Hra, která proměnnou nastaví sama nebo začne tok v uzlu podle vlastní volby, může otevřít i to, co samotný projekt nechává uzavřené.
+
 ## Vydání
 
 Publikování promění koncept projektu ve **vydání**: snímek celého projektu s verzí, poznámkou a zprávou z kontroly, který se nikdy nemění. Soubory vydání jsou publikovaný formát pro hry, který popisují [schémata JSON](/docs/reference/schemas): manifest, soubory projektu s jeho nastavením, proměnnými, typy komponent a komponentami a soubor každé tabule. Hra dodává vydání, takže autoři mohou psát dál, zatímco hra zůstává u verze, se kterou byla otestována.
 
-Vlastník nebo správce projektu může koncept vrátit k některému vydání: **Obnovit** u připraveného vydání v části *Vydání* obě podoby porovná a vypíše, co by se v konceptu změnilo. Nic se nezmění, dokud to nepotvrdíte tlačítkem **Obnovit koncept**, a pokud mezitím koncept někdo změnil, Storycreep porovnání zopakuje a zeptá se znovu. Obnovený koncept obsahuje tabule, uzly, spojení, proměnné a komponenty vydání a to, co vydání nemá, se přesune do koše projektu. Co žádné vydání neobsahuje, zůstane, jak je: složky, barvy, velikosti a popisy tabulí a komponent, a také název projektu. Zůstanou i komentáře, rámce a poznámky, jen ty, které patří k něčemu, co se přesune do koše, se tam přesunou také. **Zpět** vrátí celé obnovení jedním krokem, dokud někdo jiný nezmění něco z toho, co obnovení změnilo.
+Vlastník nebo správce projektu může koncept vrátit k některému vydání: **Obnovit** u připraveného vydání v části *Vydání* obě podoby porovná a vypíše, co by se v konceptu změnilo. Nic se nezmění, dokud to nepotvrdíte tlačítkem **Obnovit koncept**, a pokud mezitím koncept někdo změnil, Storycreep porovnání zopakuje a zeptá se znovu. Obnovený koncept obsahuje tabule, uzly, spojení, proměnné, komponenty a funkce vydání a to, co vydání nemá, se přesune do koše projektu, kromě funkcí, které se smažou. Co žádné vydání neobsahuje, zůstane, jak je: složky, barvy, velikosti a popisy tabulí a komponent, a také název projektu. Zůstanou i komentáře, rámce a poznámky, jen ty, které patří k něčemu, co se přesune do koše, se tam přesunou také. **Zpět** vrátí celé obnovení jedním krokem, dokud někdo jiný nezmění něco z toho, co obnovení změnilo.
 
 ## Odkazy na playtest
 
 **Odkaz na playtest** umožní zahrát si vydání v prohlížeči i někomu bez účtu. Vlastník, správce nebo editor projektu ho vytvoří tlačítkem **Odkaz na playtest** u připraveného vydání v části *Vydání*: pojmenuje ho, zvolí, jak dlouho bude fungovat, nejvýše 90 dní, a může nastavit heslo o délce alespoň 8 znaků, které nepatří k nejběžnějším a které pak testeři před hraním zadají. Odkaz se zobrazí jen jednou, proto si ho hned zkopírujte.
 
-Tester vidí to, co by viděl hráč: kdo mluví, text a volby, a může se vrátit o krok zpět nebo začít znovu. Vydání se hraje v jeho prohlížeči stejně jako ve hře, takže mu odkaz zpřístupní celé vydání, i scény, ke kterým se nedostane. Nic jiného z projektu mu nezpřístupní.
+Tester vidí to, co by viděl hráč: kdo mluví, text a volby, a může se vrátit o krok zpět nebo začít znovu. Vydání se hraje v jeho prohlížeči stejně jako ve hře, takže mu odkaz zpřístupní celé vydání, i scény, ke kterým se nedostane. Nic jiného z projektu mu nezpřístupní. Neběží tam hra, která by odpověděla na její [funkce](#funkce-hry), a tak každé jejich volání vrátí `false`, 0 nebo prázdný text.
 
 Pod příběhem **Odeslat zpětnou vazbu** zveřejní, co tester napíše, jako komentář u uzlu, na kterém právě je. Komentář uvádí, že ho napsal tester, se jménem, pokud ho zadal, hrané vydání a název odkazu. Členové na něj odpovídají a řeší ho jako každý jiný komentář, tester ale jejich odpovědi nevidí. Nikdo ho nemůže upravit a smazat ho může každý, kdo smí vytvářet odkazy na playtest.
 

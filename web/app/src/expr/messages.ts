@@ -4,7 +4,11 @@
 // characters that it covers; a type; and a built-in function, by its
 // signature and what it does (§5.8.4).
 
-import { BUILTINS, typeNamesOf } from "@storycreep/shared/expr/compile";
+import {
+  BUILTINS,
+  type HostFunction,
+  typeNamesOf,
+} from "@storycreep/shared/expr/compile";
 import type { TFunction } from "i18next";
 
 /** What the editor's words are made with: the catalog's messages, and the locale that they are of, which lists are joined in. */
@@ -258,6 +262,11 @@ export function signatureOf(name: string): string {
   const head = shown.slice(0, required).join(", ");
   const tail = shown.slice(required);
   return `${name}(${head}${tail.map((p, i) => (i === 0 && required === 0 ? `[${p}` : `[, ${p}`)).join("")}${"]".repeat(tail.length)})`;
+}
+
+/** Returns the signature of the host function f, as has_item(item). */
+export function hostSignatureOf(f: HostFunction): string {
+  return `${f.name}(${f.parameters.map((p) => p.name).join(", ")})`;
 }
 
 /** Returns the type of a call of the built-in function name, in the user's language: its result's, or a number of its arguments' type, or none of signal, which is a statement. */

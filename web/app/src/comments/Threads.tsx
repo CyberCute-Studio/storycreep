@@ -9,7 +9,7 @@
 // which anyone whose role allows "Create/resolve comments" uses (§5.6), and
 // Edit and Delete on the user's own comments, which only their author may
 // (the server refuses anyone else with author_required). The feedback of a
-// playtest (FR-PLAY-07, note N149), which has no author, says that a tester
+// playtest (FR-PLAY-07, note N151), which has no author, says that a tester
 // left it, by the name that they gave, if any, with the link that it came
 // through and the version that they played, and whoever manages the
 // project's playtest links deletes it. A viewer, and every

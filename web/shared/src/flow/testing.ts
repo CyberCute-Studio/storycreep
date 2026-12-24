@@ -23,6 +23,12 @@ import type { SaveState } from "../save-state";
 import { attributeKey, type Snapshot } from "./load";
 import { type Event, Runtime, type StateReport } from "./runtime";
 
+/** A call of a registered host function, which a scenario's step records. */
+interface HostCall {
+  name: string;
+  args: readonly Value[];
+}
+
 /**
  * schema/conformance, whose README describes its suites and scenarios, which
  * the Go reference runtime runs too (TestConformance).
@@ -128,7 +134,8 @@ export function readScenarios(dir: string): Raw[] {
  * Runs each of scenarios, of the suite name, on a new runtime of snapshot,
  * which loads a state of another project where the scenario says so, and
  * returns what went otherwise than it says, [] for nothing: each step's
- * call emits the events of the step, in order, reports what a load_state
+ * call emits the events of the step, in order, calls the registered host
+ * functions that the step's calls say, in order, reports what a load_state
  * could not keep of its state, as the step's loaded says, and leaves the
  * view of the step, and the state, where the step has one, as the Go
  * reference runtime does (FR-PLAY-06 AC1), and no two scenarios have one
@@ -149,6 +156,7 @@ export function runScenarios(
     notes.add(note);
     const r = new Runtime(snapshot, sc.strict === true);
     r.allowCrossProject = sc.allowCrossProject === true;
+    const calls: HostCall[] = [];
     const steps = (sc.steps as JsonValue[]).filter(isJsonObject);
     for (let i = 0; i < steps.length; i++) {
       const st = steps[i];
@@ -156,8 +164,9 @@ export function runScenarios(
       const where = `${name}: ${note}: step ${i + 1} (${String(input.call)})`;
       let events: Event[];
       let loaded: StateReport | undefined;
+      calls.length = 0;
       try {
-        ({ events, loaded } = call(r, snapshot, input));
+        ({ events, loaded } = call(r, snapshot, input, calls));
       } catch (e) {
         failures.push(`${where}: ${(e as Error).message}`);
         break;
@@ -176,6 +185,11 @@ export function runScenarios(
       if (!sameEvents(events, st.events as JsonValue[])) {
         failures.push(
           `${where}: events ${JSON.stringify(events.map(eventOf))}; want ${JSON.stringify(plain(st.events as JsonValue))}`,
+        );
+      }
+      if (!sameCalls(calls, (st.calls as JsonValue[] | undefined) ?? [])) {
+        failures.push(
+          `${where}: calls ${JSON.stringify(calls)}; want ${JSON.stringify(st.calls === undefined ? [] : plain(st.calls))}`,
         );
       }
       const view = viewOf(r);
@@ -210,13 +224,15 @@ export function typed(
 }
 
 // call makes the input's call of r, its values typed by their declarations
-// in s, and returns the events that it emits, none of a set_variable or a
-// set_attribute, which moves no flow, and, of a load_state, what it could
-// not keep of its state.
+// in s, and returns the events that it emits, none of a set_variable, a
+// set_attribute, or a register_function, which moves no flow, and, of a
+// load_state, what it could not keep of its state. What a register_function
+// registers adds each of its calls to calls.
 function call(
   r: Runtime,
   s: Snapshot,
   input: Raw,
+  calls: HostCall[],
 ): { events: Event[]; loaded?: StateReport } {
   const str = (k: string) =>
     typeof input[k] === "string" ? (input[k] as string) : "";
@@ -252,6 +268,17 @@ function call(
         str("attribute"),
         typed(input.value, typ, s.options.get(k)),
       );
+      return { events: [] };
+    }
+    case "register_function": {
+      const name = str("function");
+      const result = isJsonObject(input.result)
+        ? typed(input.result.value, input.result.type as DeclaredType)
+        : undefined;
+      r.registerFunction(name, (args) => {
+        calls.push({ name, args });
+        return result;
+      });
       return { events: [] };
     }
     case "load_state": {
@@ -336,6 +363,32 @@ function sameEvents(got: Event[], want: JsonValue[]): boolean {
     }
     return sameValue(gv, typed(raw.value, gv.type as DeclaredType));
   });
+}
+
+// sameCalls reports whether got are want: calls of the same functions in the
+// same order, each with arguments of the same types and values.
+function sameCalls(got: readonly HostCall[], want: JsonValue[]): boolean {
+  return (
+    got.length === want.length &&
+    got.every((g, i) => {
+      const w = want[i];
+      if (!isJsonObject(w) || w.function !== g.name || !Array.isArray(w.args)) {
+        return false;
+      }
+      const args = w.args;
+      return (
+        g.args.length === args.length &&
+        g.args.every((a, j) => {
+          const x = args[j];
+          return (
+            isJsonObject(x) &&
+            x.type === a.type &&
+            sameValue(a, typed(x.value, a.type as DeclaredType))
+          );
+        })
+      );
+    })
+  );
 }
 
 // viewOf returns the view of r's flow, as a scenario writes it.

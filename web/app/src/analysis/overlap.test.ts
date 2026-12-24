@@ -1,6 +1,15 @@
+import {
+  boolValue,
+  type Env,
+  floatValue,
+  condition as holds,
+  intValue,
+  NONE,
+  stringValue,
+} from "@storycreep/shared/expr";
 import { compile, Project } from "@storycreep/shared/expr/compile";
 import { expect, test } from "vitest";
-import { compareCodePoints, Prover } from "./overlap";
+import { compareCodePoints, negated, Prover } from "./overlap";
 
 // The project of the cases, of the int trust, the float mood, the string
 // name, and the bools met and left, and a node, as the server's own cases
@@ -120,12 +129,77 @@ test("a proof that needs more than the prover's steps proves nothing", () => {
   const many = disjunction(0, 120);
   const b = disjunction(1000, 120);
   const spent = new Prover();
+  expect(spent.spent).toBe(false);
   expect(spent.exclusive(many, b)).toBe(false);
+  expect(spent.spent).toBe(true);
   expect(spent.exclusive(one, b)).toBe(false);
   const falsity = condition("false");
   expect(spent.exclusive(falsity, b)).toBe(true);
   expect(spent.exclusive(b, falsity)).toBe(true);
   expect(new Prover().exclusive(one, b)).toBe(true);
+});
+
+// The explanation of what a node is gated by says of a condition that must
+// not hold what must hold instead (gating.ts, PRD FR-DEP-05).
+test.each([
+  "true",
+  "met",
+  "!met",
+  "not (met and left)",
+  "met and not left or trust > 2",
+  "met == left",
+  "(trust < 2) != met",
+  "trust == mood",
+  "trust != 3",
+  "trust < mood and trust >= 1",
+  "trust <= -1 or mood > 0.5",
+  'name == "a" or name > "b"',
+  'visited(node("NODE"))',
+  'visits(node("NODE")) >= 1 and contains(name, "a")',
+  // One whose evaluation reports an error, whose value is of its kind's
+  // zero then (§5.8.7), so that the comparison goes on with that.
+  "10 / trust > 3",
+  "10 / trust <= 3 and 10 % trust == 0",
+])("the negation of %s holds exactly where it does not", (source) => {
+  const n = condition(source);
+  if (n === undefined) {
+    throw new Error("no condition");
+  }
+  for (const trust of [-1, 0, 1, 3, 4]) {
+    for (const mood of [0, 0.5, 3]) {
+      for (const name of ["", "a", "c"]) {
+        for (const [met, left] of [
+          [false, false],
+          [false, true],
+          [true, false],
+          [true, true],
+        ]) {
+          const values = [
+            intValue(trust),
+            floatValue(mood),
+            stringValue(name),
+            boolValue(met),
+            boolValue(left),
+          ];
+          const env: Env = {
+            // The variables' IDs end in 2 to 6, in the order of values.
+            variable: (id) => values[Number(id.at(-1)) - 2] ?? NONE,
+            attribute: () => NONE,
+            visits: () => (met ? 2 : 0),
+            setVariable: () => {},
+            setAttribute: () => {},
+            signal: () => {},
+            function: () => undefined,
+            call: () => NONE,
+            error: () => {},
+          };
+          expect(holds(negated(n), env)).toBe(!holds(n, env));
+        }
+      }
+    }
+  }
+  // In a form that the prover knows for its negation.
+  expect(new Prover().exclusive(n, negated(n))).toBe(true);
 });
 
 test("strings compare by their code points", () => {

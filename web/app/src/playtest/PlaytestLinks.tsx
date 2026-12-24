@@ -1,5 +1,5 @@
 // The playtest links of a project, on the page of its releases (PRD
-// FR-PLAY-07, plan item 135, note N149): the list of those that are not
+// FR-PLAY-07, plan item 135, note N151): the list of those that are not
 // revoked, whoever made them, each with the button that revokes it, and the
 // dialog that makes one to a release, and shows its URL, once.
 

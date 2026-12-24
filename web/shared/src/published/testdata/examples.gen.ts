@@ -121,10 +121,51 @@ export const settingsExamples: Array<Settings> = [
       "boardId": "bd_01HQ8Z3XK4F7NAWR5TCQ9M2BVD",
       "nodeId": "nd_01HQ8Z41M9D2PK7VW3RB6XGHTY"
     },
+    "functions": [
+      {
+        "description": "Whether the player carries the item.",
+        "name": "has_item",
+        "parameters": [
+          {
+            "name": "item",
+            "type": "string"
+          }
+        ],
+        "pure": true,
+        "returns": "bool"
+      }
+    ],
     "schemaVersion": 1,
     "signals": [
       "lighthouse_lit"
     ]
+  },
+  {
+    "functions": [
+      {
+        "name": "faction_standing",
+        "parameters": [
+          {
+            "name": "faction",
+            "type": "string"
+          },
+          {
+            "name": "scale",
+            "type": "float"
+          }
+        ],
+        "pure": true,
+        "returns": "float"
+      },
+      {
+        "name": "ring_bell",
+        "parameters": [],
+        "pure": false,
+        "returns": "int"
+      }
+    ],
+    "schemaVersion": 1,
+    "signals": []
   }
 ];
 

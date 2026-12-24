@@ -7,8 +7,8 @@
 
 -- name: InsertPlayState :exec
 -- InsertPlayState adds a play state.
-INSERT INTO play_state (id, workspace_id, project_id, name, state, names, created_by, updated_by)
-VALUES (@id, @workspace_id, @project_id, @name, @state, @names, @created_by, @created_by);
+INSERT INTO play_state (id, workspace_id, project_id, name, state, names, stubs, created_by, updated_by)
+VALUES (@id, @workspace_id, @project_id, @name, @state, @names, @stubs, @created_by, @created_by);
 
 -- name: PlayStateAny :one
 -- PlayStateAny returns a play state of the project, whether or not it is in
@@ -56,12 +56,13 @@ WHERE workspace_id = @workspace_id AND project_id = @project_id AND id = @id AND
 RETURNING rev;
 
 -- name: UpdatePlayState :one
--- UpdatePlayState changes the play state's state and the names of its
--- values, unless it has both already, and returns its new revision, or no
--- row if it does.
-UPDATE play_state SET state = @state, names = @names, rev = rev + 1, updated_at = now(), updated_by = @updated_by
+-- UpdatePlayState changes the play state's state, the names of its values,
+-- and the values of the host functions' calls, unless it has all three
+-- already, and returns its new revision, or no row if it does.
+UPDATE play_state SET state = @state, names = @names, stubs = @stubs, rev = rev + 1, updated_at = now(),
+    updated_by = @updated_by
 WHERE workspace_id = @workspace_id AND project_id = @project_id AND id = @id
-    AND (state <> @state OR names <> @names)
+    AND (state <> @state OR names <> @names OR stubs <> @stubs)
 RETURNING rev;
 
 -- name: TrashPlayState :one

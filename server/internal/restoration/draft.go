@@ -13,7 +13,6 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/expression"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
-	"github.com/CyberCute-Studio/storycreep/server/internal/project"
 	"github.com/CyberCute-Studio/storycreep/server/internal/value"
 )
 
@@ -172,8 +171,7 @@ func (m entities[C]) sorted(f func(*entity[C]) bool) []string {
 // draft is a project's draft, with everything of its trash: what a
 // restoration reads, and what it is to leave.
 type draft struct {
-	entry       project.ProjectEntry
-	entryIs     project.ProjectEntry
+	was, is     projectContent
 	folders     entities[folder]
 	boards      entities[board]
 	nodes       entities[node]
@@ -211,13 +209,10 @@ func read(ctx context.Context, q *queries.Queries, ws, projectID pgtype.UUID) (*
 	if err != nil {
 		return nil, fmt.Errorf("restoration: read the project: %w", err)
 	}
-	var settings struct {
-		Entry project.ProjectEntry `json:"entry"`
-	}
-	if err := json.Unmarshal(row.Project.Settings, &settings); err != nil {
+	if err := json.Unmarshal(row.Project.Settings, &d.was); err != nil {
 		return nil, fmt.Errorf("restoration: read the project's settings: %w", err)
 	}
-	d.entry, d.entryIs = settings.Entry, settings.Entry
+	d.is = d.was
 	folders, err := q.DraftFolders(ctx, queries.DraftFoldersParams{WorkspaceID: ws, ProjectID: projectID})
 	if d.folders, err = decodeRows[folder](folders, err, ids.Folder); err != nil {
 		return nil, err

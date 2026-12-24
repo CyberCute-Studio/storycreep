@@ -30,8 +30,11 @@ extends RefCounted
 ## The env is an object with the methods _env_variable(id),
 ## _env_set_variable(id, value), _env_attribute(component, attribute),
 ## _env_set_attribute(component, attribute, value), _env_visits(node),
-## _env_signal(name, has_value, value), and _env_error(code), as the runtime
-## (storycreep_runtime.gd) has.
+## _env_signal(name, has_value, value), _env_function(name), which returns the
+## declaration of the project's host function of the name, or {},
+## _env_call(function, args, statement), which calls the host function
+## declared so, and returns its value, of its type (FR-EXPR-05), and
+## _env_error(code), as the runtime (storycreep_runtime.gd) has.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -99,7 +102,8 @@ func run(script) -> void:
 			"assign":
 				_assign(st)
 			"call":
-				_eval(st)
+				if _step():
+					_call(st, true)
 
 
 # _step counts a step of the evaluation, and stops it, reporting
@@ -145,7 +149,7 @@ func _eval(n):
 		"binary":
 			return _binary(n)
 		"call":
-			return _call(n)
+			return _call(n, false)
 	return null
 
 
@@ -314,11 +318,15 @@ func _assign(a: Dictionary) -> void:
 		_env._env_set_attribute(t.get("ref"), t.get("attribute"), v)
 
 
-# _call evaluates the call n of a built-in (§5.8.4), of the number of
-# arguments that it takes, or returns none.
-func _call(n: Dictionary):
+# _call evaluates the call n, a script's statement if statement is set, of a
+# host function that the project declares, or else of a built-in (§5.8.4), of
+# the number of arguments that it takes, or returns none.
+func _call(n: Dictionary, statement: bool):
 	var f = n.get("function")
 	var args = n.get("args")
+	var host: Dictionary = _env._env_function(f)
+	if not host.is_empty():
+		return _host(host, args, statement)
 	var takes = ARGUMENTS.get(f)
 	if takes == null or typeof(args) != TYPE_ARRAY or args.size() < takes[0] or args.size() > takes[1]:
 		return null
@@ -416,6 +424,32 @@ func _call(n: Dictionary):
 				_env._env_signal(name, true, v)
 			return null
 	return null
+
+
+# _host evaluates args, those of a call of the host function declared as
+# host, in order, each as a value of its parameter's type, an int widened for
+# a float, and calls the function with them (FR-EXPR-05), or returns none of
+# another number of arguments than it has parameters, or where the evaluation
+# stopped, when it calls nothing.
+func _host(host: Dictionary, args, statement: bool):
+	var parameters: Array = host.parameters
+	if typeof(args) != TYPE_ARRAY or args.size() != parameters.size():
+		return null
+	var given := []
+	for i in args.size():
+		var v = _eval(args[i])
+		if _stopped:
+			return null
+		match String(parameters[i].type):
+			"bool":
+				given.append(_truth(v))
+			"int":
+				given.append(v if typeof(v) == TYPE_INT else 0)
+			"float":
+				given.append(_number(v))
+			_:
+				given.append(_text(v))
+	return _env._env_call(host, given, statement)
 
 
 # _numbers returns the values of args, numbers, of their widened type: ints

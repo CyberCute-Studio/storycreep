@@ -17,6 +17,8 @@ import {
   type Binary,
   BUILTINS,
   type Call,
+  type HostFunction,
+  isBuiltin,
   type Node,
   semantics,
   TY_BOOL,
@@ -188,6 +190,12 @@ class Renderer {
         }
         return "bool";
       case "call": {
+        const host = this.host(n.function);
+        if (host !== undefined) {
+          return host.returns === "bool" || host.returns === "string"
+            ? host.returns
+            : "number";
+        }
         // Of the result that the built-ins' table gives it, a number of
         // either kind, or of the widened type of its arguments, as min's.
         const result = BUILTINS.get(n.function)?.result;
@@ -199,6 +207,16 @@ class Renderer {
       }
     }
     return "bool";
+  }
+
+  /** Returns the host function of the name that the project declares, which a call names before a built-in of a later version of the language that has the name too (PRD §5.8.4), or undefined. */
+  private host(name: string): HostFunction | undefined {
+    return this.view.functions?.find((f) => f.name === name);
+  }
+
+  /** Reports whether a call of the name is one of a built-in, rather than of a function of the game. */
+  private builtin(name: string): boolean {
+    return this.host(name) === undefined && isBuiltin(name);
   }
 
   /** Returns phrase in parentheses. */
@@ -231,7 +249,11 @@ class Renderer {
         }
         return this.comparison(n);
       case "call":
-        return this.call(n);
+        // A built-in's phrase says that its condition holds, as "`name`
+        // contains “a”", and a host function's names its result alone.
+        return this.builtin(n.function)
+          ? this.call(n)
+          : t("expr.plain.is_true", { value: this.call(n) });
     }
     return this.value(n);
   }
@@ -268,12 +290,13 @@ class Renderer {
     return this.value(n);
   }
 
-  /** Returns the phrase of an operand of a comparison, or the value of an assignment: a name, a literal, a negative number, or a node as it is, whether a condition holds, grouped, as "whether (`gold` is more than 3)", or else a value, grouped. */
+  /** Returns the phrase of an operand of a comparison, or the value of an assignment: a name, a literal, a negative number, or a node as it is, whether a condition holds, grouped, as "whether (`gold` is more than 3)", or else a value, grouped, as what a host function gives, a bool too, which its phrase names. */
   private operand(n: Node): string {
     if (atom(n)) {
       return this.value(n);
     }
-    return this.shape(n) === "bool"
+    return this.shape(n) === "bool" &&
+      (n.kind !== "call" || this.builtin(n.function))
       ? this.w.t("expr.plain.whether", {
           condition: this.group(this.condition(n)),
         })
@@ -362,11 +385,14 @@ class Renderer {
     return "";
   }
 
-  /** Returns the phrase of a call of a built-in function, each argument grouped but a name, a literal, a negative number, and a node (grouped). */
+  /** Returns the phrase of a call of a function, each argument grouped but a name, a literal, a negative number, and a node (grouped). */
   private call(n: Call): string {
     const { t } = this.w;
-    const [a, b, c] = n.args.map((arg) => this.grouped(arg));
-    switch (n.function) {
+    // Each argument is phrased once, as one phrased twice would be phrased
+    // twice as often at each level that calls are nested at.
+    const args = this.args(n);
+    const [a, b, c] = args;
+    switch (this.builtin(n.function) ? n.function : undefined) {
       case "min":
         return t("expr.plain.call.min", { a, b });
       case "max":
@@ -410,14 +436,28 @@ class Renderer {
           ? t("expr.plain.signal", { name: a })
           : t("expr.plain.signal_value", { name: a, value: b });
     }
-    return "";
+    const name = this.code(n.function);
+    return n.args.length === 0
+      ? t("expr.plain.call.host", { name })
+      : t("expr.plain.call.host_of", { name, args: args.join(", ") });
+  }
+
+  /** Returns the phrases of a call's arguments, in order, each grouped (call). */
+  private args(n: Call): string[] {
+    return n.args.map((arg) => this.grouped(arg));
   }
 
   /** Returns the sentence of a script's statement. */
   statement(n: Node): string {
     const { t } = this.w;
     if (n.kind === "call") {
-      return this.call(n);
+      if (this.builtin(n.function)) {
+        return this.call(n);
+      }
+      const name = this.code(n.function);
+      return n.args.length === 0
+        ? t("expr.plain.run", { name })
+        : t("expr.plain.run_with", { name, args: this.args(n).join(", ") });
     }
     if (n.kind !== "assign") {
       return this.value(n);

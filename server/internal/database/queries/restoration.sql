@@ -319,11 +319,12 @@ FROM jsonb_array_elements(@rows::jsonb) AS r, jsonb_each(r.value->'content'->'va
 ON CONFLICT (workspace_id, project_id, component_id, attribute_def_id) DO UPDATE SET value = excluded.value
     WHERE attribute_value.value <> excluded.value;
 
--- name: WriteDraftEntry :one
--- WriteDraftEntry sets the entry of the project's settings, and returns the
--- project's new revision.
-UPDATE project SET settings = settings || jsonb_build_object('entry', @entry::jsonb), rev = rev + 1,
-    updated_at = now(), updated_by = @updated_by
+-- name: WriteDraftProject :one
+-- WriteDraftProject sets the entry of the project's settings, and the host
+-- functions that they declare, to those of content, which has no functions
+-- for none, and returns the project's new revision.
+UPDATE project SET settings = settings - 'functions' || @content::jsonb, rev = rev + 1, updated_at = now(),
+    updated_by = @updated_by
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING rev;
 

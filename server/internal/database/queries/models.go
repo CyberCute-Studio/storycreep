@@ -401,6 +401,7 @@ type LivePlayState struct {
 	UpdatedBy   pgtype.UUID
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
+	Stubs       []byte
 }
 
 type LiveVariable struct {
@@ -478,6 +479,7 @@ type PlayState struct {
 	UpdatedBy   pgtype.UUID
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
+	Stubs       []byte
 }
 
 type Project struct {

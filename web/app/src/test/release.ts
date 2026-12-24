@@ -271,6 +271,16 @@ export function releaseFiles(): Map<string, Uint8Array<ArrayBuffer>> {
     schemaVersion: 1,
     entry: { boardId: harbourId, nodeId: "nd_a" },
     signals: ["bell_rung", "lighthouse_lit"],
+    functions: [
+      {
+        name: "has_item",
+        description: "Whether the player has the item.",
+        parameters: [{ name: "item", type: "string" }],
+        pure: true,
+        returns: "bool",
+      },
+      { name: "open_chest", parameters: [], pure: false, returns: "int" },
+    ],
   };
   const encoder = new TextEncoder();
   const file = (value: unknown) =>

@@ -65,8 +65,9 @@ const (
 	// variable or an attribute, or to one in parentheses.
 	InvalidAssignmentTarget Code = "invalid_assignment_target"
 	// ConditionMustBePure is an assignment operator in a condition, wherever
-	// the parser stops at it (FR-EXPR-02 AC3), or, as Check finds, a call of
-	// signal in a condition (FR-EXPR-04 AC3).
+	// the parser stops at it (FR-EXPR-02 AC3), or, as Check finds, a call in a
+	// condition of signal (FR-EXPR-04 AC3), or of a function of the project's
+	// that is not pure (FR-EXPR-05).
 	ConditionMustBePure Code = "condition_must_be_pure"
 	// ASTTooDeep is an opening parenthesis that the parser reads as a group's,
 	// a call's, or a node reference's, and that opens one more than MaxDepth
@@ -115,8 +116,9 @@ const (
 	// NodeRefJumper is a node reference to a jumper, whose visits are always
 	// none (PRD §5.8.5).
 	NodeRefJumper Code = "node_ref_jumper"
-	// UnknownFunction is a call of a function that is not a built-in, with
-	// the near matches that it might be (FR-EXPR-04 AC2).
+	// UnknownFunction is a call of a function that is neither a built-in nor
+	// one that the project declares (FR-EXPR-05), with the near matches that
+	// it might be (FR-EXPR-04 AC2).
 	UnknownFunction Code = "unknown_function"
 	// SignalNotStatement is a call of signal where a value is read, which it
 	// has none of: anywhere but as a script's statement.
@@ -153,7 +155,7 @@ var problems = map[Code]string{
 	InvalidNodeRef:          "a node(…) that does not hold one string literal of a node's ID",
 	InvalidStatement:        "a statement that is neither an assignment nor a call of a function with an effect",
 	InvalidAssignmentTarget: "an assignment to something other than a variable or an attribute",
-	ConditionMustBePure:     "an assignment operator or a signal in a condition",
+	ConditionMustBePure:     "an assignment operator, a signal, or a call of a project's function that is not pure in a condition",
 	ASTTooDeep:              fmt.Sprintf("parentheses nested, or an AST, more than %d deep", MaxDepth),
 	ASTTooLarge:             fmt.Sprintf("an AST of more than %d nodes", MaxNodes),
 	TooManyStatements:       fmt.Sprintf("a script of more than %d statements", MaxStatements),
@@ -167,7 +169,7 @@ var problems = map[Code]string{
 	AttributeNotRuntime:     "an attribute that is no part of the game's state",
 	UnknownNode:             "a node reference to a node that the project does not have",
 	NodeRefJumper:           "a node reference to a jumper",
-	UnknownFunction:         "a call of a function that is not a built-in",
+	UnknownFunction:         "a call of a function that is neither a built-in nor one that the project declares",
 	SignalNotStatement:      "a signal where a value is read",
 	WrongArgumentCount:      "a call of more or fewer arguments than its function takes",
 	InvalidSignalName:       "a signal's name that is not a string literal of a character or more",

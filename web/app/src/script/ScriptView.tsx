@@ -273,6 +273,7 @@ export function ScriptView({
   const variables = useDocumentState(doc, (s) => s.view.variables);
   const components = useDocumentState(doc, (s) => s.view.components);
   const componentTypes = useDocumentState(doc, (s) => s.view.componentTypes);
+  const functions = useDocumentState(doc, (s) => s.view.project?.functions);
   // Whether the document has read the names that a condition saved offline
   // is compiled against here (compiledOf).
   const namesHeld = useDocumentState(
@@ -544,6 +545,7 @@ export function ScriptView({
         boards,
         nodes: titled,
         gone,
+        functions,
       },
       namesHeld,
       targets,
@@ -564,6 +566,7 @@ export function ScriptView({
       boards,
       titled,
       gone,
+      functions,
       namesHeld,
       targets,
       onEdit,

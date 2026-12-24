@@ -16,7 +16,8 @@ extends RefCounted
 ## last, as Godot's JSON parser keeps it, and a key that the format does not
 ## define, at any depth, ignored. It compares the entities of the two by their
 ## IDs: the project's own fields, its manifest's name and slug and its
-## settings' entry and signals; each variable, component type, attribute
+## settings' entry and signals, and each host function that they declare, by
+## its name, as a field of its own; each variable, component type, attribute
 ## definition, with its component type and its place among the type's as
 ## fields of its own, componentType and order, and component, with the value
 ## of each attribute as a field of its own; each board, by its manifest's
@@ -109,6 +110,10 @@ const MAX_DEPTH := 5
 # the format has a colon in its name, and the names sort as the corpus's
 # README sorts the fields, the attributes by their IDs.
 const _ATTRIBUTE := "attributes:"
+# _FUNCTION is what the name of a field of a host function that the project
+# declares starts with, before the function's name, as _ATTRIBUTE is of an
+# attribute's.
+const _FUNCTION := "functions:"
 
 
 ## Returns the diff of the snapshot whose files are from into the one whose
@@ -429,6 +434,9 @@ static func _changes(from: Dictionary, to: Dictionary, cancelled: Callable = Cal
 		if name.begins_with(_ATTRIBUTE):
 			change.field = "attributes"
 			change.attribute = name.substr(_ATTRIBUTE.length())
+		elif name.begins_with(_FUNCTION):
+			change.field = "functions"
+			change.function = name.substr(_FUNCTION.length())
 		if in_from:
 			change.before = f.show
 		if in_to:
@@ -588,13 +596,19 @@ static func _identified(c: Dictionary, s: Dictionary, path: String, item, out: D
 
 # _project adds the changes of the project's own fields.
 static func _project(c: Dictionary) -> void:
-	var changes := _changes(_project_fields(c.from), _project_fields(c.to))
+	var from := _project_fields(c, c.from)
+	var to := _project_fields(c, c.to)
+	if not c.failure.is_empty():
+		return
+	var changes := _changes(from, to)
 	if not changes.is_empty():
 		c.d.project.fields = changes
 		_count(c.d.summary, KIND_PROJECT, MODIFIED, false)
 
 
-static func _project_fields(s: Dictionary) -> Dictionary:
+# _project_fields returns the project's own fields of the side s, or sets c's
+# failure of settings whose functions are not the format's.
+static func _project_fields(c: Dictionary, s: Dictionary) -> Dictionary:
 	var out := {}
 	if s.none:
 		return out
@@ -605,6 +619,18 @@ static func _project_fields(s: Dictionary) -> Dictionary:
 	var values := {"name": _string(project.get("name")), "slug": _string(project.get("slug")), "signals": signals}
 	if s.settings.has("entry"):
 		values.entry = Format.clean(s.settings.entry, "Entry")
+	var functions = s.settings.get("functions", [])
+	if typeof(functions) != TYPE_ARRAY:
+		_fail(c, s, SETTINGS, NOT_FORMAT)
+		return out
+	for f in functions:
+		if typeof(f) != TYPE_DICTIONARY or typeof(f.get("name")) != TYPE_STRING:
+			_fail(c, s, SETTINGS, NOT_FORMAT)
+			return out
+		if values.has(_FUNCTION + f.name):
+			_fail(c, s, SETTINGS, DUPLICATE, f.name)
+			return out
+		values[_FUNCTION + f.name] = Format.clean(f, "Function")
 	for key in values:
 		out[key] = {"raw": values[key], "show": values[key]}
 	return out

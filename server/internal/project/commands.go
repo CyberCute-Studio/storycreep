@@ -2,7 +2,6 @@ package project
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -211,6 +210,8 @@ func Register(r *commands.Registry) {
 		},
 		Apply: applySettings,
 	})
+
+	registerFunctions(r)
 
 	commands.Register(r, commands.Spec[emptyPayload]{
 		Type: Archive, Capability: authz.ChangeProjectSettings, Scope: scope.ProjectWrite, Touches: touches,
@@ -475,13 +476,7 @@ func applySettings(ctx context.Context, tx *commands.Tx, p SettingsPayload) erro
 		}
 		set.Entry = *p.Entry
 	}
-	doc, err := json.Marshal(set)
-	if err != nil {
-		return fmt.Errorf("project: encode the settings: %w", err)
-	}
-	if err := changed(tx)(queries.New(tx).UpdateProjectSettings(ctx, queries.UpdateProjectSettingsParams{
-		Settings: doc, UpdatedBy: nullUUID(tx.Actor().UserID), WorkspaceID: nullUUID(tx.WorkspaceID()),
-		ID: nullUUID(tx.ProjectID())})); err != nil {
+	if err := writeSettings(ctx, tx, set); err != nil {
 		return err
 	}
 	// An import gives a new project the role that its archive holds, which is

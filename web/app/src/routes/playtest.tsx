@@ -25,7 +25,7 @@ export const Route = createFileRoute("/playtest")({
   component: PlaytestPage,
 });
 
-// The page of a playtest link (PRD FR-PLAY-07, plan item 135, note N149),
+// The page of a playtest link (PRD FR-PLAY-07, plan item 135, note N151),
 // whose token is in the URL's fragment, and which needs no account: it reads
 // the release that the link opens, with the password that the link asks for,
 // if it does, plays it, as a game would, and leaves what its tester writes as

@@ -12,6 +12,7 @@ Each directory is a suite: a project's snapshot, and scenarios of it.
 | --- | --- |
 | [`choices/`](choices/) | An element's choices and their conditions; the order of on-exit, on-traverse, and on-enter; an ending, a dead end, and no choices; `advance`, `start`, and `goto`; values set while the flow awaits a choice; a component's runtime attributes and a mention; calls that do nothing; and strict mode. |
 | [`branches/`](branches/) | Branches: `if`, `elseif`, and `else`, a picked output's connections, the ends that a branch has, cycles and chains of branches, and `start` and `goto` of one. |
+| [`functions/`](functions/) | Host functions, which the project declares and the game registers (PRD FR-EXPR-05, §8.4.2): the calls that conditions and scripts make of them, with their arguments, and what they give; a function that is not registered, or that gives no value of its type; what stays registered across `reset` and `load_state`; and strict mode. |
 | [`jumpers/`](jumpers/) | Jumpers to the same board and to another, board entry and `resetOnEnter`, board-scoped variables of one key on two boards, `start`, `goto`, and `reset`, a jumper without a target, of an element's connection and of a branch's, and `load_state`. Its snapshot is a draft, which alone may have a jumper without a target. |
 | [`saves/`](saves/) | `load_state` of a state saved against another snapshot of the project, an earlier release, its draft, or, with `allowCrossProject`, another project of the same entities' IDs, whose entities have changed since (PRD §8.5): the values that it keeps, drops, defaults, and retypes, the visit counts that it drops, and a cursor that gives way to its board's entry or to the project's. |
 | [`values/`](values/) | The numeric and string semantics of PRD §5.8.9 in scripts and texts: type coercion, division by zero, overflow, conversions, strings and their bound, format specifiers, the built-ins, and strict mode of an expression's runtime error. |
@@ -67,6 +68,7 @@ The runtime is new: each variable and each component's runtime attribute has its
 | `loaded` | Of a `load_state` step, and of no other, what the load could not keep of its state (below). |
 | `view` | What a game sees of the flow after the call (below). |
 | `state` | Absent, or the state that `save_state()` returns after the call (below). |
+| `calls` | The calls that the step's call made of the functions registered, in order, or absent for none (below). |
 
 ### The calls
 
@@ -82,6 +84,7 @@ An `input` is its `call` and that call's arguments. Every ID is in its canonical
 | `set_variable` | `variable`, a variable's ID, and `value` | `set_variable(variable, value)`, of the value typed by the variable's declaration. |
 | `set_attribute` | `component` and `attribute`, a component's ID and an attribute definition's, and `value` | `set_attribute(component, attribute, value)`, of the value typed by the definition's declaration. |
 | `load_state` | `state`, a save state | `load_state(state)`, of a state saved against the suite's snapshot or another of its project (PRD §8.5), whose values its declarations type, the snapshot's of each that it has. |
+| `register_function` | `function`, a host function's name, and `result`, a value with its `type`, or absent for none | `register_function(function, …)`, of a function that gives `result` whatever its arguments, or gives nothing, as one that returns no value does, where it is absent. |
 
 A value is a JSON boolean, number, or string, typed by its declaration, as the published format's and a save state's are, never by its JSON form: `2` is a `float` for a `float` variable (PRD §5.8.9).
 
@@ -97,6 +100,10 @@ An event is its `event` and the fields of its kind, each one of the signals of P
 | `end` | `reason`: `ending`, `dead_end`, or `no_choices` | `flow_ended` | The flow ended, after the on-exit of the node that it ended at. |
 | `signal` | `name`, and `value`, absent for none | `narrative_signal` | A script emitted the signal. Its value is its `type` and its `value`, as the expression corpus writes one, since no declaration types it, which a runner compares by the type and the value that the type reads, as it compares a state's values, so that `2` and `2.0` are one `float`. |
 | `error` | `code`; `at`, absent for an error of the call itself; and `expression`, absent for none | `runtime_error` | A runtime error (PRD §5.8.7). `at` is the ID of the entity whose expression reported it, a node, a connection, or a branch's output, and `expression` that expression, as the published format names its field: `onEnter`, `onExit`, `onTraverse`, or `condition`; or `at` is the jumper without a target of a `jumper_broken`, or the branch of a `flow_loop`, without an `expression`. |
+
+### The calls of registered functions
+
+A step's `calls` are the calls of the functions that the scenario's `register_function` steps registered, in the order that the step's call made them, each its `function`'s name and its `args`, each argument its `type` and its `value`, as a `signal` event's value is. A runner registers functions that note each call, and compares the notes with the step's `calls` exactly: a function that no step registered notes nothing, as the runtime calls nothing for it. An argument is of its parameter's type, so that an `int` given for a `float` is a `float` here.
 
 ### The view
 
@@ -137,4 +144,5 @@ PRD §5.8.5 says how the flow runs, and the scenarios check each rule of it. The
 - **Board entry.** Every `start`, `goto`, and `reset` is one, though it stays on the current board; `load_state` is none, but for the start that it makes where its state's cursor cannot be loaded, nor is a connection or a jumper within a board.
 - **Calls that do nothing.** A `start` or a `goto` of a board or a node that the snapshot does not have, or of a node of another board than the one that it names, is `unknown_node`, as are a `start` of neither and a `reset` of a project without an entry, though every suite's snapshot has one; a `choose` of a connection that is not among the current choices `invalid_choice`; an `advance` that `can_advance()` refuses `cannot_advance`. None of them moves the flow, nor runs an on-exit.
 - **Strict mode.** A call that reports a runtime error runs as in non-strict mode, and then halts the flow, so that the state is the same in both: until `start`, `reset`, or `load_state`, each `choose`, `advance`, and `goto` is `flow_halted` and does nothing.
+- **Host functions.** A call evaluates its arguments, from left to right, and then calls the function, once for each time that the evaluation reaches it, so that `false && has_item("rope")` calls nothing. A function that is not registered, `function_unregistered`, or that gives no value of its type, `function_result_invalid`, gives its type's zero value, and the evaluation goes on. A script's statement drops what its call gives, whatever it is.
 - **Loading a state** saved against another snapshot reads what changed by PRD §8.5's rules: a value that its declaration reads is kept, an `int` for a `float` and an integral float for an `int` among them, unreported, and a cursor at a node where the flow can no longer rest, of another board, at a jumper, or awaiting a choice at a branch, an ending, or an element that no connection leaves, gives way to a start at an entry, once the values and the visit counts have loaded.
