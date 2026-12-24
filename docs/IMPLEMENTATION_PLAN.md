@@ -1546,7 +1546,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** the tutorial is verified end to end in CI or a recorded walkthrough.
 
 ### 139. v1 release and exit review
-**Status:** todo · **Depends on:** 119–138
+**Status:** done ([#191](https://github.com/CyberCute-Studio/storycreep/pull/191)) · **Depends on:** 119–138
 **PRD:** §12.2 exit criteria, NFR-Q-02 (gate)
 - Czech coverage of at least 98%. `/demo` live, where a visitor can create a gated choice and play it with no account. The tutorial is published. The traceability report shows no v1 gaps.
 - The review (N156): `docs/exit-review-v1.md`, a row for each exit criterion of §12.2, with its evidence. The demo is live, and the tutorial published, where the release's image serves them. All four are met. `v1.0.0` waits for the addon's first release beside them, whose zip the tutorial has its reader download, which is a row of the review's *Before the release*.
