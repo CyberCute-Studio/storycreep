@@ -317,9 +317,16 @@ export function TextEditor({
     window.addEventListener("resize", shownChanged);
     window.addEventListener("scroll", scrolled);
     // The focus coming into the box, as the user taps its text, which
-    // opens the keyboard: of the box as it is, which a save shows anew.
+    // opens the keyboard: of the box as it is, which a save shows anew. Not
+    // that of a button that a press gave it, which the window shows, as the
+    // user pressed it: a scroll would move the button from under the pointer
+    // before it is let go, and the browser would send no click, so that a
+    // press of the Save button would save nothing. The browser matches
+    // :focus-visible to a text whatever gave it the focus, and to a button
+    // unless a press did.
     const focusIn = (event: FocusEvent) => {
-      if (box.current?.contains(event.target as Node)) {
+      const target = event.target as Element;
+      if (box.current?.contains(target) && target.matches(":focus-visible")) {
         shownChanged();
       }
     };

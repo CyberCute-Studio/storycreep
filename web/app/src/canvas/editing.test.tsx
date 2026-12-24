@@ -1420,12 +1420,17 @@ describe("the canvas's edits", () => {
     expect(
       within(editor).getByRole("button", { name: "Cancel" }),
     ).toHaveProperty("disabled", true);
+    // A browser takes the focus from the button as it is disabled, and the
+    // page's content has it then (keepFocusOnPage), which jsdom leaves to the
+    // test: the canvas has it back once the editor closes.
+    screen.getByRole("main").focus();
     answer();
     await waitFor(() =>
       expect(
         screen.queryByRole("form", { name: "The text of nd_1" }),
       ).toBeNull(),
     );
+    expect(document.activeElement).toBe(canvas);
   });
 
   it("shows the resize handle of a node selected while another's text is open, but none over the node whose text is open", async () => {

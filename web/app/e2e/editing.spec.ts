@@ -309,6 +309,91 @@ test.describe("a board's canvas, editing its nodes", () => {
     expect(sent.map((b) => b.map((c) => c.type))).toEqual([["node.update"]]);
   });
 
+  // Verifies: NFR-A11Y-04
+  test("saves an element's text by one press of its button where the window shows little of the canvas, by mouse or touch, and gives the canvas the focus back, whose keys then act", async ({
+    page,
+  }) => {
+    const board = await openBoard(page);
+    const canvas = canvasOf(page, board.name);
+    const at = await pointOf(canvas, middleOf(0, 0));
+    await page.mouse.click(at.x, at.y);
+    await page.keyboard.press("Enter");
+    const editor = page.getByRole("form", {
+      name: message("canvas.text_editor", { node: "Scene 1.1" }),
+    });
+    const text = editor.getByRole("textbox", {
+      name: message("canvas.text_of", { node: "Scene 1.1" }),
+    });
+    const save = editor.getByRole("button", { name: en["canvas.text_save"] });
+    const sent = sentBatches(page);
+    // From the text that the user typed, and then from no control at all, as
+    // once they pressed an empty place of the page.
+    for (const [i, words] of [" The lamp is lit.", " It rains."].entries()) {
+      await expect(text).toBeFocused();
+      await page.keyboard.press("Control+End");
+      await page.keyboard.type(words);
+      // The user scrolls the page until its window shows but the canvas's last
+      // 200 pixels, less than the page scrolls into view as the editor opens.
+      await canvas.evaluate((el) => {
+        window.scrollBy(0, el.getBoundingClientRect().bottom - 200);
+      });
+      // The editor is as low as what is left of the canvas, and scrolls: its
+      // buttons are at its end.
+      await expect
+        .poll(() => editor.evaluate((el) => el.clientHeight))
+        .toBeLessThan(200);
+      await editor.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+      if (i === 1) {
+        await text.evaluate((el) => (el as HTMLElement).blur());
+      }
+      await expect(save).toBeInViewport({ ratio: 1 });
+      // The place of the button, once the editor is placed on what is shown.
+      let box = await save.boundingBox();
+      await expect
+        .poll(async () => {
+          const last = box;
+          box = await save.boundingBox();
+          return JSON.stringify(last) === JSON.stringify(box);
+        })
+        .toBe(true);
+      if (box === null) {
+        throw new Error("the editor's button is not shown");
+      }
+      const scrolled = await page.evaluate(() => window.scrollY);
+      const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      if (test.info().project.use.hasTouch) {
+        await page.touchscreen.tap(middle.x, middle.y);
+      } else {
+        await page.mouse.move(middle.x, middle.y);
+        await page.mouse.down();
+        // A press lasts for some frames, in which nothing moves the button
+        // from under it.
+        await page.evaluate(
+          () =>
+            new Promise((done) =>
+              requestAnimationFrame(() => requestAnimationFrame(done)),
+            ),
+        );
+        expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+        await page.mouse.up();
+      }
+      await expect(editor).toBeHidden();
+      expect(sent.slice(i).map((b) => b.map((c) => c.type))).toEqual([
+        ["node.update"],
+      ]);
+      // The canvas has the focus, though the button that had it was disabled
+      // while the save was under way: Enter opens the text again, which the
+      // page scrolls into view.
+      await expect(canvas).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(text).toBeFocused();
+      await expect(text).toContainText(words.trim());
+      await expect
+        .poll(() => page.evaluate(() => window.scrollY))
+        .toBeLessThan(scrolled);
+    }
+  });
+
   test("closes the editor of an element's text with Escape where its text is as it was, and keeps it where the text changed", async ({
     page,
   }) => {
