@@ -24,18 +24,20 @@ import { cleanHost, run } from "./host.ts";
 const project = "The Night Ferry";
 const board = "The Landing";
 
+// CI sets it, and fails without it, before the browser's part of the page
+// rather than after it. Elsewhere, the walkthrough is skipped before its hooks
+// run, which need Docker.
+test.skip(
+  godot === undefined && process.env.CI === undefined,
+  "STORYCREEP_E2E_GODOT names no Godot editor",
+);
+
 cleanHost();
 
 test("a clean host reaches a running Godot scene, and follows a change of its story, by following Make your first game alone", async ({
   page,
   context,
 }) => {
-  // CI sets it, and fails without it, before the browser's part of the page
-  // rather than after it.
-  test.skip(
-    godot === undefined && process.env.CI === undefined,
-    "STORYCREEP_E2E_GODOT names no Godot editor",
-  );
   expect(godot, "STORYCREEP_E2E_GODOT names CI's Godot editor").toBeDefined();
   // The first start of the instance, which may pull its images, and the runs
   // of Godot, each of 3 minutes at the most (e2e/godot.ts).
@@ -362,12 +364,16 @@ async function buildScene(
 
 /** "Run the game": the story as play mode played it, to its end, and again. */
 async function runGame(docs: Section, game: Game): Promise<void> {
-  const [first, purse, back, paid, again] = await game.play([
+  const [first, purse, back, paid, again, , rich] = await game.play([
     ["look"],
     ["press", "Look under the pier"],
     ["press", "Go back to Mira"],
     ["press", "Pay Mira"],
     ["press", docs.says("Play again")],
+    // With the 3 coins that the page says, rather than the one that is left,
+    // the purse makes them enough again.
+    ["press", "Look under the pier"],
+    ["press", "Go back to Mira"],
   ]);
   const start = [
     "Mira",
@@ -383,6 +389,7 @@ async function runGame(docs: Section, game: Game): Promise<void> {
   expect(back).toEqual([...start.slice(0, 2), "Pay Mira", "Walk home"]);
   expect(paid).toEqual(["The boat noses out into the fog.", "Play again"]);
   expect(again).toEqual(start);
+  expect(rich).toEqual(back);
   docs.says("Select Current");
   expect(docs.left()).toEqual([]);
 }
@@ -396,7 +403,7 @@ async function changeStory(
   await openProject(docs, page);
   await goTo(page, docs, "Boards");
   const canvas = await app.openBoard(page, board);
-  await app.select(page, canvas, "Home");
+  await app.clickCard(page, canvas, "Home");
   const added = docs.gives("Behind you, a bell rings once.");
   await app.write(page, docs, canvas, ` ${added}`);
   await goTo(page, docs, "Releases");

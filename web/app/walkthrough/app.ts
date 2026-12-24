@@ -90,26 +90,42 @@ export async function select(
 }
 
 /**
- * Selects the node of canvas titled title by a click on its card, whose place
- * the Inspector, which is open, says of the node: near the card's lower left
- * corner, where no other card may cover it.
+ * Selects the node of canvas titled title by a click on its card, near the
+ * card's lower left corner, where no other card may cover it. The Inspector
+ * says of the node where that is, and is closed again if it was not open.
  */
 export async function clickCard(
   page: Page,
   canvas: Locator,
   title: string,
 ): Promise<void> {
+  const toggle = page.getByRole("button", {
+    name: en["canvas.inspector"],
+    exact: true,
+  });
+  const open = (await toggle.getAttribute("aria-pressed")) === "true";
   await select(page, canvas, title);
+  if (!open) {
+    await toggle.click();
+  }
   const panel = page.getByRole("region", { name: title, exact: true });
   const place = async (name: string) =>
     Number(await panel.getByLabel(name, { exact: true }).inputValue());
-  const card = await pointOf(canvas, {
+  const at = {
     x: (await place(en["inspector.x"])) + 24,
     y: (await place(en["inspector.y"])) + 108,
-  });
+  };
+  if (!open) {
+    await toggle.click();
+    await expect(panel).toBeHidden();
+  }
   await clickBoard(canvas);
+  // Only now where on the page that is: what the toolbar says of a selection
+  // takes a line of its own where the font is wide, as a Linux machine's may
+  // be, so that the canvas moves up as nothing is selected any more.
+  const card = await pointOf(canvas, at);
   await page.mouse.click(card.x, card.y);
-  await expect(panel).toBeVisible();
+  await expect(nodeOf(page, title)).toHaveAttribute("aria-selected", "true");
   await expect(canvas).toHaveAttribute("data-selected", "1");
   await expect(canvas).toBeFocused();
 }
@@ -207,7 +223,7 @@ export async function connect(
   const field = page.getByLabel(docs.says("Connect to"), { exact: true });
   await expect(field).toBeFocused();
   await field.selectOption({ label: to });
-  await pressButton(page, docs.says("Connect"));
+  await saved(page, () => pressButton(page, docs.says("Connect")));
   await expect(canvas).toHaveAttribute(
     "data-connections",
     String(connections + 1),
@@ -288,16 +304,17 @@ export async function type(
   await page.keyboard.type(value);
 }
 
-/** Does save, and waits until the server has taken what it sends. */
+/** Does save, and waits until the server has taken what it sends, rather than a change before it, whose answer may come only now. */
 export async function saved(
   page: Page,
   save: () => Promise<void>,
 ): Promise<void> {
-  const answer = page.waitForResponse(
-    (r) => r.request().method() === "POST" && r.url().endsWith("/commands"),
+  const sent = page.waitForRequest(
+    (r) => r.method() === "POST" && r.url().endsWith("/commands"),
   );
   await save();
-  expect((await answer).status()).toBe(200);
+  const answer = await (await sent).response();
+  expect(answer?.status()).toBe(200);
 }
 
 /** Publishes a release with note, on the page of the project's releases, once fill has done what the dialog's report asks for, and returns the release of version, which the dialog must propose, as the page lists it, once it is ready. */

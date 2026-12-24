@@ -31,5 +31,6 @@ Libovolnému příkazu můžete dát vlastní klávesy místo obvyklých. Přík
 
 - Příkaz, který funguje kdekoli na stránce, potřebuje ke klávese Ctrl, na Macu Cmd nebo Ctrl.
 - Příkaz plátna může mít i samotnou klávesu, například **E** nebo **+**, která funguje, když má plátno fokus.
+- Součástí zkratky nemůže být Alt, na Macu Option, ani klávesa Windows nebo Search a znak, který není písmeno ani číslice, například **+**, nelze držet s Ctrl nebo Cmd.
 - Klávesu, kterou už má jiný příkaz, Storycreep odmítne a uvede jeho název: nejdřív ji odeberte tam.
-- Odmítne i klávesu, kterou si nechává pro sebe prohlížeč nebo systém, a to kterýkoli, protože vás vaše klávesy následují do všech.
+- Odmítne i klávesu, kterou si nechává pro sebe prohlížeč nebo systém, a to kterýkoli, protože vás vaše klávesy následují do všech, a u příkazu, který funguje i při psaní, také klávesu, kterou používá editor textu ve Storycreep, například Ctrl+Shift+8.

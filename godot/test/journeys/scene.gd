@@ -151,9 +151,14 @@ static func _preset(name: String, preset: String) -> String:
 	if node == null:
 		return "the scene has no node %s" % name
 	await _select(node)
-	var button := _by_tooltip(preset)
+	# The preset is in the popup of the toolbar's button, which is closed, so
+	# that the button that opens it is the one that is to be shown.
+	var button := _by_tooltip(preset, false)
 	if button == null:
-		return "the editor has no such preset"
+		return "the editor has no such preset that is enabled"
+	var opener := button.get_window().get_parent()
+	if not (opener is Button) or not opener.is_visible_in_tree() or opener.disabled:
+		return "the toolbar has no button that opens the preset"
 	button.pressed.emit()
 	return ""
 
@@ -210,7 +215,7 @@ static func _main(button: String) -> String:
 # dialog of the class that it opens, or null.
 static func _open(node: Node, tooltip: String, dialog: String):
 	await _select(node)
-	var button := _by_tooltip(tooltip)
+	var button := _by_tooltip(tooltip, true)
 	if button == null:
 		return null
 	button.pressed.emit()
@@ -238,9 +243,13 @@ static func _node(name: String) -> Node:
 	return root.find_child(name, true, false)
 
 
-static func _by_tooltip(tooltip: String) -> BaseButton:
+# _by_tooltip returns the button of the editor that is enabled and whose
+# tooltip starts with the line tooltip, of those that are shown, if shown is
+# set, or null.
+static func _by_tooltip(tooltip: String, shown: bool) -> BaseButton:
 	for button in EditorInterface.get_base_control().find_children("*", "BaseButton", true, false):
-		if button.tooltip_text.get_slice("\n", 0) == tooltip:
+		if (button.tooltip_text.get_slice("\n", 0) == tooltip and not button.disabled
+				and (button.is_visible_in_tree() or not shown)):
 			return button
 	return null
 

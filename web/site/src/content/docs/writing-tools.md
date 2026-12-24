@@ -33,5 +33,6 @@ Any command can have keys of your own, in place of its usual ones. Your account'
 
 - A command that works anywhere on a page needs Ctrl with its key, or Cmd or Ctrl on a Mac.
 - A command of the canvas may have a key alone, as **E** or **+**, which works while the canvas has the focus.
+- Alt, or Option on a Mac, and the Windows key, or Search, cannot be part of a key, and a character other than a letter or a digit, as **+**, cannot be held with Ctrl or Cmd.
 - A key that another command has is refused, with the name of that command: remove it there first.
-- A key that a browser or the system keeps for itself is refused too, on whichever system, since your keys follow you to all of them.
+- A key that a browser or the system keeps for itself is refused too, on whichever system, since your keys follow you to all of them, and so is one that a text's editor in Storycreep uses, as Ctrl+Shift+8, for a command that works while you type.
