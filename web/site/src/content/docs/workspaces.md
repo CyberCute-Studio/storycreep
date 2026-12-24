@@ -13,8 +13,8 @@ Owners and admins invite people on the workspace's **Members** page, with **Invi
 
 A member's **role** in the workspace says what they may do:
 
-- An **owner** can do everything. Only an owner exports the workspace, hands it over, or deletes it.
-- An **admin** manages the members, the projects, and the workspace's settings, and reads its audit log.
+- An **owner** can do everything. Only an owner makes another member an owner, changes an owner's role, removes an owner, exports the workspace, hands it over, or deletes it.
+- An **admin** manages the members who are not owners, the projects, and the workspace's settings, and reads its audit log.
 - An **editor** edits the projects, publishes their releases, unless a project leaves that to its admins, and makes playtest links.
 - A **commenter** reads and plays the projects, and comments on them.
 - A **viewer** reads and plays the projects.

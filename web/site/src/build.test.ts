@@ -248,10 +248,13 @@ const requiredDocs = [
  * Where the documentation describes what v1 adds, by each entry of PRD
  * §12.2's "In scope", a requirement or a few words: the page, with the
  * section's anchor unless the whole page is about it, and words that only
- * its description there has.
+ * its description there has, which are not the section's heading alone.
  */
 const v1Docs: Record<string, { at: string; says: string }> = {
-  "FR-PUB-03": { at: "/docs/getting-started#try-the-demo", says: "demo" },
+  "FR-PUB-03": {
+    at: "/docs/getting-started#try-the-demo",
+    says: "Resume where you left off",
+  },
   "FR-PUB-08": {
     at: "/docs/workspaces#languages",
     says: "shows the same page in the other language",
@@ -332,13 +335,14 @@ function v1Scope(): string[] {
   });
 }
 
-/** Returns the text of the article of a page of the documentation, or of its section of the heading whose id is anchor, up to the next heading as high. */
+/** Returns the text of the article of a page of the documentation, or of its section of the heading whose id is anchor, from after the heading up to the next one as high. */
 function articleText(html: string, anchor?: string): string {
   const article = /<article\b[^>]*>([\s\S]*)<\/article>/.exec(html)?.[1] ?? "";
   let part = article;
   if (anchor !== undefined) {
     const [heading, level] =
-      new RegExp(`<h([2-6]) id="${anchor}">`).exec(article) ?? [];
+      new RegExp(`<h([2-6]) id="${anchor}">[\\s\\S]*?</h\\1>`).exec(article) ??
+      [];
     if (heading === undefined) {
       return "";
     }

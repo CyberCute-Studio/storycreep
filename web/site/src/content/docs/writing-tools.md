@@ -29,7 +29,7 @@ A project's variables are listed under *Variables* in **folders**, which only or
 
 ## Keys of your own
 
-Any command can have keys of your own, in place of its usual ones. Your account's **Keyboard shortcuts** page lists the commands: choose **Add a key** beside one, and press the keys. **Reset** gives a command its usual keys back. A command has at most four keys. Your account keeps them, so they work on every device that you sign in on, and **?** on a board, and the commands that Ctrl+K, or ⌘K, opens, show them.
+Any command can have keys of your own, in place of its usual ones. Your account's **Keyboard shortcuts** page lists the commands: choose **Add a key** beside one, and press the keys, which join those that it has, each of which the **×** beside it removes. **Reset** gives a command its usual keys back. A command has at most four keys. Your account keeps them, so they work on every device that you sign in on, and **?** on a board, and the commands that Ctrl+K, or ⌘K, opens, show them.
 
 - A command that works anywhere on a page needs Ctrl with its key, or Cmd or Ctrl on a Mac.
 - A command of the canvas may have a key alone, as **E** or **+**, which works while the canvas has the focus.

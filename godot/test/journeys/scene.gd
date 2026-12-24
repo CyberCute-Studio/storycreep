@@ -31,8 +31,8 @@ const VERBS := ["enable", "root", "add", "preset", "tick", "script", "save", "ma
 const ADD_NODE := "Add/Create a New Node."
 const ATTACH_SCRIPT := "Attach a new or existing script to the selected node."
 
-# The most frames that the editor may take to show what a step opened.
-const FRAMES := 600
+# The longest that the editor may take to show what a step opened, in seconds.
+const TIMEOUT := 60.0
 
 
 # take takes step, one of VERBS, and returns "", or why it cannot.
@@ -240,11 +240,12 @@ static func _by_tooltip(tooltip: String) -> BaseButton:
 
 
 static func _until(done: Callable) -> bool:
-	for i in FRAMES:
+	var until := Time.get_ticks_msec() + TIMEOUT * 1000
+	while Time.get_ticks_msec() < until:
 		if done.call():
 			return true
 		await _frames(1)
-	return false
+	return done.call()
 
 
 static func _frames(count: int) -> void:

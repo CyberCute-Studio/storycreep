@@ -11,7 +11,7 @@ Tato stránka vás provede od úplného začátku až k prvnímu vydání ve hř
 
 Chcete-li se nejdřív rozhlédnout, aniž byste cokoli instalovali, otevřete [ukázku](/demo): ukázkový projekt ve skutečném editoru, ve vašem prohlížeči a bez účtu. Pište repliky a spojujte je, podmiňte volbu podmínkou, zahrajte si příběh a podívejte se, co o něm řekne kontrola a zobrazení závislostí. Co potřebuje server, například publikování, komentáře a obrázky, tu nefunguje a říká proč.
 
-Ukázka zůstává ve vašem prohlížeči a nikam se neposílá. Zavřením karty skončí. Po novém načtení stránky **Pokračovat, kde jste skončili** naváže na vaše změny a **Začít znovu** otevře ukázkový projekt v původní podobě. Chcete-li ukázku z prohlížeče hned odstranit, zvolte v jejím záhlaví **Začít znovu…** a pak **Smazat a odejít**. Co po sobě zanechá ukázka v kartě, kterou jste jen zavřeli, se smaže, až v tomto prohlížeči o den nebo více později otevřete ukázku nebo Storycreep.
+Ukázka zůstává ve vašem prohlížeči a nikam se neposílá. Zavřením karty skončí. Po novém načtení stránky **Pokračovat, kde jste skončili** naváže na vaše změny a **Začít znovu** otevře ukázkový projekt v původní podobě. Chcete-li ukázku z prohlížeče hned odstranit, zvolte v jejím záhlaví **Začít znovu…** a pak **Smazat a odejít**. Co po sobě zanechá ukázka v kartě, kterou jste jen zavřeli, se smaže, až v tomto prohlížeči o den nebo více později otevřete ukázku nebo Storycreep na stejné adrese.
 
 ## Spuštění Storycreep
 

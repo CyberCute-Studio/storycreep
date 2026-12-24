@@ -13,7 +13,7 @@ This page takes you from nothing to a first release in a game. If you would rath
 
 To look around before you install anything, open the [demo](/demo): the sample project in the real editor, in your browser, without an account. Write lines and connect them, gate a choice with a condition, play the story, and see what the validation and the dependency view say of it. What needs a server, such as publishing, comments, and images, is disabled there, and says why.
 
-The demo stays in your browser, and is never sent anywhere. Closing the tab ends it. After a reload, **Resume where you left off** goes on with your changes, and **Start over** opens the sample project afresh. To remove the demo from your browser at once, choose **Start over…** in its banner, and then **Delete and leave**. What the demo of a tab that you just closed leaves behind is deleted when you next open the demo, or Storycreep, in that browser, a day or more later.
+The demo stays in your browser, and is never sent anywhere. Closing the tab ends it. After a reload, **Resume where you left off** goes on with your changes, and **Start over** opens the sample project afresh. To remove the demo from your browser at once, choose **Start over…** in its banner, and then **Delete and leave**. What a demo leaves behind where you only closed its tab is deleted when you next open the demo, or Storycreep at the same address, in that browser, a day or more later.
 
 ## Run Storycreep
 

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test } from "../e2e/boards.ts";
+import { canvasOf, test } from "../e2e/boards.ts";
 import { en, expect } from "../e2e/fixtures.ts";
 import { type Game, godot, newProject, type Step } from "../e2e/godot.ts";
 import * as app from "./app.ts";
@@ -105,11 +105,16 @@ async function writeScene(docs: Section, page: Page): Promise<void> {
   const canvas = await app.newBoard(page, docs, docs.gives(board));
   const lines = docs.table("Title");
   expect(lines).toHaveLength(4);
+  expect(docs.tells("Click an empty place of the board")).toBe(true);
   for (const [i, line] of lines.entries()) {
-    await canvas.focus();
+    await app.clickBoard(canvas);
     await page.keyboard.press(docs.says("E"));
     await expect(canvas).toHaveAttribute("data-nodes", String(i + 1));
     await app.write(page, docs, canvas, line.Text);
+    if (i === 0) {
+      // It stays open for the others.
+      await pressButton(page, docs.says("Inspector"));
+    }
     await app.describe(page, docs, canvas, line.Title, line.Kind, {
       speaker: line.Kind === "Dialogue" ? "Mira" : undefined,
       ends: ["The crossing", "Home"].includes(line.Title),
@@ -133,7 +138,7 @@ async function writeScene(docs: Section, page: Page): Promise<void> {
     pressButton(scripts, docs.says("Save the scripts")),
   );
 
-  // The choices, all of which are connected before the first is opened.
+  // The choices, row by row, each connected, and then opened and filled in.
   const kinds = new Map(lines.map((line) => [line.Title, line.Kind]));
   for (const row of docs.table("From")) {
     await app.connect(
@@ -166,8 +171,12 @@ async function writeScene(docs: Section, page: Page): Promise<void> {
 
 /** "Play it": the choice that is gated, and what opens it. */
 async function play(docs: Section, page: Page): Promise<void> {
-  await page.keyboard.press("Escape");
-  await page.getByRole("application").focus();
+  expect(
+    docs.tells(
+      "Click an empty place of the board, so that nothing is selected",
+    ),
+  ).toBe(true);
+  await app.clickBoard(canvasOf(page, board));
   await page.keyboard.press(docs.says("P"));
   const panel = page.getByRole("region", {
     name: docs.says("Play"),

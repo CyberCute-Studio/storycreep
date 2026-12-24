@@ -83,6 +83,18 @@ export async function select(
   await canvas.focus();
 }
 
+/**
+ * Clicks an empty place of canvas, as a reader does before a key that acts
+ * on the board: the canvas takes the focus, without which it takes no key,
+ * and nothing is selected any more. The place is the canvas's corner, which
+ * no node of the walkthroughs, each added about the middle, covers.
+ */
+export async function clickBoard(canvas: Locator): Promise<void> {
+  await canvas.click({ position: { x: 12, y: 12 } });
+  await expect(canvas).toBeFocused();
+  await expect(canvas).toHaveAttribute("data-selected", "0");
+}
+
 /** Types words at the end of the text of canvas's selected element, which Enter opens, and saves it. */
 export async function write(
   page: Page,
@@ -98,7 +110,11 @@ export async function write(
   const editor = page.getByRole("form", { name: /^The text of / });
   // It has the focus as it opens, so that the reader types at once.
   await expect(editor.getByRole("textbox")).toBeFocused();
-  await page.keyboard.press("End");
+  // By the end of the whole text, however many lines it takes: on macOS, End
+  // scrolls, and leaves the caret where it is.
+  await page.keyboard.press(
+    process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End",
+  );
   await page.keyboard.type(words);
   await pressButton(editor, docs.says("Save the text"));
   await expect(editor).toBeHidden();

@@ -27,7 +27,7 @@ Proměnné projektu jsou v části *Proměnné* uvedené ve **složkách**, kter
 
 ## Vlastní klávesy
 
-Libovolnému příkazu můžete dát vlastní klávesy místo obvyklých. Příkazy vypisuje stránka **Klávesové zkratky** vašeho účtu: u příkazu zvolte **Přidat klávesu** a klávesy stiskněte. **Obnovit** vrátí příkazu jeho obvyklé klávesy. Příkaz může mít nejvýše čtyři klávesy. Uchovává je váš účet, takže fungují na každém zařízení, na kterém se přihlásíte, a ukazuje je **?** na tabuli i příkazy, které otevře Ctrl+K nebo ⌘K.
+Libovolnému příkazu můžete dát vlastní klávesy místo obvyklých. Příkazy vypisuje stránka **Klávesové zkratky** vašeho účtu: u příkazu zvolte **Přidat klávesu** a klávesy stiskněte. Přibudou k těm, které už má; každou z nich odebere **×** vedle ní. **Obnovit** vrátí příkazu jeho obvyklé klávesy. Příkaz může mít nejvýše čtyři klávesy. Uchovává je váš účet, takže fungují na každém zařízení, na kterém se přihlásíte, a ukazuje je **?** na tabuli i příkazy, které otevře Ctrl+K nebo ⌘K.
 
 - Příkaz, který funguje kdekoli na stránce, potřebuje ke klávese Ctrl, na Macu Cmd nebo Ctrl.
 - Příkaz plátna může mít i samotnou klávesu, například **E** nebo **+**, která funguje, když má plátno fokus.

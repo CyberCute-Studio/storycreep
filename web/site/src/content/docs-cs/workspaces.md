@@ -11,8 +11,8 @@ Vlastníci a správci zvou další lidi v části **Členové** pracovního pros
 
 **Role** člena v pracovním prostoru určuje, co smí dělat:
 
-- **Vlastník** může vše. Jen vlastník pracovní prostor exportuje, předá nebo smaže.
-- **Správce** spravuje členy, projekty a nastavení pracovního prostoru a čte jeho protokol auditu.
+- **Vlastník** může vše. Jen vlastník udělá vlastníkem dalšího člena, změní roli vlastníka nebo ho odebere a pracovní prostor exportuje, předá nebo smaže.
+- **Správce** spravuje členy, kteří nejsou vlastníky, projekty a nastavení pracovního prostoru a čte jeho protokol auditu.
 - **Editor** upravuje projekty, publikuje jejich vydání, pokud to projekt nenechává jen na správcích, a vytváří odkazy na playtest.
 - **Komentátor** projekty čte, hraje a komentuje.
 - **Čtenář** projekty čte a hraje.

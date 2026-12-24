@@ -33,9 +33,9 @@ The story has one board, with four lines:
 | Home | Narration | You walk home along the dark shore. |
 
 1. Choose **Boards**, and then **New board**. Enter `The Landing` as its name, choose **Create the board**, and open it from the list.
-2. Press **E**, which adds an element, a line of the story, and then Enter, which opens its text. Type the text of *Mira waits*, and choose **Save the text**.
-3. Press **I**, which opens the **Inspector**. Enter the line's **Title**, choose its **Kind**, and choose Mira as its **Speaker**. Then choose **Save the node**.
-4. Add the three others in the same way, each with **E**. They are narration, so they have no speaker. *The crossing* and *Home* end the story, so tick **The flow ends here** on both before you save them. The Inspector stays open, and shows whatever is selected. A new line may cover another: drag them apart by their cards.
+2. Click an empty place of the board, which then takes the keys that you press. Press **E**, which adds an element, a line of the story, and then Enter, which opens its text. Type the text of *Mira waits*, and choose **Save the text**.
+3. Choose **Inspector**, above the board, which opens it. Enter the line's **Title**, choose its **Kind**, and choose Mira as its **Speaker**. Then choose **Save the node**.
+4. Add the three others in the same way, each with a click on an empty place of the board, and then **E**. They are narration, so they have no speaker. *The crossing* and *Home* end the story, so tick **The flow ends here** on both before you save them. The Inspector stays open, and shows whatever is selected. A new line may cover another: click one, which selects it, and drag it away by its card.
 5. Select *Under the pier*, and in the Inspector, under **Scripts**, enter `coins += 8` as **On enter**, and choose **Save the scripts**. The script runs as the player gets there, and gives them the coins of the purse.
 
 The lines are not connected yet. A connection from one line to another is a choice of the player's:
@@ -54,7 +54,7 @@ The condition is what gates the choice: *Pay Mira* is offered only to a player w
 
 ## Play it
 
-Press Esc on the board, so that nothing is selected, and then **P**. The **Play** panel shows Mira's line, and offers *Look under the pier* and *Walk home*, but not *Pay Mira*, as the player has 3 coins, which the panel's **Values** show.
+Click an empty place of the board, so that nothing is selected, and press **P**. The **Play** panel shows Mira's line, and offers *Look under the pier* and *Walk home*, but not *Pay Mira*, as the player has 3 coins, which the panel's **Values** show.
 
 Choose *Look under the pier*, and *Go back to Mira*. The player has 11 coins now, so *Pay Mira* is there. Choose it, and the ferry leaves. **Stop** ends play.
 
@@ -157,7 +157,7 @@ Writers go on writing while the game stays at the release that it has, until you
 3. In Godot, on the **Releases** tab of the **Storycreep** panel, choose **Refresh**, select the new release, and choose **Review changes**. The **Changes** tab lists one change, on *The Landing*: open that row, and select *Home*, to see the words that were added.
 4. Choose **Apply…**, confirm it, and run the game again. Walk home, and the bell rings.
 
-If you do not like what a release brought, **Roll back to…**, on the **Releases** tab, takes the game back to the one before it.
+If you do not like what a release brought, **Roll back to…**, on the **Releases** tab, lists those that the game had before: choose one, and then **Apply…**, as for a new one.
 
 ## Where to go next
 

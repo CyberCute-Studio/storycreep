@@ -78,6 +78,9 @@ export function cleanHost(): void {
         shell("docker compose down --volumes --remove-orphans");
       } finally {
         rmSync(dir, { recursive: true, force: true });
+        // The next test's hook, of whichever file, finds none of this one's
+        // where its own directory was not made.
+        dir = "";
       }
     }
   });

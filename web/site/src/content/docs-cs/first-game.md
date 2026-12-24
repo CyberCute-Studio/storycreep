@@ -31,9 +31,9 @@ Příběh má jednu tabuli se čtyřmi replikami:
 | Domů | Vyprávění | Jdete domů po tmavém břehu. |
 
 1. Zvolte **Tabule** a pak **Nová tabule**. Jako název zadejte `Přístaviště`, zvolte **Vytvořit tabuli** a otevřete ji ze seznamu.
-2. Stiskněte **E**, které přidá prvek, tedy repliku příběhu, a pak Enter, který otevře jeho text. Napište text uzlu *Mira čeká* a zvolte **Uložit text**.
-3. Stiskněte **I**, které otevře **Inspektor**. Zadejte **Název** repliky, zvolte její **Druh** a jako **Mluvčí** zvolte Miru. Pak zvolte **Uložit uzel**.
-4. Stejně přidejte tři zbývající, každou klávesou **E**. Jsou to vyprávění, takže mluvčího nemají. *Plavba* a *Domů* příběh ukončují, proto u obou před uložením zaškrtněte **Tok tady končí**. Inspektor zůstává otevřený a ukazuje, co je právě vybrané. Nová replika může zakrýt jinou: odtáhněte je od sebe za jejich karty.
+2. Klikněte na prázdné místo tabule, která pak přijímá klávesy, které stisknete. Stiskněte **E**, které přidá prvek, tedy repliku příběhu, a pak Enter, který otevře jeho text. Napište text uzlu *Mira čeká* a zvolte **Uložit text**.
+3. Nad tabulí zvolte **Inspektor**, čímž ho otevřete. Zadejte **Název** repliky, zvolte její **Druh** a jako **Mluvčí** zvolte Miru. Pak zvolte **Uložit uzel**.
+4. Stejně přidejte tři zbývající, každou kliknutím na prázdné místo tabule a pak klávesou **E**. Jsou to vyprávění, takže mluvčího nemají. *Plavba* a *Domů* příběh ukončují, proto u obou před uložením zaškrtněte **Tok tady končí**. Inspektor zůstává otevřený a ukazuje, co je právě vybrané. Nová replika může zakrýt jinou: na jednu z nich klikněte, čímž ji vyberete, a odtáhněte ji za její kartu.
 5. Vyberte *Pod molem*, v inspektoru v části **Skripty** zadejte do pole **Při vstupu** `coins += 8` a zvolte **Uložit skripty**. Skript se spustí, když tam hráč dojde, a dá mu mince z měšce.
 
 Repliky zatím nejsou spojené. Spojení z jedné repliky do druhé je volba hráče:
@@ -45,14 +45,14 @@ Repliky zatím nejsou spojené. Spojení z jedné repliky do druhé je volba hr�
 | Mira čeká | Domů | Jít domů | | |
 | Pod molem | Mira čeká | Vrátit se k Miře | | |
 
-6. Pro každý řádek vyberte repliku, ze které spojení vede, a stiskněte **C**. V poli **Spojit s** zvolte repliku, do které vede, a zvolte **Spojit**. Pak spojení vyberte kliknutím na jeho čáru a stiskněte Enter. Zadejte jeho **Popisek**, a kde je tabulka má, i jeho **Podmínka** a skript **Při průchodu**, a zvolte **Uložit spojení**.
+6. Pro každý řádek vyberte repliku, ze které spojení vede, a stiskněte **C**. V poli **Spojit s** zvolte repliku, do které vede, a zvolte **Spojit**. Pak spojení vyberte kliknutím na jeho čáru a stiskněte Enter. Vyplňte pole **Popisek**, a kde je tabulka má, i pole **Podmínka** a **Při průchodu**, a zvolte **Uložit spojení**.
 7. Vyberte *Mira čeká* a v inspektoru v části **Vstup** zvolte **Nastavit jako vstup tabule** a pak **Nastavit jako vstup projektu**. Příběh teď začíná tady, na tabuli i ve hře.
 
 Volbu podmiňuje právě podmínka: *Zaplatit Miře* se nabídne jen hráči, který má deset mincí, a její skript mu je vezme.
 
 ## Hraní příběhu
 
-Stiskněte na tabuli Esc, aby nebylo nic vybrané, a pak **P**. Panel **Hraní** ukáže Miřinu repliku a nabídne *Podívat se pod molo* a *Jít domů*, ale ne *Zaplatit Miře*, protože hráč má 3 mince, které ukazují **Hodnoty** panelu.
+Klikněte na prázdné místo tabule, aby nebylo nic vybrané, a stiskněte **P**. Panel **Hraní** ukáže Miřinu repliku a nabídne *Podívat se pod molo* a *Jít domů*, ale ne *Zaplatit Miře*, protože hráč má 3 mince, které ukazují **Hodnoty** panelu.
 
 Zvolte *Podívat se pod molo* a *Vrátit se k Miře*. Hráč teď má 11 mincí, takže se objeví i *Zaplatit Miře*. Zvolte ji a loď vypluje. **Zastavit** hraní ukončí.
 
@@ -155,7 +155,7 @@ Autoři píšou dál, zatímco hra zůstává u vydání, které má, dokud nest
 3. V Godotu na kartě **Vydání** panelu **Storycreep** zvolte **Obnovit**, vyberte nové vydání a zvolte **Prohlédnout změny**. Karta **Změny** vypíše jednu změnu, na tabuli *Přístaviště*: otevřete její řádek a vyberte *Domů*, a uvidíte, co v textu přibylo.
 4. Zvolte **Použít…**, potvrďte to a hru znovu spusťte. Jděte domů a zvon zazvoní.
 
-Pokud se vám nelíbí, co vydání přineslo, **Vrátit zpět na…** na kartě **Vydání** vrátí hru k tomu předchozímu.
+Pokud se vám nelíbí, co vydání přineslo, **Vrátit zpět na…** na kartě **Vydání** vypíše ta, která hra měla dříve: jedno zvolte a pak zvolte **Použít…**, stejně jako u nového.
 
 ## Kam dál
 
