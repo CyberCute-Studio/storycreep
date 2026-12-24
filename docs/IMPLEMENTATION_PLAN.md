@@ -1534,7 +1534,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** FR-PUB-03 AC1–AC5 pass.
 
 ### 138. Docs expansion and zero-to-Godot tutorial
-**Status:** todo · **Depends on:** 107, 118, 121, 134, 135, 136, 137
+**Status:** done ([#188](https://github.com/CyberCute-Studio/storycreep/pull/188)) · **Depends on:** 107, 118, 121, 134, 135, 136, 137
 **PRD:** §12.2 "docs expansion and tutorials"
 - A tutorial from zero to a running Godot scene. Docs for every v1 feature.
 - The tutorial (N155): *Make your first game* (`web/site/src/content/docs/first-game.md`), from no instance to a scene of a new Godot project that plays a story of four lines, with a choice that the player has to earn, and then follows a change of it.
