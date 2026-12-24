@@ -544,19 +544,22 @@ export function applyOperation(
  * answer already, or later, as a refusal of a later batch gave it, stays as
  * doc has it, as the operation leaves it too: the batch's change over it
  * would show, at that revision, or at the answer's, what another session has
- * changed since, and have the next change written over that unasked. An
- * answer of already_applied gives the revisions that the entities have now,
- * which tells the same of what doc has as of them, but not what the batch
- * left, whose revisions it then does not give. What the batch creates, and
- * doc has already, tells that the server applied the batch, whole, as each
- * is, though no answer came to it, as where the page read the project again
- * since: doc has that as the batch left it, or later, so it stays as doc has
- * it too, and is not created again, without what it was given since, nor are
- * the nested entities that the batch gave it, of which one that it lacks went
- * since. Anything else that the batch creates, and doc lacks, is created, as
- * doc need not have read where it is. A document of before a database
- * restored from a backup has nothing as of a batch that applied since,
- * whatever its revisions (Doc.outdated).
+ * changed since, and have the next change written over that unasked. So does
+ * what the answer gives no revision of, as the batch changed nothing of it,
+ * where doc has it as of the revision that the batch expected, or later, as
+ * of a name that another session had given the entity before the batch did,
+ * and has changed since. An answer of already_applied gives the revisions
+ * that the entities have now, which tells the same of what doc has as of
+ * them, but not what the batch left, whose revisions it then does not give.
+ * What the batch creates, and doc has already, tells that the server applied
+ * the batch, whole, as each is, though no answer came to it, as where the
+ * page read the project again since: doc has that as the batch left it, or
+ * later, so it stays as doc has it too, and is not created again, without
+ * what it was given since, nor are the nested entities that the batch gave
+ * it, of which one that it lacks went since. Anything else that the batch
+ * creates, and doc lacks, is created, as doc need not have read where it is.
+ * A document of before a database restored from a backup has nothing as of a
+ * batch that applied since, whatever its revisions (Doc.outdated).
  */
 export function applyPending(
   doc: Doc,
@@ -569,13 +572,18 @@ export function applyPending(
   for (const r of answer?.revisions ?? []) {
     revs.set(canonical(r.id), r.rev);
   }
+  const expected = expectedOf(commands);
+  // The revision that the batch left each entity at: of one that it expects,
+  // and that its answer gives none of, as it changed nothing of it, the one
+  // that it expects.
+  const leftAt = new Map([...(answer === undefined ? [] : expected), ...revs]);
   const creations = commands.map(creationOf);
   const held = entitiesOf(
     doc,
-    new Set([...revs.keys(), ...creations.flatMap((c) => c?.id ?? [])]),
+    new Set([...leftAt.keys(), ...creations.flatMap((c) => c?.id ?? [])]),
   );
   const outdated = doc.outdated === true;
-  const passed = outdated ? new Set<string>() : passedOver(revs, held);
+  const passed = outdated ? new Set<string>() : passedOver(leftAt, held);
   const made = new Set(
     creations.flatMap((c) =>
       outdated || c === undefined || held.get(c.id) === undefined ? [] : c.id,
@@ -597,8 +605,7 @@ export function applyPending(
   );
   const applied = draft.finish(doc.seq);
   const out = new Writer(applied, time);
-  const expected = expectedOf(commands);
-  const ids = new Set([...revs.keys(), ...made]);
+  const ids = new Set([...leftAt.keys(), ...made]);
   const entities = entitiesOf(applied, ids);
   for (const id of ownersFirst(ids)) {
     if (!draft.changes.has(id)) {
@@ -607,10 +614,14 @@ export function applyPending(
     // A nested entity is set, or taken out, after its owner, which may have
     // been set back with it.
     const entity = entities.get(id);
+    const left = revs.get(id);
     if (passed.has(id)) {
       out.set(id, held.get(id));
-    } else if (entity !== undefined && answer?.status === "applied") {
-      const left = revs.get(id) as number;
+    } else if (
+      entity !== undefined &&
+      left !== undefined &&
+      answer?.status === "applied"
+    ) {
       const was = held.get(id)?.rev;
       const behind =
         was !== undefined && !outdated && was < appliedOver(id, left, expected);

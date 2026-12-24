@@ -877,6 +877,31 @@ describe("a batch of the page's own that the server has answered (reconcile.ts)"
       });
     });
 
+    it("shows what the document has of what it expected and changed nothing of, once the document has that as of then, or later, and else its change, at the revision that the document has", () => {
+      const rename = (expected: number): AnyCommand => ({
+        ...command("component.rename", { id: componentId, name: "Mira" }),
+        expected_rev: { [componentId]: expected },
+      });
+      const left = (
+        expected: number,
+        status: "applied" | "already_applied" = "applied",
+        doc = held,
+      ) =>
+        applyPending(doc, [rename(expected)], time, {
+          status,
+          revisions: [],
+        }).components.get(componentId);
+      const changed = { name: "Mira", rev: was.rev };
+      expect(left(was.rev - 1)).toEqual(was);
+      expect(left(was.rev)).toEqual(was);
+      expect(left(was.rev, "already_applied")).toEqual(was);
+      expect(left(was.rev + 1)).toMatchObject(changed);
+      // Revisions from before a restored database do not compare with it.
+      expect(
+        left(was.rev, "applied", { ...held, outdated: true }),
+      ).toMatchObject(changed);
+    });
+
     it("shows what it expected of a later revision than the document has at the one that the document has", () => {
       const rename = {
         ...command("component.rename", { id: componentId, name: "Mira" }),
