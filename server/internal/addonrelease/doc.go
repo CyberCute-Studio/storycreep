@@ -11,7 +11,8 @@
 // none of the synthetic schema version's test data, and a registry of the
 // published format's versions whose newest is the newest real one
 // (FR-DATA-03). AssetLibrary is the addon's entry in the Godot Asset
-// Library, whose download is a release's zip.
+// Library, whose download is a release's zip, and AssetStore its entry in
+// the Godot Asset Store, which the zip is uploaded to.
 //
 // Command addonrelease runs them, in CI, whose godot job builds and checks
 // the zip on every run, and in the release workflow.

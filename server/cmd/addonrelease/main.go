@@ -7,6 +7,7 @@
 //	addonrelease check [-root dir] storycreep-godot-0.1.0.zip
 //	addonrelease godot -releases releases.json [-annotate]
 //	addonrelease asset-library [-tag godot-addon-v0.1.0]
+//	addonrelease asset-store [-tag godot-addon-v0.1.0]
 //	addonrelease notes [-tag godot-addon-v0.1.0]
 //
 // zip builds the release zip of the version that the addon's plugin.cfg
@@ -22,9 +23,9 @@
 // writes them, so that the command reads no token, nor the environment,
 // which only package config does; -annotate prints each problem as an
 // annotation of a GitHub Actions run. asset-library prints the addon's entry
-// in the Godot Asset Library for the release, and notes the release's notes,
-// each of the version that the addon declares, which -tag, if given, must
-// name.
+// in the Godot Asset Library for the release, asset-store its entry in the
+// Godot Asset Store, and notes the release's notes, each of the version that
+// the addon declares, which -tag, if given, must name.
 //
 // Each subcommand takes -root, the repository's root, ".." from the server
 // directory, where CI runs it. Its flags come before check's zip, as Go's
@@ -49,6 +50,7 @@ const usage = `usage, each with [-root dir] too, before check's zip:
   addonrelease check <zip>
   addonrelease godot -releases <file> [-annotate]
   addonrelease asset-library [-tag godot-addon-v<version>]
+  addonrelease asset-store [-tag godot-addon-v<version>]
   addonrelease notes [-tag godot-addon-v<version>]`
 
 // errProblems is a run that found problems, which it printed.
@@ -75,7 +77,7 @@ func main() {
 		releases := fs.String("releases", "", "the list of Godot's releases, as gh api --paginate '"+addonrelease.ReleasesAPI+"' writes it, or - of standard input")
 		annotate := fs.Bool("annotate", false, "print each problem as an annotation of a GitHub Actions run")
 		run = func() error { return checkMinors(*root, *releases, *annotate) }
-	case "asset-library", "notes":
+	case "asset-library", "asset-store", "notes":
 		tag := tag()
 		run = func() error { return printRelease(*root, *tag, cmd) }
 	default:
@@ -235,14 +237,38 @@ func printRelease(root, tag, what string) error {
 	if len(problems) > 0 {
 		return errProblems
 	}
-	if what == "asset-library" {
+	switch what {
+	case "asset-library":
 		fmt.Print(a.Markdown(v))
 		return nil
+	case "asset-store":
+		return printStore(root, v, a)
 	}
 	minimum, newest, err := addonrelease.Declared(root)
 	if err != nil {
 		return err
 	}
 	fmt.Print(a.Notes(v, minimum, newest))
+	return nil
+}
+
+// printStore prints the addon's entry in the Asset Store for the release of
+// the version v, whose entry in the Asset Library is library.
+func printStore(root, v string, library addonrelease.AssetLibrary) error {
+	s, err := addonrelease.ReadAssetStore(root)
+	if err != nil {
+		return err
+	}
+	problems, err := s.Problems(root, library)
+	if err != nil {
+		return err
+	}
+	for _, p := range problems {
+		fmt.Fprintf(os.Stderr, "%s: %s\n", addonrelease.AssetStoreFile, p)
+	}
+	if len(problems) > 0 {
+		return errProblems
+	}
+	fmt.Print(s.Markdown(v, library.RepositoryURL))
 	return nil
 }
