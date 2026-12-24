@@ -161,6 +161,39 @@ describe("a host function's stub", () => {
     expect(playing(s).flow.errors).toEqual([]);
   });
 
+  // The on-exit of an ending calls the function, and changes what the
+  // ending's text shows (plan note N152).
+  test("set where the flow ended, leaves the ending's text with the values from before its on-exit", async () => {
+    const { s } = await started(
+      testDraft({
+        boards: [harbour],
+        nodes: [
+          testNode(id("nd", "A"), 0, 0, {
+            ...on,
+            is_ending: true,
+            text: richText(text("Gold: "), {
+              type: "valueRef",
+              attrs: { ref: gold.id },
+            }),
+            on_exit: expression("gold = open_chest()"),
+          }),
+        ],
+        connections: [],
+        variables: [gold, who],
+        functions,
+      }),
+    );
+    expect(playing(s).flow).toMatchObject({ ended: "ending", text: "Gold: 3" });
+    expect(playing(s).flow.values.get(gold.id)).toEqual(intValue(0));
+    expect(s.edit(functionKey("open_chest"), intValue(7))).toBe(true);
+    expect(playing(s).flow.text).toBe("Gold: 3");
+    expect(stub(s, "open_chest")).toEqual(intValue(7));
+    // Played anew, the on-exit reads it, and the text still does not.
+    s.reset();
+    expect(playing(s).flow.text).toBe("Gold: 3");
+    expect(playing(s).flow.values.get(gold.id)).toEqual(intValue(7));
+  });
+
   test("takes no value of another type, and changes nothing then", async () => {
     const { s } = await started();
     const flow = playing(s).flow;

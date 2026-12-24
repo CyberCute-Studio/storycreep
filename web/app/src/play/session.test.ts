@@ -1074,6 +1074,168 @@ describe("a play session's state", () => {
     ]);
   });
 
+  /**
+   * A draft whose A leads, by the choice 1, to B, an ending whose text shows
+   * gold, 3, and Elara's trust, 1, and whose on-exit sets the gold to 0 and
+   * raises the trust.
+   */
+  const farewell = () =>
+    testDraft({
+      boards: [harbour],
+      variables: [met, gold],
+      componentTypes: [character],
+      components: [elaraComponent],
+      nodes: [
+        testNode(id("nd", "A"), 0, 0, on(harbour)),
+        testNode(id("nd", "B"), 0, 0, {
+          ...on(harbour),
+          is_ending: true,
+          text: richText(
+            text("You leave with "),
+            value(gold.id),
+            text(" gold, and Elara's trust is "),
+            value(elaraComponent.id, trust.id),
+            text("."),
+          ),
+          on_exit: expression("gold = 0; elara.trust += 1"),
+        }),
+      ],
+      connections: [
+        testConnection(
+          id("cn", "1"),
+          id("nd", "A"),
+          id("nd", "B"),
+          on(harbour),
+        ),
+      ],
+    });
+
+  // A game shows the text at node_ready (§8.4.3), before the on-exit.
+  test("shows an ending's text as the flow came to it, before its on-exit, beside the values after it", async () => {
+    const { doc } = documentOf(farewell());
+    const s = new PlaySession(doc);
+    await s.start({ board: harbour.id, node: id("nd", "A") });
+    s.choose(id("cn", "1"));
+    const { flow } = playing(s);
+    expect(flow.ended).toBe("ending");
+    expect(flow.text).toBe("You leave with 3 gold, and Elara's trust is 1.");
+    expect(flow.values.get(gold.id)).toEqual(intValue(0));
+    expect(flow.values.get(trustKey)).toEqual(intValue(2));
+    // So it does where play starts at the ending, and starts there anew.
+    await s.start({ board: harbour.id, node: id("nd", "B") });
+    expect(playing(s).flow.text).toBe(flow.text);
+    s.reset();
+    expect(playing(s).flow.text).toBe(flow.text);
+  });
+
+  // Verifies: FR-PLAY-02/AC1
+  test("shows in an ending's text a value set by hand there, and no other that its on-exit changed", async () => {
+    const { doc } = documentOf(farewell());
+    const s = new PlaySession(doc);
+    await s.start({ board: harbour.id, node: id("nd", "B") });
+    expect(s.edit(trustKey, intValue(9))).toBe(true);
+    expect(playing(s).flow.text).toBe(
+      "You leave with 3 gold, and Elara's trust is 9.",
+    );
+    expect(playing(s).flow.values.get(gold.id)).toEqual(intValue(0));
+    // Of a value that the text shows none of, nothing.
+    expect(s.edit(met.id, boolValue(true))).toBe(true);
+    expect(playing(s).flow.values.get(met.id)).toEqual(boolValue(true));
+    expect(playing(s).flow.text).toBe(
+      "You leave with 3 gold, and Elara's trust is 9.",
+    );
+    s.edit(gold.id, intValue(12));
+    expect(playing(s).flow.text).toBe(
+      "You leave with 12 gold, and Elara's trust is 9.",
+    );
+  });
+
+  // The inspector shows what the on-exit left, which the text does not.
+  // Verifies: FR-PLAY-02/AC1
+  test("shows in an ending's text the value that its on-exit left, once it is set by hand there", async () => {
+    const { doc } = documentOf(farewell());
+    const s = new PlaySession(doc);
+    await s.start({ board: harbour.id, node: id("nd", "B") });
+    const { values } = playing(s).flow;
+    expect(s.edit(gold.id, intValue(0))).toBe(true);
+    expect(playing(s).flow.text).toBe(
+      "You leave with 0 gold, and Elara's trust is 1.",
+    );
+    expect(playing(s).flow.values).toEqual(values);
+    expect(playing(s).flow.history.at(-1)?.edits).toEqual([
+      { key: gold.id, value: intValue(0) },
+    ]);
+    // Set once more, it changes nothing, as the text shows it already.
+    const { flow } = playing(s);
+    expect(s.edit(gold.id, intValue(0))).toBe(true);
+    expect(playing(s).flow).toBe(flow);
+  });
+
+  // A save state holds the values as they are after the on-exit, which a game
+  // that loads it shows too.
+  test("shows the text of an ending where a saved state is loaded with the values that the state holds", async () => {
+    const { doc } = documentOf(farewell());
+    const s = new PlaySession(doc);
+    await s.start({ board: harbour.id, node: id("nd", "B") });
+    const saved = s.saving();
+    expect(saved).toBeDefined();
+    s.load({ name: "The end", ...(saved as NonNullable<typeof saved>) });
+    expect(playing(s).flow.ended).toBe("saved");
+    expect(playing(s).flow.text).toBe(
+      "You leave with 0 gold, and Elara's trust is 2.",
+    );
+    s.edit(gold.id, intValue(5));
+    expect(playing(s).flow.text).toBe(
+      "You leave with 5 gold, and Elara's trust is 2.",
+    );
+  });
+
+  // The flow ends at a node that it was at rest at already, whose text the
+  // author has read, without coming to it again.
+  test("leaves the text of a node that a choice into a jumper without a target ends the flow at", async () => {
+    const draft = farewell();
+    const { doc } = documentOf({
+      ...draft,
+      nodes: new Map([
+        ...draft.nodes,
+        [
+          id("nd", "B"),
+          { ...(draft.nodes.get(id("nd", "B")) as Node), is_ending: false },
+        ],
+        [
+          id("nd", "J"),
+          testNode(id("nd", "J"), 0, 0, { ...on(harbour), type: "jumper" }),
+        ],
+      ]),
+      connections: new Map([
+        ...draft.connections,
+        [
+          id("cn", "2"),
+          testConnection(
+            id("cn", "2"),
+            id("nd", "B"),
+            id("nd", "J"),
+            on(harbour),
+          ),
+        ],
+      ]),
+    });
+    const s = new PlaySession(doc);
+    await s.start({ board: harbour.id, node: id("nd", "B") });
+    s.edit(trustKey, intValue(9));
+    const before = playing(s).flow.text;
+    expect(before).toBe("You leave with 3 gold, and Elara's trust is 9.");
+    s.choose(id("cn", "2"));
+    expect(playing(s).flow).toMatchObject({
+      node: id("nd", "B"),
+      ended: "dead_end",
+      text: before,
+    });
+    expect(playing(s).flow.values.get(gold.id)).toEqual(intValue(0));
+    s.stepBack();
+    expect(playing(s).flow.text).toBe(before);
+  });
+
   // Verifies: FR-PLAY-04/AC1
   test("steps back to the state before the last step, exactly, a value set by hand among it", async () => {
     const { doc } = documentOf(draft);
