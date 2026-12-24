@@ -118,25 +118,28 @@ type BranchOutput struct {
 }
 
 type Comment struct {
-	ID           pgtype.UUID
-	WorkspaceID  pgtype.UUID
-	ProjectID    pgtype.UUID
-	ParentID     pgtype.UUID
-	ThreadID     pgtype.UUID
-	ThreadAt     pgtype.Timestamptz
-	NodeID       pgtype.UUID
-	ConnectionID pgtype.UUID
-	BoardID      pgtype.UUID
-	VariableID   pgtype.UUID
-	Body         []byte
-	Rev          int64
-	ResolvedAt   pgtype.Timestamptz
-	ResolvedBy   pgtype.UUID
-	EditedAt     pgtype.Timestamptz
-	DeletedAt    pgtype.Timestamptz
-	CreatedBy    pgtype.UUID
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
+	ID               pgtype.UUID
+	WorkspaceID      pgtype.UUID
+	ProjectID        pgtype.UUID
+	ParentID         pgtype.UUID
+	ThreadID         pgtype.UUID
+	ThreadAt         pgtype.Timestamptz
+	NodeID           pgtype.UUID
+	ConnectionID     pgtype.UUID
+	BoardID          pgtype.UUID
+	VariableID       pgtype.UUID
+	Body             []byte
+	Rev              int64
+	ResolvedAt       pgtype.Timestamptz
+	ResolvedBy       pgtype.UUID
+	EditedAt         pgtype.Timestamptz
+	DeletedAt        pgtype.Timestamptz
+	CreatedBy        pgtype.UUID
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	PlaytestVersion  pgtype.Text
+	PlaytestLinkName pgtype.Text
+	TesterName       pgtype.Text
 }
 
 type Component struct {

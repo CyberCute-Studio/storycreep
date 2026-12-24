@@ -111,6 +111,12 @@ const (
 	// its snapshots, and undoing that (P, "Restore draft from snapshot",
 	// FR-SNAP-05), which an admin does.
 	RestoreDraft Operation = "project.restore_draft"
+	// ManagePlaytestLinks is creating, listing, and revoking the playtest
+	// links of a project's snapshots, with which whoever holds one plays a
+	// snapshot without an account, and leaves feedback, and deleting that
+	// feedback, which has no author who could (P, "Create/revoke playtest
+	// links", FR-PLAY-07).
+	ManagePlaytestLinks Operation = "project.playtest_links"
 	// ManageOwnProjectTokens is creating, listing, and revoking one's own API
 	// tokens narrowed to a project (P, "Manage own API tokens narrowed to
 	// this project", FR-AUTH-04).
@@ -231,6 +237,7 @@ var matrix = map[Operation]rule{
 	Comment:                      {scope: Project, least: role.Commenter, denied: ErrInsufficientRole},
 	PublishSnapshot:              {scope: Project, least: role.Editor, denied: ErrInsufficientRole},
 	RestoreDraft:                 {scope: Project, least: role.Admin, denied: ErrInsufficientRole},
+	ManagePlaytestLinks:          {scope: Project, least: role.Editor, denied: ErrInsufficientRole},
 	ManageOwnProjectTokens:       {scope: Project, least: role.Editor, denied: ErrInsufficientRole},
 	// The workspace's own tokens and the others' are rows of their own.
 	ManageOwnWorkspaceTokens: {scope: Workspace, least: role.Editor, denied: ErrInsufficientRole},

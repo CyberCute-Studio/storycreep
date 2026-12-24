@@ -3,6 +3,7 @@ import type {
   CommentAuthor,
   CommentBody,
   CommentCount,
+  CommentPlaytest,
   MentionableMember,
   RichTextDoc,
   Variable,
@@ -127,7 +128,9 @@ interface Stored {
   target_type: CommentBody["target_type"];
   target_id: string;
   body: RichTextDoc;
+  /** Its author, whom the list leaves out of a playtest's feedback. */
   author: CommentAuthor;
+  playtest?: CommentPlaytest;
   created_at: string;
   edited_at?: string;
   resolved_at?: string;
@@ -248,7 +251,9 @@ function commentProject(
       ? {}
       : {
           body: c.body,
-          author: c.author,
+          ...(c.playtest === undefined
+            ? { author: c.author }
+            : { playtest: c.playtest }),
           ...(c.edited_at === undefined ? {} : { edited_at: c.edited_at }),
           ...mentionsOf(c.body),
         }),
@@ -845,6 +850,28 @@ describe("a target's threads", () => {
       within(comments).queryByText("Your comment was deleted."),
     ).toBeNull();
     expect(historyUndo().disabled).toBe(true);
+  });
+
+  it("says that a tester's comment was deleted, rather than the user's own, of a playtest's feedback that an editor deletes", async () => {
+    const user = userEvent.setup();
+    commentProject([
+      thread("cmt_01", "variable", gold.id, "The lamp is out.", mira, {
+        playtest: { version: "1.0.0", link: "Friends", tester_name: "Petr" },
+      }),
+    ]);
+    const comments = await openGold();
+    expect(
+      await within(comments).findByText("Petr, a tester, commented"),
+    ).toBeDefined();
+    // Nobody edits it.
+    expect(within(comments).queryByRole("button", { name: "Edit" })).toBeNull();
+    await user.click(within(comments).getByRole("button", { name: "Delete" }));
+    expect(
+      await within(comments).findByText("The tester's comment was deleted."),
+    ).toBeDefined();
+    expect(
+      within(comments).queryByText("Your comment was deleted."),
+    ).toBeNull();
   });
 
   it("offers the Undo of a thread's only comment above the threads once the server no longer lists the thread, and gives the threads' heading the focus that the Undo had in the thread", async () => {
@@ -1753,7 +1780,7 @@ describe("a target's threads", () => {
     replaceIn(edit, paragraph("Mine, after all."));
     await user.click(within(comments).getByRole("button", { name: "Save" }));
     const said = await within(comments).findByText(
-      "Only the author of this comment may change it.",
+      "Only the author of this comment may change it, and only an owner, admin, or editor of the project may delete one that a tester left.",
     );
     // Under the edit's field, which it describes.
     expect(edit.getAttribute("aria-describedby")?.split(" ")).toContain(

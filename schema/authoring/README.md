@@ -4,7 +4,7 @@ An authoring export is a zip of a project's authoring data (PRD FR-DATA-01): wha
 
 [`v1/archive.schema.json`](v1/archive.schema.json) is the JSON Schema of version 1. The server generates it from the Go types of `server/internal/authoring`, and `go test ./...` fails when it is out of date: run `go test ./internal/authoring -run TestSchemaFile -update` in `server/`. It describes an object of the archive's JSON files by their paths, so a consumer validates each file against the property of its path.
 
-**A full export contains personal data**: the comments, and the display names of the people who wrote, resolved, or are mentioned in them, saved play states, muted findings, or published releases. The archive's README says so too. A content-only export leaves all of it out.
+**A full export contains personal data**: the comments, and the display names of the people who wrote, resolved, or are mentioned in them, saved play states, muted findings, or published releases, and the names that the testers of a playtest gave with their feedback. The archive's README says so too. A content-only export leaves all of it out.
 
 ## Layout
 
@@ -17,7 +17,7 @@ An authoring export is a zip of a project's authoring data (PRD FR-DATA-01): wha
 | `draft/expressions.json` | The source of each expression, by its owner and field. An import compiles them again, so no AST is held | an archive of the draft |
 | `draft/validation_mutes.json` | The muted warnings and infos of entities outside the trash | an archive of the draft |
 | `release/…` | The files of the release, byte for byte, in the published layout | an archive of a release |
-| `comments.json` | The threads that are shown. A root that its author deleted keeps its place without its body or its author | the full profile |
+| `comments.json` | The threads that are shown. A root that was deleted keeps its place without its body or its author. The feedback of a playtest (FR-PLAY-07) has no author, and holds the version that was played, the playtest link's name, and the name that the tester gave, if any. No playtest link is in an archive | the full profile |
 | `play_states.json` | The saved play states, each as it was saved, with the values that answered its host functions' calls in `stubs`, left out for none | the full profile |
 | `annotations.json` | The group frames and the notes of the boards (FR-EDIT-12), each with its board, its geometry, and its text | the full profile |
 | `people.json` | The ID and display name of everyone whom the archive names. Never an email address | the full profile |
@@ -36,7 +36,7 @@ A release holds only what a game needs, so an archive of one has no folders, no 
 
 - refuses a zip with a member outside the archive, a link, an encrypted member, a path twice, or more than the guards allow (PRD NFR-SEC-13), and any member that no section of the manifest accounts for;
 - refuses an archive of more than 4,000 assets, as its one transaction holds a database lock for each, and a release that holds an asset's file, which no build writes;
-- refuses a format or a schema version newer than the server reads, and any section that it cannot import, naming it, as a server of before FR-EDIT-12 does a non-empty `annotations` section, and as that server refuses the manifest of an archive of a release whose `leftOut` counts annotations, a field that it does not know;
+- refuses a format or a schema version newer than the server reads, and any section that it cannot import, naming it, as a server of before FR-EDIT-12 does a non-empty `annotations` section, and as that server refuses the manifest of an archive of a release whose `leftOut` counts annotations, a field that it does not know, and as a server of before FR-PLAY-07 refuses a `comments.json` that holds the feedback of a playtest, whose `playtest` it does not know, though it imports a content-only archive of the same project;
 - refuses a section or manifest whose object holds one key twice, as what was validated would not be what is read;
 - checks each file against its SHA-256 and the schema above, and verifies every release: its files' hashes, its content hash, its schema, its references, and its ASTs, naming the release's version and the check that failed;
 - keeps the archive's IDs unless one is in use on the instance, or fresh IDs are asked for, and then writes every reference to them anew;

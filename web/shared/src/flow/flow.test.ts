@@ -1330,6 +1330,44 @@ describe("the observer", () => {
     expect(told).toEqual([[cn("PAY"), cn("DEPART")], [cn("DEPART")]]);
     expect(r.choices().map((c) => c.id)).toEqual([cn("PAY"), cn("ASK")]);
   });
+
+  test("is told that a node is ready, whose text it reads before the on-exit of one that the flow ends at", async () => {
+    // The ending's on-exit changes the name that its text shows.
+    const s = await load(
+      suite("choices", {
+        "boards/main.json": (f) => {
+          const n = f.nodes.find((x: Obj) => x.id === nd("BYE"));
+          n.onExit = {
+            ast: {
+              kind: "script",
+              statements: [
+                {
+                  kind: "assign",
+                  op: "=",
+                  target: { kind: "var", name: "name", ref: vr("NAME") },
+                  value: { kind: "lit", type: "string", value: "nobody" },
+                },
+              ],
+            },
+            source: 'name = "nobody"',
+          };
+        },
+      }),
+    );
+    const told: { node: string; text: string }[] = [];
+    const r: Runtime = new Runtime(s, true, {
+      ready: (node) => {
+        told.push({ node, text: r.text() });
+      },
+    });
+    r.start("", nd("START"));
+    expect(told).toEqual([{ node: nd("START"), text: r.text() }]);
+    r.setVariable(vr("NAME"), stringValue("Jo"));
+    r.goto("", nd("BYE"));
+    expect(told.at(-1)).toEqual({ node: nd("BYE"), text: "Goodbye, Jo." });
+    expect(told).toHaveLength(2);
+    expect(r.text()).toBe("Goodbye, nobody.");
+  });
 });
 
 describe("setVariable and setAttribute", () => {

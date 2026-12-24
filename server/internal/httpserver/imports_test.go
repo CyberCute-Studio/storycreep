@@ -1080,6 +1080,19 @@ func TestImportHoldsDirectRowsToTheirChecks(t *testing.T) {
 			resealSection(t, files, "comments.json", data, len(list))
 		}
 	}
+	feedback := func(change func(c *authoring.Comment)) func(map[string][]byte) {
+		return func(files map[string][]byte) {
+			list := items[authoring.Comment](t, files, "comments.json")
+			list[0].AuthorID = ""
+			list[0].Playtest = &authoring.Playtest{Version: "1.0.0", Link: "Friends"}
+			change(&list[0])
+			data, err := json.Marshal(authoring.Items[authoring.Comment]{Items: list})
+			if err != nil {
+				t.Fatal(err)
+			}
+			resealSection(t, files, "comments.json", data, len(list))
+		}
+	}
 	note := func(text string) func(map[string][]byte) {
 		return func(files map[string][]byte) {
 			list := items[authoring.Release](t, files, "releases/index.json")
@@ -1141,6 +1154,17 @@ func TestImportHoldsDirectRowsToTheirChecks(t *testing.T) {
 		"a mute without a reason": {mute(""), authoring.FailContentInvalid, "validation_mutes", "reason"},
 		"a comment's body that does not parse": {commentBody(string(paragraph("reversed" + string(rune(0x202e))))),
 			authoring.FailContentInvalid, "comments", "body"},
+		"a playtest's feedback with an author": {feedback(func(c *authoring.Comment) {
+			c.AuthorID = f.owner.body.UserID
+		}), authoring.FailContentInvalid, "comments", "playtest"},
+		"a playtest's feedback without its link": {feedback(func(c *authoring.Comment) { c.Playtest.Link = "" }),
+			authoring.FailContentInvalid, "comments", "playtest"},
+		"a playtest's feedback with a version past its length": {feedback(func(c *authoring.Comment) {
+			c.Playtest.Version = strings.Repeat("1", 101)
+		}), authoring.FailContentInvalid, "comments", "playtest"},
+		"a playtest's feedback with a tester's name past its length": {feedback(func(c *authoring.Comment) {
+			c.Playtest.TesterName = strings.Repeat("a", 101)
+		}), authoring.FailContentInvalid, "comments", "playtest"},
 		"a comment's body with a value reference": {commentBody(valueRef),
 			authoring.FailContentInvalid, "comments", "body"},
 		"a comment's body past its length": {commentBody(string(paragraph(

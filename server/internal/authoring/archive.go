@@ -291,8 +291,9 @@ func readme(m Manifest) string {
 	if m.PersonalData {
 		line("**This is a full export, and it contains personal data.** `people.json` holds the display names of")
 		line("the people who wrote, resolved, or are mentioned in its comments, saved its play states, muted its")
-		line("findings, or published its releases, and the comments are what they wrote. Handle and store this")
-		line("file accordingly, and share it only with people who may see that data. A content-only export")
+		line("findings, or published its releases, `comments.json` holds the names that the testers of its")
+		line("playtests gave with their feedback, and the comments are what all of them wrote. Handle and store")
+		line("this file accordingly, and share it only with people who may see that data. A content-only export")
 		line("leaves all of it out.")
 	} else {
 		line("This is a content-only export. It holds no comments, play states, or annotations, and it does not")

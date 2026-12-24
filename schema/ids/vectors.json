@@ -23,7 +23,8 @@
     "job": "job",
     "play_state": "pst",
     "notification": "ntf",
-    "annotation": "ann"
+    "annotation": "ann",
+    "playtest_link": "ptl"
   },
   "encode": [
     {

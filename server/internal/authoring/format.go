@@ -125,7 +125,7 @@ type Manifest struct {
 	Project                ManifestProject         `json:"project" doc:"The project."`
 	Source                 Source                  `json:"source" doc:"What the archive's content is of."`
 	Profile                Profile                 `json:"profile" enum:"full,content" doc:"full holds the comments, the play states, and the annotations, and names the people involved; content holds none of them."`
-	PersonalData           bool                    `json:"personalData" doc:"Whether the archive holds personal data, as a full archive does: the display names of the people who wrote, resolved, or are mentioned in its comments, saved its play states, muted its findings, or published its releases."`
+	PersonalData           bool                    `json:"personalData" doc:"Whether the archive holds personal data, as a full archive does: the display names of the people who wrote, resolved, or are mentioned in its comments, saved its play states, muted its findings, or published its releases, and the names that the testers of its playtests gave with their feedback."`
 	IncludesAssets         bool                    `json:"includesAssets" doc:"Whether the archive holds the project's assets, under assets/."`
 	IncludesReleases       bool                    `json:"includesReleases" doc:"Whether the archive holds the project's release history, under releases/."`
 	Sections               []ManifestSection       `json:"sections" nullable:"false" doc:"Each section that the archive holds. A section that it does not list is not in it."`
@@ -330,13 +330,23 @@ type Comment struct {
 	ParentID   string     `json:"parentId,omitempty" doc:"A reply's root."`
 	TargetType string     `json:"targetType,omitempty" doc:"What a root's thread is about: node, connection, board, or variable."`
 	TargetID   string     `json:"targetId,omitempty" doc:"The ID of what a root's thread is about."`
-	Body       Text       `json:"body,omitempty" doc:"Its body. A root that its author deleted while its thread has replies has none."`
-	Deleted    bool       `json:"deleted,omitempty" doc:"Whether it is a root that its author deleted."`
-	AuthorID   string     `json:"authorId,omitempty" doc:"Its author, whom people.json names, unless their account is deleted."`
+	Body       Text       `json:"body,omitempty" doc:"Its body. A root that was deleted while its thread has replies has none."`
+	Deleted    bool       `json:"deleted,omitempty" doc:"Whether it is a root that was deleted."`
+	AuthorID   string     `json:"authorId,omitempty" doc:"Its author, whom people.json names, unless their account is deleted, or it is the feedback of a playtest."`
+	Playtest   *Playtest  `json:"playtest,omitempty" doc:"The playtest that a root is the feedback of, which a tester without an account left through a playtest link."`
 	CreatedAt  time.Time  `json:"createdAt" doc:"When it was posted."`
 	EditedAt   *time.Time `json:"editedAt,omitempty" doc:"When its body last changed."`
 	ResolvedAt *time.Time `json:"resolvedAt,omitempty" doc:"When a root's thread was resolved."`
 	ResolvedBy string     `json:"resolvedBy,omitempty" doc:"Who resolved it, whom people.json names."`
+}
+
+// Playtest is the playtest that a comment is the feedback of, as it was when
+// the feedback was left. The link itself is a credential of the instance,
+// which the archive does not hold.
+type Playtest struct {
+	Version    string `json:"version" doc:"The version of the release that the tester played."`
+	Link       string `json:"link" doc:"The name of the playtest link that the feedback came through."`
+	TesterName string `json:"testerName,omitempty" doc:"The name that the tester gave, if they gave one."`
 }
 
 // Person is someone whom a full archive names.

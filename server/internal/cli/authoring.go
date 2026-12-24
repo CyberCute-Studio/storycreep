@@ -36,7 +36,8 @@ comments, play states, canvas annotations, release history, and assets.
 
 A full export contains personal data: the comments, and the display names of
 the people who wrote them, saved play states, muted findings, or published
-releases. --profile content leaves all of it out. --no-assets and --no-releases
+releases, and the names that the testers of a playtest gave with their
+feedback. --profile content leaves all of it out. --no-assets and --no-releases
 leave out the project's assets and its release history.
 
 It fails if the address belongs to no account, or to one that is not active,

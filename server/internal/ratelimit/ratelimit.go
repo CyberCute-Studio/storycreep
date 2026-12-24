@@ -3,10 +3,10 @@
 // (PRD FR-AUTH-05, NFR-SEC-06, FR-API-04).
 //
 // A rate limit counts the requests of a kind, a bucket (auth, read, write,
-// export, connect, invite_email, or mention_email), separately for each key
-// that makes them: the client's IP address, the signed-in user, the API
-// token that a request is made with, or the email address that a request
-// names. Each bucket counts in fixed windows of time, of the same length for
+// export, connect, playtest, playtest_feedback, invite_email, or
+// mention_email), separately for each key that makes them: the client's IP
+// address, the signed-in user, the API token or the playtest link that a
+// request is made with, or the email address that a request names. Each bucket counts in fixed windows of time, of the same length for
 // every key, and allows each kind of key a number of requests in a window
 // (Policy). A request is allowed only if none of its keys has used up its
 // limit, and counts against all of them either way. The invite_email and
@@ -72,6 +72,16 @@ const (
 	Export Bucket = "export"
 	// Connect is the opening of a WebSocket connection.
 	Connect Bucket = "connect"
+	// Playtest is a request made with a playtest link, without an account
+	// (FR-PLAY-07), which only the client's IP address counts, so that no
+	// address tries tokens, or the passwords of a link that its user holds,
+	// any faster.
+	Playtest Bucket = "playtest"
+	// PlaytestFeedback is the feedback left with a playtest link, from
+	// however many addresses, so that whoever holds a link, which may be
+	// anyone that it was passed on to, cannot flood the project with
+	// comments. Feedback counts in Playtest too.
+	PlaytestFeedback Bucket = "playtest_feedback"
 	// InviteEmail is the email of an invitation, which the job that sends
 	// it counts against the mailbox that its address goes to (Mailbox),
 	// from every workspace together, so that no account, however many
@@ -126,6 +136,8 @@ const (
 	// Signing in does not count it: the lock of an address after failed
 	// sign-ins limits those (BeginLogin).
 	Email Kind = "email"
+	// Link counts a playtest link.
+	Link Kind = "link"
 )
 
 // Key is what a request counts against in a bucket.
@@ -162,6 +174,12 @@ func UserID(id ids.UUID) Key {
 // TokenID returns the key of an API token.
 func TokenID(id ids.UUID) Key {
 	return Key{kind: Token, value: id.String()}
+}
+
+// PlaytestLink returns the key of a playtest link, which every tester who
+// holds it shares.
+func PlaytestLink(id ids.UUID) Key {
+	return Key{kind: Link, value: id.String()}
 }
 
 // EmailAddress returns the key of an email address, as package account
@@ -253,6 +271,24 @@ func DefaultPolicy() Policy {
 			Write:   {Period: time.Minute, Limits: map[Kind]int{IP: 600, User: 300, Token: 300}},
 			Export:  {Period: time.Hour, Limits: map[Kind]int{IP: 60, User: 30, Token: 30}},
 			Connect: {Period: time.Minute, Limits: map[Kind]int{IP: 60, User: 30, Token: 30}},
+			// A playtest loads its release once, and leaves feedback by hand,
+			// so that an address has room for a room full of testers, and a
+			// link for a day of them. A link with a password costs each tester
+			// two requests to open, as the page learns that the link asks for
+			// one from the refusal of the first, so 15 of them open one in the
+			// same minute, and the next wait for the minute after, as the page
+			// tells them. An address may thus read a link's
+			// release 1,800 times an hour, where the export of the same files
+			// allows it 60, as Export's would keep a class behind one address
+			// from playing: each load reads the files and zips them, as the
+			// export does, and no more. It may guess a link's password as
+			// often, some 43,000 times a day, which a password that is easy to
+			// guess falls to, though the most common ones are refused as a
+			// link is made, and a random one does not; guesses from many addresses are
+			// not counted together, since a limit of the link's would let
+			// whoever holds it lock its testers out.
+			Playtest:         {Period: time.Minute, Limits: map[Kind]int{IP: 30}},
+			PlaytestFeedback: {Period: time.Hour, Limits: map[Kind]int{Link: 200}},
 			// Invitation emails are counted by the address alone, and
 			// mention emails by the account that they go to alone.
 			InviteEmail:  {Period: time.Hour, Limits: map[Kind]int{Email: 10}},

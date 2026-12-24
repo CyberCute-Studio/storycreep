@@ -38,6 +38,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/node"
 	"github.com/CyberCute-Studio/storycreep/server/internal/notification"
 	"github.com/CyberCute-Studio/storycreep/server/internal/playstate"
+	"github.com/CyberCute-Studio/storycreep/server/internal/playtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ratelimit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/realtime"
@@ -106,6 +107,9 @@ type server struct {
 	// snapshots publishes the projects' drafts as snapshots, builds them, and
 	// reads them (package snapshot).
 	snapshots *snapshot.Service
+	// playtests manages the playtest links to the projects' snapshots, and
+	// answers the requests made with them.
+	playtests *playtest.Service
 	authoring *authoring.Service
 	// search searches the projects' content, from the index that their
 	// commands keep (package search).
@@ -321,6 +325,17 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 		Workspaces:    s.workspaces,
 		Hasher:        s.accounts.Hasher(),
 	})
+	s.playtests = playtest.New(readyDB{s.ready}, playtest.Options{
+		Projects:  s.projects,
+		Snapshots: s.snapshots,
+		Pipeline:  s.commands,
+		Hasher:    s.accounts.Hasher(),
+		PublicURL: cfg.PublicURL,
+		CountFeedback: func(ctx context.Context, link ids.UUID) error {
+			_, err := s.limits.Take(ctx, ratelimit.PlaytestFeedback, ratelimit.PlaytestLink(link))
+			return err
+		},
+	})
 	s.unattended = cfg.Setup
 	s.instanceAdmin = instanceadmin.New(readyDB{s.ready}, instanceadmin.Options{Queue: s.queue,
 		Counter: s.maintenance, Mailer: s.email, Config: cfg})
@@ -370,6 +385,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	registerDependencies(s.main, s.dependencies)
 	registerValidation(s.main, s.validation)
 	registerSnapshots(s.main, s.snapshots)
+	registerPlaytests(s.main, s.playtests)
 	registerDiffs(s.main, s.snapshots)
 	registerTextExport(s.main, s.snapshots)
 	registerAuthoringExports(s.main, s.authoring)

@@ -74,7 +74,8 @@ const commentsDoc = " A thread is shown while one of its comments is not deleted
 	"command endpoint, POST /api/v1/projects/{project_id}/commands, whose commands of the type comment.* post, " +
 	"edit, delete, and restore comments, and resolve and unresolve threads, which an owner, an admin, an editor, " +
 	"or a commenter of the project may send, but an edit, a deletion, or a restoration of a comment its author " +
-	"alone."
+	"alone. The feedback of a playtest has no author: nobody edits it, and an owner, an admin, or an editor of the " +
+	"project deletes and restores it (PRD FR-PLAY-07)."
 
 // registerComments registers the routes that read a project's threaded
 // comments (PRD FR-COMMENT-01), which change through the command endpoint

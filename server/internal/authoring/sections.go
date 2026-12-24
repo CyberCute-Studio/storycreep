@@ -159,6 +159,7 @@ var NotExported = map[string]string{
 	"idempotency_record":   "the answers to recent batches, which are pruned after a day to a week, as the workspace's retention says",
 	"notification":         "an account's notifications",
 	"operation":            "the operation log, whose undo history is this instance's",
+	"playtest_link":        "credentials of this instance, which open its releases to whoever holds them",
 	"project_grant":        "who has access on this instance",
 	"schema_migration_log": "the log of this instance's own migrations of stored content",
 	"search_entry":         "an index that the search job writes again",
@@ -546,7 +547,7 @@ func readComments(ctx context.Context, r *reading) ([]Comment, error) {
 		}
 		target := ids.Encode(kind, c.TargetID.Bytes)
 		if r.release != nil && !r.release.has(target) {
-			// A root that its author deleted is in the trash, which is not
+			// A root that was deleted is in the trash, which is not
 			// counted, though its row holds its thread's place.
 			if !c.DeletedAt.Valid {
 				r.leftOut.Comments++
@@ -560,11 +561,15 @@ func readComments(ctx context.Context, r *reading) ([]Comment, error) {
 			x.TargetType, x.TargetID = c.TargetType, target
 		}
 		if c.DeletedAt.Valid {
-			// What its author deleted is in the trash, and only its place
-			// in its thread is kept, without naming them.
+			// What was deleted is in the trash, and only its place in its
+			// thread is kept, without naming its author.
 			x.Deleted = true
 		} else {
 			x.AuthorID = r.person(c.CreatedBy)
+			if c.PlaytestVersion.Valid {
+				x.Playtest = &Playtest{Version: c.PlaytestVersion.String, Link: c.PlaytestLinkName.String,
+					TesterName: c.TesterName.String}
+			}
 			x.Body = Text(c.Body)
 			if err := r.mentioned(c.Body); err != nil {
 				return nil, err
