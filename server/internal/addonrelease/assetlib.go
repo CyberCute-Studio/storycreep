@@ -189,7 +189,7 @@ func (a AssetLibrary) Notes(version string, minimum, newest Minor) string {
 	tag := Tag(version)
 	return fmt.Sprintf(`The Godot addon of Storycreep, version %[1]s: an editor plugin that pulls the releases of a Storycreep project into the game, and a runtime that runs their narrative. It supports %[2]s, which it is tested in.
 
-Install it from the Godot Asset Library, or download %[3]s below and copy its addons/storycreep/ directory into the game's project, as addons/storycreep/; then enable the plugin in **Project → Project Settings → Plugins**. To update it, disable the plugin and delete the game's addons/storycreep/ first: Godot's installer does not overwrite a file that the game already has. The addon's [README](%[4]s/blob/%[5]s/%[6]s/README.md) says how to use it.
+Install it from the **AssetLib** tab of Godot 4.6 or an earlier version, or, in every version, download %[3]s below and copy its addons/storycreep/ directory into the game's project, as addons/storycreep/; then enable the plugin in **Project → Project Settings → Plugins**. To update it, disable the plugin and delete the game's addons/storycreep/ first: Godot's installer does not overwrite a file that the game already has. The addon's [README](%[4]s/blob/%[5]s/%[6]s/README.md) says how to use it.
 `, version, supports(minimum, newest), ZipName(version), a.RepositoryURL, tag, AddonDir)
 }
 

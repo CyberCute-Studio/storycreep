@@ -5,7 +5,13 @@ description: Spusťte Storycreep s Docker Compose, nastavte ho, otevřete ukázk
 
 Storycreep je nástroj pro psaní větvených dialogů a příběhů pro hry. Autoři rozkládají příběh do uzlů na tabulích, podmiňují jeho volby podmínkami a jeho stav uchovávají v typovaných proměnných a v atributech jeho postav a předmětů. Hra čte publikované vydání projektu, a to doplňkem pro Godot nebo ze souborů JSON publikovaného formátu.
 
-Tato stránka vás provede od úplného začátku až k prvnímu vydání ve hře. Názvy ovládacích prvků uvádí tak, jak je ukazuje česká verze nástroje; jazyk si zvolíte v části **Účet** v poli **Jazyk**.
+Tato stránka vás provede od úplného začátku až k prvnímu vydání ve hře. Názvy ovládacích prvků uvádí tak, jak je ukazuje česká verze nástroje; jazyk si zvolíte v části **Účet** v poli **Jazyk**. Pokud si raději krok za krokem vytvoříte malou hru, tutoriál [Vaše první hra](/docs/first-game) končí běžící scénou v Godotu.
+
+## Vyzkoušení ukázky
+
+Chcete-li se nejdřív rozhlédnout, aniž byste cokoli instalovali, otevřete [ukázku](/demo): ukázkový projekt ve skutečném editoru, ve vašem prohlížeči a bez účtu. Pište repliky a spojujte je, podmiňte volbu podmínkou, zahrajte si příběh a podívejte se, co o něm řekne kontrola a zobrazení závislostí. Co potřebuje server, například publikování, komentáře a obrázky, tu nefunguje a říká proč.
+
+Ukázka zůstává ve vašem prohlížeči a nikam se neposílá. Zavřením karty skončí. Po novém načtení stránky **Pokračovat, kde jste skončili** naváže na vaše změny a **Začít znovu** otevře ukázkový projekt v původní podobě. Chcete-li ukázku z prohlížeče hned odstranit, zvolte v jejím záhlaví **Začít znovu…** a pak **Smazat a odejít**. Co po sobě zanechá ukázka v kartě, kterou jste jen zavřeli, se smaže, až v tomto prohlížeči o den nebo více později otevřete ukázku nebo Storycreep.
 
 ## Spuštění Storycreep
 
@@ -74,7 +80,7 @@ Vydání je snímek celého projektu s verzí a poznámkou, který se už nikdy 
 
 [Doplněk pro Godot](/docs/godot) stahuje vydání projektu do hry v Godotu od verze 4.3 a hraje je svým běhovým prostředím, které se řídí stejnými pravidly jako režim hraní. Doplněk mluví jazykem editoru Godot, česky nebo anglicky; ovládací prvky Godotu samotného tato stránka uvádí anglicky:
 
-1. Nainstalujte doplněk z karty **AssetLib** editoru Godot vyhledáním Storycreep do `res://addons/storycreep/` a zapněte ho v **<span lang="en">Project → Project Settings → Plugins</span>**.
+1. Stáhněte doplněk, `storycreep-godot-<verze>.zip`, z nejnovějšího vydání s názvem „<span lang="en">Storycreep for Godot</span>“ na [GitHubu](https://github.com/CyberCute-Studio/storycreep/releases) a zkopírujte složku `addons`, kterou obsahuje, do projektu hry, aby byl doplněk v `res://addons/storycreep/`. Zapněte ho v **<span lang="en">Project → Project Settings → Plugins</span>**. Další způsoby popisuje [<span lang="en">Installing</span>](/docs/godot#installing).
 2. Ve Storycreep vytvořte v části **Účet → Tokeny API** tlačítkem **Vytvořit token** token API s oprávněním `snapshot:read`, které čte vydání.
 3. V panelu **Storycreep** editoru, na jeho kartě **Připojení**, vložte jako **URL instance** adresu kterékoli stránky projektu ve Storycreep, která zároveň určuje projekt, a zvolte **Uložit do connection.json**, což ji uloží spolu s hrou; vložte token a zvolte **Uložit pro tento projekt**; a zvolte **Otestovat připojení**. Přes nešifrované HTTP se doplněk připojí jen k adrese vašeho počítače nebo místní sítě, například `http://localhost:7777`, pokud na téže kartě nepovolíte nešifrované HTTP k instanci.
 4. Na kartě **Vydání** zvolte **Obnovit**, vyberte vydání a zvolte **Prohlédnout změny**, což na kartě **Změny** ukáže, co použití vydání změní. **Použít…** po vašem potvrzení zapíše jeho soubory do `res://storycreep/`.

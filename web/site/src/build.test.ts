@@ -227,8 +227,8 @@ const noArchives = join(root, "no-archives");
  * paths: getting started, self-hosting with Docker Compose, backup and
  * restore, the narrative model, the expression language's reference, the
  * JSON Schemas' reference, the Godot addon's guide, and the REST API's
- * reference; and the licensing FAQ of ADR-011 and the accessibility
- * statement of NFR-A11Y-02.
+ * reference; the licensing FAQ of ADR-011 and the accessibility statement
+ * of NFR-A11Y-02; and the tutorial that PRD §12.2 asks for.
  */
 const requiredDocs = [
   "/docs/getting-started",
@@ -241,7 +241,112 @@ const requiredDocs = [
   "/docs/reference/api",
   "/docs/licensing",
   "/docs/accessibility",
+  "/docs/first-game",
 ];
+
+/**
+ * Where the documentation describes what v1 adds, by each entry of PRD
+ * §12.2's "In scope", a requirement or a few words: the page, with the
+ * section's anchor unless the whole page is about it, and words that only
+ * its description there has.
+ */
+const v1Docs: Record<string, { at: string; says: string }> = {
+  "FR-PUB-03": { at: "/docs/getting-started#try-the-demo", says: "demo" },
+  "FR-PUB-08": {
+    at: "/docs/workspaces#languages",
+    says: "shows the same page in the other language",
+  },
+  "FR-PUB-09": { at: "/docs/self-hosting#upgrading", says: "/changelog.atom" },
+  "FR-AUTH-06": {
+    at: "/docs/two-factor-authentication",
+    says: "authenticator app",
+  },
+  "FR-TEN-06": {
+    at: "/docs/workspaces#hand-a-workspace-over",
+    says: "Transfer ownership",
+  },
+  "FR-TEN-08": { at: "/docs/workspaces#the-audit-log", says: "JSON Lines" },
+  "FR-EDIT-12": {
+    at: "/docs/writing-tools#frames-and-notes",
+    says: "group frames",
+  },
+  "FR-EDIT-13": {
+    at: "/docs/writing-tools#tidy-a-board",
+    says: "Tidy the selection",
+  },
+  "FR-VAR-05": {
+    at: "/docs/writing-tools#organise-the-variables",
+    says: "Move to a folder…",
+  },
+  "FR-EXPR-05": {
+    at: "/docs/narrative-model#game-functions",
+    says: "register_function()",
+  },
+  "FR-DEP-05": {
+    at: "/docs/writing-tools#why-is-this-gated",
+    says: "Show the explanation",
+  },
+  "FR-PLAY-07": {
+    at: "/docs/releases-and-playtests#playtest-links",
+    says: "Send feedback",
+  },
+  "FR-SNAP-05": {
+    at: "/docs/releases-and-playtests#restore-the-draft",
+    says: "Restore the draft",
+  },
+  "FR-GODOT-11": {
+    at: "/docs/godot#pulling-in-a-ci-build",
+    says: "addons/storycreep/cli/pull.gd",
+  },
+  "FR-API-05": { at: "/docs/reference/api", says: "Deprecation and Sunset" },
+  "FR-I18N-03": {
+    at: "/docs/workspaces#languages",
+    says: "English and Czech",
+  },
+  "email notifications for mentions": {
+    at: "/docs/workspaces#mentions-and-notifications",
+    says: "Email notifications",
+  },
+  "keyboard remapping": {
+    at: "/docs/writing-tools#keys-of-your-own",
+    says: "Add a key",
+  },
+  "docs expansion and tutorials": {
+    at: "/docs/first-game",
+    says: "a small game that runs in Godot",
+  },
+};
+
+/** Returns the entries of PRD §12.2's "In scope", each requirement by its whole ID, as "FR-PUB-03, 08" names two. */
+function v1Scope(): string[] {
+  const prd = readFileSync(join(repositoryRoot, "docs", "PRD.md"), "utf8");
+  const section = prd.slice(prd.indexOf("\n### 12.2 "));
+  const scope = /^\*\*In scope\.\*\* (.+)\.$/m.exec(section)?.[1] ?? "";
+  return scope.split(" · ").flatMap((entry) => {
+    const prefix = /^(FR-[A-Z0-9]+-)\d+(?:,|$)/.exec(entry)?.[1];
+    return prefix === undefined
+      ? [entry]
+      : entry
+          .split(", ")
+          .map((id) => (id.startsWith("FR-") ? id : prefix + id));
+  });
+}
+
+/** Returns the text of the article of a page of the documentation, or of its section of the heading whose id is anchor, up to the next heading as high. */
+function articleText(html: string, anchor?: string): string {
+  const article = /<article\b[^>]*>([\s\S]*)<\/article>/.exec(html)?.[1] ?? "";
+  let part = article;
+  if (anchor !== undefined) {
+    const [heading, level] =
+      new RegExp(`<h([2-6]) id="${anchor}">`).exec(article) ?? [];
+    if (heading === undefined) {
+      return "";
+    }
+    const from = article.slice(article.indexOf(heading) + heading.length);
+    part = from.split(new RegExp(`<h[2-${level}] id=`))[0];
+  }
+  return part.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+}
 
 beforeAll(() => {
   mkdirSync(noArchives);
@@ -399,12 +504,13 @@ describe("the site's build", () => {
     // A page of the collection links to a file of the repository with a
     // relative link, which the build leads to GitHub (repository-links.ts),
     // of the main branch or of a release's tag, and to the repository's
-    // issues, which no file holds, with the default repository's address,
-    // which the build leads to its own repository's (siteURL): it names
-    // GitHub nowhere else, so that no link to a file names a branch itself.
+    // issues, and to its releases, which no file holds, with the default
+    // repository's address, which the build leads to its own repository's
+    // (siteURL): it names GitHub nowhere else, so that no link to a file
+    // names a branch itself.
     const escaped = DEFAULT_REPOSITORY.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const repositoryLink = new RegExp(
-      `\\]\\(${escaped}/issues(?:[/?#][^)\\s]*)?\\)`,
+      `\\]\\(${escaped}/(?:issues|releases)(?:[/?#][^)\\s]*)?\\)`,
       "g",
     );
     for (const file of sources(join(site, "src", "content"), /\.mdx?$/)) {
@@ -413,14 +519,20 @@ describe("the site's build", () => {
         file,
       ).not.toMatch(/github\.com/);
     }
-    // The accessibility statement's link to the issues leads to the
-    // configured build's repository.
-    expect(read(custom, "docs/accessibility.html")).toContain(
-      `href="${configured.github}/issues"`,
-    );
-    expect(read(plain, "docs/accessibility.html")).toContain(
-      `href="${DEFAULT_REPOSITORY}/issues"`,
-    );
+    // The accessibility statement's link to the issues, and the tutorial's
+    // to the addon's releases, lead to the configured build's repository.
+    for (const [file, page] of [
+      ["docs/accessibility.html", "issues"],
+      ["docs/first-game.html", "releases"],
+      ["cs/docs/first-game.html", "releases"],
+    ]) {
+      expect(read(custom, file), file).toContain(
+        `href="${configured.github}/${page}"`,
+      );
+      expect(read(plain, file), file).toContain(
+        `href="${DEFAULT_REPOSITORY}/${page}"`,
+      );
+    }
   });
 
   // Verifies: FR-PUB-01/AC5, NFR-SEC-17
@@ -669,6 +781,19 @@ describe("the documentation's build", () => {
       "has a conforming alternative, the board\u2019s script view",
     );
     expect(html).toContain('<h2 id="the-script-view">The script view</h2>');
+  });
+
+  // PRD §12.2, "docs expansion and tutorials": the PRD's list is the
+  // measure, so what v1 comes to add there needs its documentation too.
+  test("describes everything that PRD §12.2 adds in v1, each on the page and in the section that is about it", () => {
+    const scope = v1Scope();
+    expect(scope.length).toBeGreaterThan(15);
+    expect(Object.keys(v1Docs).sort()).toEqual([...scope].sort());
+    for (const [entry, { at, says }] of Object.entries(v1Docs)) {
+      const [path, anchor] = at.split("#");
+      const text = articleText(read(plain, `${path.slice(1)}.html`), anchor);
+      expect(text, `${entry} at ${at}`).toContain(says);
+    }
   });
 
   test("marks the page that it is on in the menu of versions and in both navigations, the narrow screen's and the wide one's", () => {
@@ -960,13 +1085,14 @@ describe("the site in Czech", () => {
           pairs++;
         }
       }
-      // Every marketing page, the documentation's home page, the two pages
+      // Every marketing page, the documentation's home page, the six pages
       // translated into Czech, and the generated references.
-      expect(pairs).toBeGreaterThan(englishPages.length + 3);
+      expect(pairs).toBeGreaterThan(englishPages.length + 7);
       for (const path of [
         ...englishPages,
         "/docs",
         "/docs/getting-started",
+        "/docs/first-game",
         "/docs/narrative-model",
         "/docs/reference/api",
       ]) {

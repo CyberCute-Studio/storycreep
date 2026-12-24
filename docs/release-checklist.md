@@ -80,7 +80,7 @@ If it fails before it publishes the image, nothing is released: delete the tag a
 ## 4. Publish it
 
 1. Read the draft on GitHub, and publish it as the latest release. It holds the release's note, the traceability report, and the API's OpenAPI document.
-2. Follow *Getting started* with the published image, in a browser, as CI does with each commit's, from a checkout of the tag, whose compose file names the image:
+2. Follow *Getting started* with the published image, in a browser, as CI does with each commit's, from a checkout of the tag, whose compose file names the image. With `STORYCREEP_E2E_GODOT`, the path of a Godot editor, it follows the tutorial, *Make your first game*, too:
 
    ```sh
    pnpm --filter @storycreep/app walkthrough

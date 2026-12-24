@@ -7,7 +7,13 @@ order: 10
 
 Storycreep is a tool for writing branching dialogue and narrative for games. Writers lay a story out as nodes on boards, gate its choices with conditions, and keep its state in typed variables and in the attributes of its characters and items. A game reads a published release of the project, with the Godot addon or the JSON files of the published format.
 
-This page takes you from nothing to a first release in a game.
+This page takes you from nothing to a first release in a game. If you would rather make a small game step by step, [Make your first game](/docs/first-game) is a tutorial that ends with a running Godot scene.
+
+## Try the demo
+
+To look around before you install anything, open the [demo](/demo): the sample project in the real editor, in your browser, without an account. Write lines and connect them, gate a choice with a condition, play the story, and see what the validation and the dependency view say of it. What needs a server, such as publishing, comments, and images, is disabled there, and says why.
+
+The demo stays in your browser, and is never sent anywhere. Closing the tab ends it. After a reload, **Resume where you left off** goes on with your changes, and **Start over** opens the sample project afresh. To remove the demo from your browser at once, choose **Start over…** in its banner, and then **Delete and leave**. What the demo of a tab that you just closed leaves behind is deleted when you next open the demo, or Storycreep, in that browser, a day or more later.
 
 ## Run Storycreep
 
@@ -76,7 +82,7 @@ A release is a snapshot of the whole project, with a version and a note, which n
 
 [The Godot addon](/docs/godot) pulls a project's releases into a Godot game, from Godot 4.3, and plays them with its runtime, which follows the same rules as play mode:
 
-1. Install the addon from the Godot editor's **AssetLib** tab, by searching for Storycreep, into `res://addons/storycreep/`, and enable it under **Project → Project Settings → Plugins**.
+1. Download the addon, `storycreep-godot-<version>.zip`, from the newest release named "Storycreep for Godot" on [GitHub](https://github.com/CyberCute-Studio/storycreep/releases), and copy the `addons` folder that it holds into the game's project, so that the addon is at `res://addons/storycreep/`. Enable it under **Project → Project Settings → Plugins**. [Installing](/docs/godot#installing) has the other ways.
 2. In Storycreep, make an API token under **Account → API tokens**, with **Make a token**, which holds the scope `snapshot:read`, which reads the releases.
 3. In the editor's **Storycreep** panel, on its **Connection** tab, paste the address of one of the project's pages in Storycreep as the **Instance URL**, which names the project too, and choose **Save to connection.json**, which keeps it with the game; paste the token and choose **Save for this project**; and choose **Test connection**. Over plain HTTP, the addon connects only to an address of your machine or your local network, as `http://localhost:7777`, unless you allow plain HTTP to the instance on the same tab.
 4. On the **Releases** tab, choose **Refresh**, select the release, and choose **Review changes**, which shows on the **Changes** tab what applying it changes. **Apply…**, once you confirm it, writes its files to `res://storycreep/`.

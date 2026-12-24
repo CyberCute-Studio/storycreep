@@ -1,0 +1,278 @@
+// What the documentation walkthroughs do in the app as the docs say
+// (walkthrough.spec.ts, tutorial.spec.ts): each function follows one thing
+// that a section of a page has its reader do, by the names that the section
+// gives the controls (guide.ts).
+
+import type { Locator, Page } from "@playwright/test";
+import { canvasOf, drawn, settled } from "../e2e/boards.ts";
+import { en, expect, message } from "../e2e/fixtures.ts";
+import type { Section } from "./guide.ts";
+
+/** Presses the button named name of scope, the page or a part of it. */
+export async function pressButton(
+  scope: Page | Locator,
+  name: string,
+): Promise<void> {
+  await scope.getByRole("button", { name, exact: true }).click();
+}
+
+/** Goes to the page of the project that docs names, in the project's navigation. */
+export async function goTo(
+  page: Page,
+  docs: Section,
+  name: string,
+): Promise<void> {
+  await page.getByRole("link", { name: docs.says(name), exact: true }).click();
+  // The page's own heading, but that of the boards, whose page is headed by
+  // the project's name.
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+}
+
+/** Opens the dialog of the button opens, has fill fill it in, and sends it by the button sends, both of which docs names. */
+export async function make(
+  page: Page,
+  docs: Section,
+  opens: string,
+  sends: string,
+  fill: (dialog: Locator) => Promise<void>,
+): Promise<void> {
+  await pressButton(page, docs.says(opens));
+  const dialog = page.getByRole("dialog");
+  await fill(dialog);
+  await pressButton(dialog, docs.says(sends));
+  await expect(dialog).toBeHidden();
+}
+
+/** Makes the board named name, on the page of the project's boards, opens it, and returns its canvas. */
+export async function newBoard(
+  page: Page,
+  docs: Section,
+  name: string,
+): Promise<Locator> {
+  await make(page, docs, "New board", "Create the board", (dialog) =>
+    dialog.getByLabel(en["boards.board_name"], { exact: true }).fill(name),
+  );
+  return openBoard(page, name);
+}
+
+/** Opens the board named name, from the page of the project's boards, and returns its canvas. */
+export async function openBoard(page: Page, name: string): Promise<Locator> {
+  await page.getByRole("link", { name, exact: true }).click();
+  const canvas = canvasOf(page, name);
+  await drawn(canvas);
+  await settled(canvas);
+  return canvas;
+}
+
+/** Returns the node of the canvas titled title, as the canvas's tree lists it. */
+export function nodeOf(page: Page, title: string): Locator {
+  const start = title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return page.getByRole("treeitem", {
+    name: new RegExp(`^${start},`),
+    includeHidden: true,
+  });
+}
+
+/** Selects the node of canvas titled title, as a click on its card does. */
+export async function select(
+  page: Page,
+  canvas: Locator,
+  title: string,
+): Promise<void> {
+  await nodeOf(page, title).press("Space");
+  await canvas.focus();
+}
+
+/** Types words at the end of the text of canvas's selected element, which Enter opens, and saves it. */
+export async function write(
+  page: Page,
+  docs: Section,
+  canvas: Locator,
+  words: string,
+): Promise<void> {
+  // The whole canvas in view, as a reader has it who sees where they write,
+  // and so the whole editor, whose button would else be cut off.
+  await canvas.scrollIntoViewIfNeeded();
+  await canvas.focus();
+  await page.keyboard.press("Enter");
+  const editor = page.getByRole("form", { name: /^The text of / });
+  // It has the focus as it opens, so that the reader types at once.
+  await expect(editor.getByRole("textbox")).toBeFocused();
+  await page.keyboard.press("End");
+  await page.keyboard.type(words);
+  await pressButton(editor, docs.says("Save the text"));
+  await expect(editor).toBeHidden();
+}
+
+/** Opens the Inspector, by its key, unless it is open. */
+export async function inspect(
+  page: Page,
+  docs: Section,
+  canvas: Locator,
+): Promise<void> {
+  const toggle = page.getByRole("button", {
+    name: docs.says("Inspector"),
+    exact: true,
+  });
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") {
+    await canvas.focus();
+    await page.keyboard.press(docs.says("I"));
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  }
+}
+
+/** Gives the selected element of canvas, a new one, its title, its kind, its speaker, if any, and its end of the flow, in the Inspector. */
+export async function describe(
+  page: Page,
+  docs: Section,
+  canvas: Locator,
+  title: string,
+  kind: string,
+  { speaker, ends = false }: { speaker?: string; ends?: boolean } = {},
+): Promise<void> {
+  await inspect(page, docs, canvas);
+  // The fields in one save: the form is shown anew once a save is answered,
+  // without what was changed in it since.
+  const panel = page.getByRole("region", { name: "Untitled", exact: true });
+  await panel.getByLabel(docs.says("Title"), { exact: true }).fill(title);
+  await panel
+    .getByLabel(docs.says("Kind"), { exact: true })
+    .selectOption({ label: kind });
+  if (speaker !== undefined) {
+    await panel
+      .getByLabel(docs.says("Speaker"), { exact: true })
+      .selectOption({ label: speaker });
+  }
+  if (ends) {
+    await panel
+      .getByLabel(docs.says("The flow ends here"), { exact: true })
+      .check();
+  }
+  await pressButton(panel, docs.says("Save the node"));
+  await expect(
+    page.getByRole("region", { name: title, exact: true }),
+  ).toBeVisible();
+}
+
+/** Connects the element of canvas titled from to the node that Connect to lists as to, by the key C. */
+export async function connect(
+  page: Page,
+  docs: Section,
+  canvas: Locator,
+  from: string,
+  to: string,
+): Promise<void> {
+  const connections = Number(await canvas.getAttribute("data-connections"));
+  await select(page, canvas, from);
+  await page.keyboard.press(docs.says("C"));
+  const field = page.getByLabel(docs.says("Connect to"), { exact: true });
+  await expect(field).toBeFocused();
+  await field.selectOption({ label: to });
+  await pressButton(page, docs.says("Connect"));
+  await expect(canvas).toHaveAttribute(
+    "data-connections",
+    String(connections + 1),
+  );
+}
+
+/** What the player reads of a choice, when it is offered, and what it does. */
+export interface Choice {
+  label: string;
+  condition?: string;
+  script?: string;
+}
+
+/** Makes the connection of canvas from the element titled from to the node titled to the player's choice, which Enter opens in the Inspector. */
+export async function choose(
+  page: Page,
+  docs: Section,
+  canvas: Locator,
+  from: string,
+  to: string,
+  { label, condition, script }: Choice,
+): Promise<void> {
+  // The canvas's tree lists the connections under the element that they
+  // leave, once it is expanded.
+  const node = nodeOf(page, from);
+  if ((await node.getAttribute("aria-expanded")) !== "true") {
+    await node.press("ArrowRight");
+  }
+  await page
+    .getByRole("treeitem", {
+      name: message("canvas.tree.connection", { target: to }),
+      exact: true,
+      includeHidden: true,
+    })
+    .press("Space");
+  await canvas.focus();
+  await page.keyboard.press("Enter");
+  const panel = page.getByRole("region", {
+    name: en["inspector.connection"],
+    exact: true,
+  });
+  // The Inspector is open already, and shows what is selected, so that the
+  // focus alone, which it takes as it opens, tells what the key did.
+  await expect(panel.getByRole("heading", { level: 2 })).toBeFocused();
+  for (const [name, value] of [
+    ["Label", label],
+    ["Condition", condition],
+    ["On traverse", script],
+  ] as const) {
+    if (value !== undefined) {
+      await type(page, panel, docs.says(name), value);
+    }
+  }
+  await saved(page, () => pressButton(panel, docs.says("Save the connection")));
+}
+
+/** Types value in the field of panel that name labels, which a text or a source has of its own. */
+export async function type(
+  page: Page,
+  panel: Locator,
+  name: string,
+  value: string,
+): Promise<void> {
+  await panel.getByRole("textbox", { name, exact: true }).click();
+  await page.keyboard.type(value);
+}
+
+/** Does save, and waits until the server has taken what it sends. */
+export async function saved(
+  page: Page,
+  save: () => Promise<void>,
+): Promise<void> {
+  const answer = page.waitForResponse(
+    (r) => r.request().method() === "POST" && r.url().endsWith("/commands"),
+  );
+  await save();
+  expect((await answer).status()).toBe(200);
+}
+
+/** Publishes a release with note, on the page of the project's releases, once fill has done what the dialog's report asks for, and returns the release of version, which the dialog must propose, as the page lists it, once it is ready. */
+export async function publish(
+  page: Page,
+  docs: Section,
+  version: string,
+  note: string,
+  report: (dialog: Locator) => Promise<void>,
+): Promise<Locator> {
+  await make(page, docs, "Publish", "Publish", async (dialog) => {
+    await report(dialog);
+    await expect(
+      dialog.getByRole("textbox", { name: docs.says("Version"), exact: true }),
+    ).toHaveValue(version);
+    await dialog
+      .getByRole("textbox", { name: docs.says("Changelog note"), exact: true })
+      .fill(note);
+  });
+  const release = page.getByRole("listitem").filter({
+    has: page.getByRole("heading", {
+      level: 2,
+      name: new RegExp(`^${version.replaceAll(".", "\\.")}`),
+    }),
+  });
+  await expect(
+    release.getByText(en["releases.status.ready"], { exact: true }),
+  ).toBeVisible({ timeout: 60_000 });
+  return release;
+}

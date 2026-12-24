@@ -1,11 +1,12 @@
-// Godot, for the journeys that the Godot addon makes (journey-godot.spec.ts):
-// a game of its own, made of the repository's addon and its example game,
-// opened in Godot's editor, headless, whose Storycreep dock a script drives
-// as its developer does, and run, whose buttons a script presses as its
-// player does (godot/test/journeys). Both have settings of their own, the
-// editor's and the game's, in the game's directory rather than the
-// developer's, whose tokens and cache they neither read nor change, but for
-// an editor in self-contained mode, which keeps its settings beside it.
+// Godot, for the journeys that the Godot addon makes (journey-godot.spec.ts),
+// and for the documentation's tutorial (walkthrough/tutorial.spec.ts): a game
+// of its own, made of the repository's addon, and, for the journeys, of its
+// example game, opened in Godot's editor, headless, whose Storycreep dock a
+// script drives as its developer does, and run, whose buttons a script
+// presses as its player does (godot/test/journeys). Both have settings of
+// their own, the editor's and the game's, in the game's directory rather than
+// the developer's, whose tokens and cache they neither read nor change, but
+// for an editor in self-contained mode, which keeps its settings beside it.
 
 import { spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -43,7 +44,44 @@ export interface Game {
 }
 
 /** Makes a game of the addon and the example game, with nothing pulled into it, and has the editor import it. */
-export async function makeGame(): Promise<Game> {
+export function makeGame(): Promise<Game> {
+  return makeProject(
+    [
+      ["addons/storycreep", "addons/storycreep"],
+      ["example", "example"],
+    ],
+    `config/name="Harbour"
+run/main_scene="res://example/main.tscn"`,
+    ["storycreep", "journeys"],
+  );
+}
+
+/**
+ * Makes a new Godot project, as the Project Manager does, with nothing in it
+ * but the repository's addon, in its directory, as a reader of the docs has
+ * it once they copied it there, and not enabled, and has the editor import
+ * it.
+ */
+export function newProject(name: string): Promise<Game> {
+  return makeProject(
+    [["addons/storycreep", "addons/storycreep"]],
+    `config/name=${JSON.stringify(name)}`,
+    ["journeys"],
+  );
+}
+
+/**
+ * Makes a Godot project of files, each a path of the repository's with the
+ * project's own, and of application, the settings of that section of its
+ * project.godot, with the plugins of the names enabled, and has the editor
+ * import it. It holds the scripts of godot/test/journeys too, the plugin and
+ * the autoload that take the steps of its developer and its player.
+ */
+async function makeProject(
+  files: [from: string, to: string][],
+  application: string,
+  plugins: string[],
+): Promise<Game> {
   if (godot === undefined) {
     throw new Error("STORYCREEP_E2E_GODOT names no Godot editor");
   }
@@ -73,11 +111,7 @@ interface/editor/editor_language = "en"
 interface/editor/localization/editor_language = "en"
 `,
   );
-  for (const [from, to] of [
-    ["addons/storycreep", "addons/storycreep"],
-    ["test/journeys", "addons/journeys"],
-    ["example", "example"],
-  ]) {
+  for (const [from, to] of [...files, ["test/journeys", "addons/journeys"]]) {
     await cp(join(repository, from), join(project, to), { recursive: true });
   }
   await writeFile(
@@ -86,8 +120,7 @@ interface/editor/localization/editor_language = "en"
 
 [application]
 
-config/name="Harbour"
-run/main_scene="res://example/main.tscn"
+${application}
 
 [autoload]
 
@@ -95,7 +128,7 @@ Player="*res://addons/journeys/player.gd"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/storycreep/plugin.cfg", "res://addons/journeys/plugin.cfg")
+enabled=PackedStringArray(${plugins.map((name) => `"res://addons/${name}/plugin.cfg"`).join(", ")})
 `,
   );
 

@@ -934,9 +934,12 @@ jobs:
   # PRD FR-ADMIN-01 AC4 and FR-ADMIN-07: the container image, built for both
   # published platforms, and docker-compose.yml started with it, on a runner
   # of each platform, with a smoke test (AC3, TestComposeSmoke) and the
-  # walkthrough of the docs, from an empty directory to a first published
-  # release (§12.1, exit criterion 5); each runner scans the image of its
-  # platform too (NFR-SEC-16).
+  # walkthroughs of the docs, from an empty directory to a first published
+  # release (§12.1, exit criterion 5), and on to a running Godot scene
+  # (§12.2, plan item 138); each runner scans the image of its platform too
+  # (NFR-SEC-16). godot is the platform of the Godot editor that the runner
+  # runs, as godot-builds names its downloads, and sha512 the sum of its
+  # download.
   image:
     name: Container image (${{ matrix.platform }})
     strategy:
@@ -945,8 +948,12 @@ jobs:
         include:
           - runner: ubuntu-latest
             platform: linux/amd64
+            godot: linux.x86_64
+            sha512: 9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65
           - runner: ubuntu-24.04-arm
             platform: linux/arm64
+            godot: linux.arm64
+            sha512: dd59918da086bd49bde2f5450b5e567ff8650cbde9abbd7b8f4ca1197ff8c609baa38834666d032deafb47099078d7822279e2a0e06e5665745468f26533e7e2
     runs-on: ${{ matrix.runner }}
     env:
       COMMIT: ${{ github.sha }}
@@ -995,9 +1002,11 @@ jobs:
       # page Getting started, followed from an empty directory to a first
       # published release by what it says alone, its commands, its files, and
       # the names of the app's controls, in a browser
-      # (web/app/walkthrough). It runs this commit's image in place of the
-      # published one, and whether or not the tests before it passed, so that
-      # neither hides the other's failure.
+      # (web/app/walkthrough); and §12.2 and item 138: the tutorial Make your
+      # first game, followed from there to a scene that runs in Godot, whose
+      # editor builds it as the page says. They run this commit's image in
+      # place of the published one, and whether or not the tests before them
+      # passed, so that neither hides the other's failure.
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
         with:
@@ -1008,7 +1017,26 @@ jobs:
         with:
           cache: true
 
-      - name: Documentation walkthrough
+      # The newest stable Godot that the godot job tests the addon in, and
+      # the download of this runner's platform, checked against the same sum
+      # as there, or as in the godot-platforms job, to which
+      # TestCITutorialGodot (server/internal/godot) holds the matrix.
+      - name: Install Godot
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
+        env:
+          GODOT: 4.7.2-stable
+          PLATFORM: ${{ matrix.godot }}
+          SHA512: ${{ matrix.sha512 }}
+        shell: bash
+        run: |
+          zip="$RUNNER_TEMP/godot.zip"
+          curl --fail --silent --show-error --location --retry 3 --output "$zip" \
+            "https://github.com/godotengine/godot-builds/releases/download/$GODOT/Godot_v${GODOT}_${PLATFORM}.zip"
+          echo "$SHA512  $zip" | sha512sum --check --strict
+          unzip -q "$zip" -d "$RUNNER_TEMP/godot"
+          echo "STORYCREEP_E2E_GODOT=$RUNNER_TEMP/godot/Godot_v${GODOT}_${PLATFORM}" >> "$GITHUB_ENV"
+
+      - name: Documentation walkthroughs
         id: walkthrough
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
         working-directory: web/app
@@ -1020,7 +1048,7 @@ jobs:
           pnpm exec playwright install --with-deps chromium
           pnpm walkthrough
 
-      - name: Upload the walkthrough's report
+      - name: Upload the walkthroughs' report
         if: ${{ !cancelled() && steps.walkthrough.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -21,7 +21,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { type DefaultTreeAdapterMap, parse, serialize } from "parse5";
-import { pagePath, siteFiles } from "./check.ts";
+import { isToolPath, pagePath, siteFiles } from "./check.ts";
 import {
   DOCS_PATH,
   docsPage,
@@ -364,11 +364,11 @@ const schemeRE = /^[a-z][a-z0-9+.-]*:/i;
 /**
  * Returns the link of an archived page of the version: a link to a page of
  * the documentation leads to the archive's page of it, and one to the
- * search page, to another site, or to an element of the page stays as it
- * is. It returns undefined of a link to any other path of the site, as to a
- * page that is not the documentation's, which a later build, whose check
- * reads the archive's links, may no longer have, while the archive is never
- * edited.
+ * search page, to the tool, as its demo, which every build's check takes, to
+ * another site, or to an element of the page stays as it is. It returns
+ * undefined of a link to any other path of the site, as to a page that is
+ * not the documentation's, which a later build, whose check reads the
+ * archive's links, may no longer have, while the archive is never edited.
  */
 function archivedHref(
   href: string,
@@ -381,7 +381,7 @@ function archivedHref(
   const at = href.search(/[?#]/);
   const path = at === -1 ? href : href.slice(0, at);
   const rest = at === -1 ? "" : href.slice(at);
-  if (path === SEARCH_PATH) {
+  if (path === SEARCH_PATH || isToolPath(path)) {
     return href;
   }
   if (path !== DOCS_PATH && !path.startsWith(`${DOCS_PATH}/`)) {
@@ -477,7 +477,7 @@ export function archiveDocs(
           const href = archivedHref(a.value, version, pages);
           if (href === undefined) {
             throw new Error(
-              `${file}: the link ${a.value} leads to a page of the site that the archive does not hold, which a later build may not have; an archived page links only to the documentation's pages, to the search page, and to other sites`,
+              `${file}: the link ${a.value} leads to a page of the site that the archive does not hold, which a later build may not have; an archived page links only to the documentation's pages, to the search page, to the tool, and to other sites`,
             );
           }
           a.value = archivedRepositoryHref(href, repository);
