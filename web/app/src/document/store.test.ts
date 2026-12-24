@@ -12,6 +12,7 @@ import {
   type UndoCommandBody,
   type Variable,
 } from "@storycreep/shared/api";
+import { encodeId } from "@storycreep/shared/ids";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createQueryClient, sessionQuery } from "../api";
 import { createErrorLog } from "../errors/log";
@@ -19,10 +20,16 @@ import { loadPart, projectQuery } from "../project/queries";
 import { testSession } from "../test/app";
 import { fakeApi, refused, testProject } from "../test/fake";
 import { fakeRealtime } from "../test/realtime";
+import { canonical } from "./apply";
 import { boardPart } from "./doc";
 import { Documents, keptUnshown } from "./documents";
 import type { Subscriber } from "./realtime";
-import { type Command, ConflictError, ProjectDocument } from "./store";
+import {
+  type Command,
+  ConflictError,
+  ProjectDocument,
+  type ShownEntity,
+} from "./store";
 import { depth, historyKey } from "./undo";
 
 // The document of a project as a page holds it, over a fake of the API's
@@ -1964,6 +1971,21 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
         expect(server.batches[1][0].expected_rev).toEqual({ bd_a: expected });
       },
     );
+
+    it("is refused so too where it waited for an undo, asked for before it, as that batch was answered", async () => {
+      const { doc, server, answer } = await overtaken(
+        { name: "Harbour" },
+        "refused",
+      );
+      const undone = doc.undo();
+      const second = doc
+        .send([rename("bd_a", "Harbour at dawn", 5)])
+        .catch((e: unknown) => e);
+      await answer();
+      await undone;
+      expect(await second).toBeInstanceOf(ConflictError);
+      expect(server.batches[1][0].expected_rev).toEqual({ bd_a: 4 });
+    });
 
     it("is sent as it was made where that session changed nothing that it changes", async () => {
       const { doc, server, answer } = await overtaken(
@@ -4904,6 +4926,415 @@ describe("undo and redo (FR-EDIT-08)", () => {
       updated_at: "2026-11-05T10:00:01Z",
     });
     queued.resolve(applied(5, [{ id: "bd_b", rev: 4 }], []));
+  });
+
+  describe("a batch made while a step waits (FR-EDIT-08), over batches of the page's own that hide what another session changed", () => {
+    /** Opens the project on a server that has its boards, and refuses a batch that expects any other revision of one than it has. */
+    async function live(ids = ["bd_a", "bd_b"]) {
+      const boards = new Map(ids.map((id) => [id, board(id, "Harbour")]));
+      let seq = testProject.seq as number;
+      const gates: Promise<void>[] = [];
+      const apply = (commands: Command[]) => {
+        const undo: UndoCommandBody[] = [];
+        const revs = new Map<string, number>();
+        const of = (c: Command) => canonical((c.payload as { id: string }).id);
+        for (const c of commands) {
+          const has = boards.get(of(c)) as Board;
+          const [expected] = Object.values(c.expected_rev ?? {});
+          if (expected !== has.rev) {
+            throw conflict(has, expected);
+          }
+        }
+        for (const c of commands) {
+          const was = boards.get(of(c)) as Board;
+          const now = { ...was, ...(c.payload as object), rev: was.rev + 1 };
+          revs.set(was.id, now.rev);
+          if (c.type === "board.delete") {
+            boards.delete(was.id);
+            continue;
+          }
+          boards.set(was.id, { ...now, id: was.id });
+          undo.push(
+            c.type === "board.describe"
+              ? {
+                  type: "board.describe",
+                  payload: { id: was.id, description: was.description },
+                  expected_rev: { [was.id]: now.rev },
+                }
+              : renameBack(was.id, was.name, now.rev),
+          );
+        }
+        const revisions = [...revs].map(([id, rev]) => ({ id, rev }));
+        return applied(++seq, revisions, undo);
+      };
+      const server = serve({
+        ...tree([...boards.values()]),
+        applyCommands: async ({ body }) => {
+          await gates.shift();
+          return apply(body?.commands as Command[]);
+        },
+      });
+      const opened = await open();
+      opened.realtime.hold(testProject.id);
+      return {
+        ...opened,
+        server,
+        /** Has the server take the next batch, after those that it holds already, only once what this returns is called. */
+        hold: () => {
+          const { promise, resolve } = Promise.withResolvers<void>();
+          gates.push(promise);
+          return resolve;
+        },
+        /** Has another session change what command does, and the page hear of it. */
+        theirs: (command: Command) => {
+          const { revisions } = apply([command]);
+          opened.deliver(seq, [command], revisions ?? []);
+        },
+        /** Sends commands, and returns what becomes of them: an answer, or an error. */
+        send: (commands: Command[], shown?: ShownEntity[]) =>
+          opened.doc.send(commands, { shown }).catch((e: unknown) => e),
+        /** Returns what the page's batches that change id expected of it. */
+        expected: (id: string) =>
+          server.batches.flatMap((b) => b[0].expected_rev?.[id] ?? []),
+        boards,
+      };
+    }
+
+    it.each<[string, ShownEntity[] | undefined]>([
+      ["", undefined],
+      [", of a form that showed it", [{ id: "bd_a", rev: 4, name: "Mine" }]],
+    ])(
+      "is refused for that, and compared with it, rather than written over it%s, once the batch before was refused",
+      async (_, form) => {
+        const { doc, hold, theirs, send, expected } = await live();
+        const answer = hold();
+        const first = send([rename("bd_a", "Mine", 3)]);
+        const undone = doc.undo();
+        theirs(rename("bd_a", "Theirs", 3));
+        expect(shown(doc, "bd_a")).toMatchObject({ name: "Mine", rev: 4 });
+        const second = send([rename("bd_a", "Mine too", 4)], form);
+        answer();
+        expect(await first).toBeInstanceOf(ConflictError);
+        await expect(undone).resolves.toBe(false);
+        const error = await second;
+        expect(error).toBeInstanceOf(ConflictError);
+        expect((error as ConflictError).overlaps[0].fields).toEqual([
+          { field: "name", mine: "Mine too", theirs: "Theirs" },
+        ]);
+        expect(expected("bd_a")).toEqual([3, 3]);
+        expect(shown(doc, "bd_a")).toMatchObject({ name: "Theirs", rev: 4 });
+      },
+    );
+
+    it.each([
+      ["that is under way", false],
+      ["that waits too", true],
+    ])(
+      "is refused, rather than written over what another session made of the field, where it puts that back to what it was before a batch %s",
+      async (_, waits) => {
+        const { doc, hold, theirs, send, boards } = await live();
+        await send([rename("bd_b", "Lit", 3)]);
+        const answer = hold();
+        const undoing = waits ? doc.undo() : undefined;
+        if (waits) {
+          await flush();
+        }
+        const first = send([rename("bd_a", "Mine", 3)]);
+        const undone = undoing ?? doc.undo();
+        theirs(rename("bd_a", "Theirs", 3));
+        expect(shown(doc, "bd_a")).toMatchObject({ name: "Mine", rev: 4 });
+        const back = send([rename("bd_a", "Harbour", 4)]);
+        answer();
+        expect(await first).toBeInstanceOf(ConflictError);
+        await undone;
+        const error = await back;
+        expect(error).toBeInstanceOf(ConflictError);
+        expect((error as ConflictError).overlaps[0].fields).toEqual([
+          { field: "name", mine: "Harbour", theirs: "Theirs" },
+        ]);
+        expect(boards.get("bd_a")).toMatchObject({ name: "Theirs", rev: 4 });
+      },
+    );
+
+    it.each([
+      ["", []],
+      [", beside another change", [redescribe("bd_b", "Mine", 3)]],
+    ])(
+      "is refused, rather than take away what another session changed unseen, where it deletes that%s",
+      async (_, beside) => {
+        const { doc, hold, theirs, send, boards } = await live();
+        const answer = hold();
+        const first = send([rename("bd_a", "Mine", 3)]);
+        const undone = doc.undo();
+        theirs(rename("bd_a", "Theirs", 3));
+        const second = send([...beside, deletion("bd_a", 4)]);
+        answer();
+        expect(await first).toBeInstanceOf(ConflictError);
+        await undone;
+        expect(await second).toBeInstanceOf(ConflictError);
+        expect(boards.get("bd_a")).toMatchObject({ name: "Theirs", rev: 4 });
+      },
+    );
+
+    it("is refused so where one that waits too hid that, once that was refused before the deletion was sent", async () => {
+      const { doc, hold, theirs, send, boards } = await live();
+      await send([rename("bd_b", "Lit", 3)]);
+      const undo = hold();
+      const undone = doc.undo();
+      const first = send([rename("bd_a", "Mine", 3)]);
+      theirs(rename("bd_a", "Theirs", 3));
+      const redone = doc.redo();
+      const second = send([deletion("bd_a", 4)]);
+      undo();
+      await undone;
+      expect(await first).toBeInstanceOf(ConflictError);
+      await redone;
+      expect(await second).toBeInstanceOf(ConflictError);
+      expect(boards.get("bd_a")).toMatchObject({ name: "Theirs", rev: 4 });
+    });
+
+    it("deletes what it was made over where those hid nothing, or only what the page's own changed", async () => {
+      const { doc, hold, theirs, send, boards } = await live();
+      await send([rename("bd_b", "Lit", 3)]);
+      const undo = hold();
+      const undone = doc.undo();
+      const first = send([rename("bd_a", "Mine", 3)]);
+      theirs(redescribe("bd_a", "Theirs", 3));
+      expect(shown(doc, "bd_a")).toMatchObject({ description: "Theirs" });
+      const second = send([deletion("bd_a", 4)]);
+      undo();
+      await undone;
+      expect(await first).toMatchObject({ status: "applied" });
+      expect(await second).toMatchObject({ status: "applied" });
+      expect(boards.has("bd_a")).toBe(false);
+    });
+
+    it("deletes what the step that it waits for changed, where another session changed nothing of it", async () => {
+      const { doc, hold, theirs, send, boards } = await live();
+      await send([rename("bd_a", "Mine", 3)]);
+      const undo = hold();
+      const undone = doc.undo();
+      const second = send([deletion("bd_a", 4)]);
+      const answer = hold();
+      undo();
+      await undone;
+      // The board has another revision, and the same content.
+      theirs(redescribe("bd_a", "", 5));
+      answer();
+      expect(await second).toMatchObject({ status: "applied" });
+      expect(boards.has("bd_a")).toBe(false);
+    });
+
+    it.each<[string, (rev: number) => Command]>([
+      ["deletes", (rev) => deletion("bd_a", rev)],
+      ["changes", (rev) => rename("bd_a", "Mine too", rev)],
+    ])(
+      "%s what the step that it waits for put back, over a batch of a form from before what another session changed, which the page showed since",
+      async (_, change) => {
+        const { doc, hold, theirs, send, boards } = await live();
+        const refuse = hold();
+        const described = send([redescribe("bd_a", "Mine", 3)]);
+        theirs(redescribe("bd_a", "Theirs", 3));
+        refuse();
+        expect(await described).toBeInstanceOf(ConflictError);
+        const answer = hold();
+        const first = send(
+          [rename("bd_a", "Mine", 3)],
+          [{ id: "bd_a", name: "Harbour" }],
+        );
+        const undone = doc.undo();
+        const second = send([change(4)]);
+        answer();
+        expect(await first).toMatchObject({ status: "applied" });
+        await expect(undone).resolves.toBe(true);
+        expect(await second).toMatchObject({ status: "applied" });
+        expect(boards.get("bd_a")?.name).not.toBe("Harbour");
+      },
+    );
+
+    it("is refused for a place that the page's own move to the end hid, though what moved since gives that move another", async () => {
+      const { doc, hold, theirs, send, boards } = await live();
+      const move = (id: string, rev: number, order?: string): Command => ({
+        type: "board.move",
+        payload: order === undefined ? { id } : { id, order },
+        expected_rev: { [id]: rev },
+      });
+      const answer = hold();
+      const first = send([move("bd_a", 3)]);
+      const undone = doc.undo();
+      theirs(move("bd_a", 3, "C"));
+      const second = send([move("bd_a", 4, "H")]);
+      theirs(move("bd_b", 3, "k"));
+      answer();
+      expect(await first).toBeInstanceOf(ConflictError);
+      await undone;
+      expect(await second).toBeInstanceOf(ConflictError);
+      expect(boards.get("bd_a")).toMatchObject({ order: "C", rev: 4 });
+    });
+
+    it("is refused so where it names what it puts back in capitals", async () => {
+      const id = encodeId("board", new Uint8Array(16).fill(0x7a));
+      const { doc, hold, theirs, send, boards } = await live([id]);
+      const answer = hold();
+      const first = send([rename(id, "Mine", 3)]);
+      const undone = doc.undo();
+      theirs(rename(id, "Theirs", 3));
+      const second = send([rename(id.toUpperCase(), "Harbour", 4)]);
+      answer();
+      expect(await first).toBeInstanceOf(ConflictError);
+      await undone;
+      expect(await second).toBeInstanceOf(ConflictError);
+      expect(boards.get(id)).toMatchObject({ name: "Theirs", rev: 4 });
+    });
+
+    it("is not refused for what the page's own batch before it, which waits too, changed, where another session changed something else", async () => {
+      const { doc, hold, theirs, send, boards } = await live();
+      await send([rename("bd_b", "Lit", 3)]);
+      const undo = hold();
+      const undone = doc.undo();
+      const first = send([rename("bd_a", "Mine", 3)]);
+      const second = send([rename("bd_a", "Mine too", 3)]);
+      theirs(redescribe("bd_a", "Theirs", 3));
+      undo();
+      await undone;
+      expect(await first).toMatchObject({ status: "applied" });
+      expect(await second).toMatchObject({ status: "applied" });
+      expect(boards.get("bd_a")).toMatchObject({
+        name: "Mine too",
+        description: "Theirs",
+      });
+    });
+
+    it("is refused for what one of an older form that waits too hid, once that was refused before it was sent", async () => {
+      const { doc, hold, theirs, send, boards } = await live();
+      await send([rename("bd_b", "Lit", 3)]);
+      const answer = hold();
+      const first = send([rename("bd_a", "Mine", 3)]);
+      theirs(rename("bd_a", "Theirs", 3));
+      // The form opens while the page shows the first batch.
+      const form = [{ id: "bd_a", rev: 4, name: "Mine" }];
+      answer();
+      expect(await first).toBeInstanceOf(ConflictError);
+      const undo = hold();
+      const undone = doc.undo();
+      const second = send([rename("bd_a", "Mine too", 4)], form);
+      const redone = doc.redo();
+      const third = send([rename("bd_a", "Mine still", 4)]);
+      undo();
+      await undone;
+      expect(await second).toBeInstanceOf(ConflictError);
+      await redone;
+      expect(await third).toBeInstanceOf(ConflictError);
+      expect(boards.get("bd_a")).toMatchObject({ name: "Theirs", rev: 4 });
+    });
+
+    it("is not refused for what a batch of the page's own changed, of a form from before that, or of what waits on top of it", async () => {
+      const { doc, hold, theirs, send, boards } = await live();
+      await send([rename("bd_a", "Mine", 3)]);
+      await send([rename("bd_b", "Lit", 3)]);
+      theirs(redescribe("bd_a", "Theirs", 4));
+      const undo = hold();
+      const undone = doc.undo();
+      const second = send([rename("bd_a", "Mine too", 3)]);
+      const third = send([rename("bd_a", "Mine still", 5)]);
+      undo();
+      await undone;
+      expect(await second).toMatchObject({ status: "applied" });
+      expect(await third).toMatchObject({ status: "applied" });
+      expect(boards.get("bd_a")).toMatchObject({
+        name: "Mine still",
+        description: "Theirs",
+      });
+    });
+
+    it("is refused for what another session changed alone, not for what a batch of the page's own before it did", async () => {
+      const { doc, hold, theirs, send } = await live();
+      const answer = hold();
+      const first = send([rename("bd_a", "Mine", 3)]);
+      const undone = doc.undo();
+      theirs(rename("bd_a", "Theirs", 3));
+      const second = send([redescribe("bd_a", "Mine", 4)]);
+      const third = send([
+        rename("bd_a", "Mine too", 4),
+        redescribe("bd_a", "Mine too", 4),
+      ]);
+      answer();
+      expect(await first).toBeInstanceOf(ConflictError);
+      await undone;
+      expect(await second).toMatchObject({ status: "applied" });
+      const error = await third;
+      expect(error).toBeInstanceOf(ConflictError);
+      expect((error as ConflictError).overlaps[0].fields).toEqual([
+        { field: "name", mine: "Mine too", theirs: "Theirs" },
+      ]);
+    });
+
+    it("is refused for what one that waits too hid, once that was refused before it was sent", async () => {
+      const { doc, hold, theirs, send, boards } = await live();
+      await send([rename("bd_b", "Lit", 3)]);
+      const answer = hold();
+      const first = send([rename("bd_a", "Mine", 3)]);
+      const undone = doc.undo();
+      theirs(rename("bd_a", "Theirs", 3));
+      const second = send([rename("bd_a", "Mine too", 4)]);
+      const undo = hold();
+      answer();
+      expect(await first).toBeInstanceOf(ConflictError);
+      // The undo of the change of bd_b is under way, and the redo comes
+      // after the second batch, and before the third.
+      const redone = doc.redo();
+      expect(shown(doc, "bd_a")).toMatchObject({ name: "Mine too", rev: 4 });
+      const third = send([rename("bd_a", "Mine still", 4)]);
+      undo();
+      await undone;
+      expect(await second).toBeInstanceOf(ConflictError);
+      await redone;
+      expect(await third).toBeInstanceOf(ConflictError);
+      expect(boards.get("bd_a")).toMatchObject({ name: "Theirs", rev: 4 });
+    });
+
+    it("is sent as it was made where it changes nothing that those hid, whatever becomes of them", async () => {
+      const { doc, hold, theirs, send, expected } = await live();
+      const answer = hold();
+      const first = send([rename("bd_a", "Mine", 3)]);
+      const undone = doc.undo();
+      theirs(rename("bd_a", "Theirs", 3));
+      const second = send([
+        rename("bd_a", "Mine too", 4),
+        redescribe("bd_a", "Mine", 4),
+      ]);
+      const third = send([redescribe("bd_a", "Mine too", 4)]);
+      answer();
+      expect(await first).toBeInstanceOf(ConflictError);
+      await undone;
+      expect(await second).toBeInstanceOf(ConflictError);
+      expect(await third).toMatchObject({ status: "applied" });
+      expect(expected("bd_a")).toEqual([3, 3, 4]);
+      expect(shown(doc, "bd_a")).toMatchObject({
+        name: "Theirs",
+        description: "Mine too",
+        rev: 5,
+      });
+    });
+
+    it("is not refused for what the page's own batches changed under one that waits too", async () => {
+      const { doc, hold, theirs, send, boards } = await live();
+      const answer = hold();
+      const first = send([rename("bd_a", "Mine", 3)]);
+      const undone = doc.undo();
+      const second = send([rename("bd_a", "Mine too", 3)]);
+      theirs(redescribe("bd_a", "Theirs", 3));
+      const third = send([rename("bd_a", "Mine still", 4)]);
+      answer();
+      expect(await first).toMatchObject({ status: "applied" });
+      await undone;
+      expect(await second).toMatchObject({ status: "applied" });
+      expect(await third).toMatchObject({ status: "applied" });
+      expect(boards.get("bd_a")).toMatchObject({
+        name: "Mine still",
+        description: "Theirs",
+      });
+    });
   });
 
   it("undoes the page's batch that was under way when it was asked for, once its answer has joined the history, rather than the step before it, over it", async () => {
