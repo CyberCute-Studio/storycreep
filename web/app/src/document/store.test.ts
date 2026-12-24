@@ -4928,78 +4928,141 @@ describe("undo and redo (FR-EDIT-08)", () => {
     queued.resolve(applied(5, [{ id: "bd_b", rev: 4 }], []));
   });
 
-  describe("a batch made while a step waits (FR-EDIT-08), over batches of the page's own that hide what another session changed", () => {
-    /** Opens the project on a server that has its boards, and refuses a batch that expects any other revision of one than it has. */
-    async function live(ids = ["bd_a", "bd_b"]) {
-      const boards = new Map(ids.map((id) => [id, board(id, "Harbour")]));
-      let seq = testProject.seq as number;
-      const gates: Promise<void>[] = [];
-      const apply = (commands: Command[]) => {
-        const undo: UndoCommandBody[] = [];
-        const revs = new Map<string, number>();
-        const of = (c: Command) => canonical((c.payload as { id: string }).id);
-        for (const c of commands) {
-          const has = boards.get(of(c)) as Board;
-          const [expected] = Object.values(c.expected_rev ?? {});
-          if (expected !== has.rev) {
-            throw conflict(has, expected);
-          }
+  /** Opens the project on a server that has its boards, and refuses a batch that expects any other revision of one than it has. */
+  async function live(ids = ["bd_a", "bd_b"]) {
+    const boards = new Map(ids.map((id) => [id, board(id, "Harbour")]));
+    let seq = testProject.seq as number;
+    const gates: Promise<void>[] = [];
+    const apply = (commands: Command[]) => {
+      const undo: UndoCommandBody[] = [];
+      const revs = new Map<string, number>();
+      const of = (c: Command) => canonical((c.payload as { id: string }).id);
+      for (const c of commands) {
+        const has = boards.get(of(c)) as Board;
+        const [expected] = Object.values(c.expected_rev ?? {});
+        if (expected !== has.rev) {
+          throw conflict(has, expected);
         }
-        for (const c of commands) {
-          const was = boards.get(of(c)) as Board;
-          const now = { ...was, ...(c.payload as object), rev: was.rev + 1 };
-          revs.set(was.id, now.rev);
-          if (c.type === "board.delete") {
-            boards.delete(was.id);
-            continue;
-          }
-          boards.set(was.id, { ...now, id: was.id });
-          undo.push(
-            c.type === "board.describe"
-              ? {
-                  type: "board.describe",
-                  payload: { id: was.id, description: was.description },
-                  expected_rev: { [was.id]: now.rev },
-                }
-              : renameBack(was.id, was.name, now.rev),
-          );
+      }
+      for (const c of commands) {
+        const was = boards.get(of(c)) as Board;
+        // One that changes nothing of a board gives it no revision.
+        const same = Object.entries(c.payload as object).every(
+          ([field, value]) => field === "id" || was[field as "name"] === value,
+        );
+        if (same) {
+          continue;
         }
-        const revisions = [...revs].map(([id, rev]) => ({ id, rev }));
-        return applied(++seq, revisions, undo);
-      };
-      const server = serve({
-        ...tree([...boards.values()]),
-        applyCommands: async ({ body }) => {
-          await gates.shift();
-          return apply(body?.commands as Command[]);
-        },
+        const now = { ...was, ...(c.payload as object), rev: was.rev + 1 };
+        revs.set(was.id, now.rev);
+        if (c.type === "board.delete") {
+          boards.delete(was.id);
+          continue;
+        }
+        boards.set(was.id, { ...now, id: was.id });
+        undo.push(
+          c.type === "board.describe"
+            ? {
+                type: "board.describe",
+                payload: { id: was.id, description: was.description },
+                expected_rev: { [was.id]: now.rev },
+              }
+            : renameBack(was.id, was.name, now.rev),
+        );
+      }
+      const revisions = [...revs].map(([id, rev]) => ({ id, rev }));
+      return applied(++seq, revisions, undo);
+    };
+    const server = serve({
+      ...tree([...boards.values()]),
+      applyCommands: async ({ body }) => {
+        await gates.shift();
+        return apply(body?.commands as Command[]);
+      },
+    });
+    const opened = await open();
+    opened.realtime.hold(testProject.id);
+    return {
+      ...opened,
+      server,
+      /** Has the server take the next batch, after those that it holds already, only once what this returns is called. */
+      hold: () => {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        gates.push(promise);
+        return resolve;
+      },
+      /** Has another session change what command does, and the page hear of it. */
+      theirs: (command: Command) => {
+        const { revisions } = apply([command]);
+        opened.deliver(seq, [command], revisions ?? []);
+      },
+      /** Has another session change what command does, of which the page is yet to hear. */
+      unheard: (command: Command) => {
+        apply([command]);
+      },
+      /** Sends commands, and returns what becomes of them: an answer, or an error. */
+      send: (commands: Command[], shown?: ShownEntity[]) =>
+        opened.doc.send(commands, { shown }).catch((e: unknown) => e),
+      /** Returns what the page's batches that change id expected of it. */
+      expected: (id: string) =>
+        server.batches.flatMap((b) => b[0].expected_rev?.[id] ?? []),
+      boards,
+    };
+  }
+
+  describe("a batch of the page's own that changed nothing, as another session had written the same", () => {
+    /** Has the page write what another session just did, which the page is yet to hear of, beside other commands, and that session change it again. */
+    async function same(beside: Command[] = []) {
+      const opened = await live();
+      const { unheard, send } = opened;
+      await send([rename("bd_a", "One", 3)]);
+      unheard(rename("bd_a", "Harbour", 4));
+      const wrote = await send([rename("bd_a", "Harbour", 4), ...beside]);
+      expect(wrote).toMatchObject({
+        status: "applied",
+        revisions: beside.map(() => ({ id: "bd_b", rev: 4 })),
       });
-      const opened = await open();
-      opened.realtime.hold(testProject.id);
-      return {
-        ...opened,
-        server,
-        /** Has the server take the next batch, after those that it holds already, only once what this returns is called. */
-        hold: () => {
-          const { promise, resolve } = Promise.withResolvers<void>();
-          gates.push(promise);
-          return resolve;
-        },
-        /** Has another session change what command does, and the page hear of it. */
-        theirs: (command: Command) => {
-          const { revisions } = apply([command]);
-          opened.deliver(seq, [command], revisions ?? []);
-        },
-        /** Sends commands, and returns what becomes of them: an answer, or an error. */
-        send: (commands: Command[], shown?: ShownEntity[]) =>
-          opened.doc.send(commands, { shown }).catch((e: unknown) => e),
-        /** Returns what the page's batches that change id expected of it. */
-        expected: (id: string) =>
-          server.batches.flatMap((b) => b[0].expected_rev?.[id] ?? []),
-        boards,
-      };
+      unheard(rename("bd_a", "Theirs", 5));
+      return opened;
     }
 
+    it.each([
+      ["", []],
+      [", beside a change of another board", [rename("bd_b", "Lit", 3)]],
+    ])(
+      "hides nothing that the session changed after it, once the page has that, so that the next change is not written over it unseen%s",
+      async (_, beside) => {
+        const { doc, send } = await same(beside);
+        expect(shown(doc, "bd_a")).toMatchObject({ name: "Harbour", rev: 5 });
+        expect(await send([redescribe("bd_a", "Mine", 5)])).toMatchObject({
+          status: "applied",
+        });
+        expect(shown(doc, "bd_a")).toMatchObject({
+          name: "Theirs",
+          description: "Mine",
+          rev: 7,
+        });
+      },
+    );
+
+    it("has a change made on top of it refused for what the session changed after it", async () => {
+      const { doc, hold, send, boards } = await same();
+      const answer = hold();
+      const first = send([redescribe("bd_a", "Mine", 5)]);
+      const second = send([rename("bd_a", "Two", 5)]);
+      answer();
+      expect(await first).toMatchObject({ status: "applied" });
+      const error = await second;
+      expect(error).toBeInstanceOf(ConflictError);
+      expect((error as ConflictError).overlaps[0].fields).toEqual([
+        { field: "name", mine: "Two", theirs: "Theirs" },
+      ]);
+      expect(boards.get("bd_a")).toMatchObject({ name: "Theirs" });
+      expect(shown(doc, "bd_a")).toMatchObject({ name: "Theirs", rev: 7 });
+    });
+  });
+
+  describe("a batch made while a step waits (FR-EDIT-08), over batches of the page's own that hide what another session changed", () => {
     it.each<[string, ShownEntity[] | undefined]>([
       ["", undefined],
       [", of a form that showed it", [{ id: "bd_a", rev: 4, name: "Mine" }]],
@@ -5119,7 +5182,8 @@ describe("undo and redo (FR-EDIT-08)", () => {
       undo();
       await undone;
       // The board has another revision, and the same content.
-      theirs(redescribe("bd_a", "", 5));
+      theirs(redescribe("bd_a", "Theirs", 5));
+      theirs(redescribe("bd_a", "", 6));
       answer();
       expect(await second).toMatchObject({ status: "applied" });
       expect(boards.has("bd_a")).toBe(false);
