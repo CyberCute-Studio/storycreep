@@ -25,8 +25,12 @@ const (
 	NotesDir = "docs/release-notes"
 	// ResultsDir holds each minor release's device results, <minor>.md.
 	ResultsDir = "docs/release-results"
-	// ExitReviewFile is the review of the MVP's exit criteria (PRD §12.1).
+	// ExitReviewFile is the review of the MVP's exit criteria (PRD §12.1),
+	// which holds every release.
 	ExitReviewFile = "docs/exit-review.md"
+	// V1ExitReviewFile is the review of v1's exit criteria (PRD §12.2),
+	// which holds 1.0.0, the release of v1, and every later one.
+	V1ExitReviewFile = "docs/exit-review-v1.md"
 	// ComposeFile is the published compose file, which runs the release.
 	ComposeFile = "deploy/docker-compose.yml"
 	// ArchivesDir holds each minor release's documentation, <minor>/.
@@ -70,7 +74,7 @@ var DeviceChecks = []DeviceCheck{
 	{"VoiceOver", "Mac"},
 }
 
-// The states of a row of a results file or of the exit review: one that is
+// The states of a row of a results file or of an exit review: one that is
 // passed, met, landed, or dropped holds nothing up, and an open one, or a failed one,
 // holds the release up.
 const (
@@ -89,7 +93,8 @@ const (
 // than the release before it; the repository holds its note, its archived
 // documentation, and a compose file that runs it; every device check of its
 // minor version passed, on its device, which the results describe; and the
-// exit review is closed. It reads the files of the working tree.
+// exit reviews that hold v are closed. It reads the files of the working
+// tree.
 func Check(ctx context.Context, root string, v Version, main string) ([]string, error) {
 	var problems []string
 	for _, check := range []func() ([]string, error){
@@ -98,7 +103,7 @@ func Check(ctx context.Context, root string, v Version, main string) ([]string, 
 		func() ([]string, error) { return checkArchive(root, v) },
 		func() ([]string, error) { return checkCompose(root, v) },
 		func() ([]string, error) { return checkResults(root, v) },
-		func() ([]string, error) { return checkExitReview(root) },
+		func() ([]string, error) { return checkExitReviews(root, v) },
 	} {
 		found, err := check()
 		if err != nil {
@@ -378,34 +383,52 @@ func checkResults(root string, v Version) ([]string, error) {
 	return problems, nil
 }
 
-// checkExitReview checks that the review of the MVP's exit criteria has no
-// open row: of its criteria, with their numbers, their states, met or open,
-// and their evidence, and of the changes that the release waits for, with
-// what the main branch lacks, and their states, landed, dropped, or open.
-func checkExitReview(root string) ([]string, error) {
-	text, ok, err := readFile(root, ExitReviewFile)
+// checkExitReviews checks the exit reviews that hold the release v: the
+// MVP's, with the changes that its release waits for, and, from 1.0.0 on,
+// v1's.
+func checkExitReviews(root string, v Version) ([]string, error) {
+	problems, err := checkExitReview(root, ExitReviewFile, true)
+	if err != nil || v.Major < 1 {
+		return problems, err
+	}
+	ofV1, err := checkExitReview(root, V1ExitReviewFile, false)
+	if err != nil {
+		return nil, err
+	}
+	return append(problems, ofV1...), nil
+}
+
+// checkExitReview checks that the exit review of the file name has no open
+// row: of its criteria, with their numbers, their states, met or open, and
+// their evidence, and, with waits, of the changes that the release waits
+// for, with what the main branch lacks, and their states, landed, dropped,
+// or open.
+func checkExitReview(root, name string, waits bool) ([]string, error) {
+	text, ok, err := readFile(root, name)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
-		return []string{ExitReviewFile + " is missing"}, nil
+		return []string{name + " is missing"}, nil
 	}
-	criteria, err := table(ExitReviewFile, text, "Criteria", 4)
+	criteria, err := table(name, text, "Criteria", 4)
 	if err != nil {
 		return nil, err
 	}
-	changes, err := table(ExitReviewFile, text, "Before the release", 3)
-	if err != nil {
-		return nil, err
+	var changes [][]string
+	if waits {
+		if changes, err = table(name, text, "Before the release", 3); err != nil {
+			return nil, err
+		}
 	}
 	var problems []string
 	check := func(what, state string, done ...string) {
 		switch {
 		case slices.Contains(done, state):
 		case state == stateOpen:
-			problems = append(problems, fmt.Sprintf("%s: %s is open", ExitReviewFile, what))
+			problems = append(problems, fmt.Sprintf("%s: %s is open", name, what))
 		default:
-			problems = append(problems, fmt.Sprintf("%s: the state of %s is %q, want %s or open", ExitReviewFile, what, state, strings.Join(done, ", ")))
+			problems = append(problems, fmt.Sprintf("%s: the state of %s is %q, want %s or open", name, what, state, strings.Join(done, ", ")))
 		}
 	}
 	for _, cells := range criteria {

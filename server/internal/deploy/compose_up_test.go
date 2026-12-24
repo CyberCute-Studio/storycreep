@@ -33,7 +33,8 @@ const documentedPublish = "127.0.0.1:7777"
 // recreates the server's container on the same volumes, as an upgrade does,
 // and checks that the instance serves again, with no public site, and then
 // once more with STORYCREEP_PUBLIC_SITE on, when the same image serves the
-// site from its binary (PRD FR-PUB-04 AC2, FR-PUB-01 AC3).
+// site from its binary (PRD FR-PUB-04 AC2, FR-PUB-01 AC3), with the demo and
+// the tutorial, which §12.2 asks of v1's release.
 //
 // It runs the image that STORYCREEP_TEST_IMAGE names in place of the
 // published one, and publishes the server on another port if something on
@@ -156,8 +157,11 @@ const composePublicURL = "http://localhost:7777"
 // the site's build that the image's binary embeds, served by the binary
 // alone, as the image has no other program (TestImageRunsAsNonRootWithoutToolchain),
 // at / and at the path of a page, with the instance's public URL in its
-// canonical URLs and its sitemap, and no script; without on, no page of the
-// site, and a robots.txt that keeps crawlers out (PRD FR-PUB-04).
+// canonical URLs and its sitemap, and no script, the tutorial from zero to a
+// running Godot scene in both of the site's languages among them, and the
+// demo's page and its script (PRD §12.2, exit criteria 2 and 3); without on,
+// no page of the site, no demo, and a robots.txt that keeps crawlers out
+// (PRD FR-PUB-04).
 func checkPublicSite(t *testing.T, base string, on bool) {
 	t.Helper()
 	client := &http.Client{Timeout: 10 * time.Second}
@@ -179,16 +183,18 @@ func checkPublicSite(t *testing.T, base string, on bool) {
 		if status != http.StatusOK || robots != "User-agent: *\nDisallow: /\n" {
 			t.Errorf("GET /robots.txt: %d %q; want what keeps crawlers out of the instance", status, robots)
 		}
-		if status, body := get("/features"); status != http.StatusNotFound {
-			t.Errorf("GET /features: %d %s; want 404 with the public site off", status, body)
+		for _, path := range []string{"/features", "/docs/first-game", "/demo"} {
+			if status, body := get(path); status != http.StatusNotFound {
+				t.Errorf("GET %s: %d %s; want 404 with the public site off", path, status, body)
+			}
 		}
 		return
 	}
 	if !strings.Contains(robots, "Sitemap: "+composePublicURL+"/sitemap.xml") {
 		t.Errorf("GET /robots.txt: %d %q; want the sitemap of the instance's public URL", status, robots)
 	}
-	for path, canonical := range map[string]string{"/": composePublicURL + "/", "/features": composePublicURL +
-		"/features"} {
+	for _, path := range []string{"/", "/features", "/docs/first-game", "/cs/docs/first-game"} {
+		canonical := composePublicURL + path
 		status, body := get(path)
 		if status != http.StatusOK || !strings.Contains(body, `<link rel="canonical" href="`+canonical+`">`) ||
 			!strings.Contains(body, "<main") {
@@ -203,7 +209,20 @@ func checkPublicSite(t *testing.T, base string, on bool) {
 		!strings.Contains(body, "<loc>"+composePublicURL+"/features</loc>") {
 		t.Errorf("GET /sitemap.xml: %d %s", status, body)
 	}
+
+	// The demo's page has the demo's entry alone, which loads the editor.
+	status, body := get("/demo")
+	m := demoScriptRE.FindStringSubmatch(body)
+	if status != http.StatusOK || m == nil {
+		t.Fatalf("GET /demo: %d; want the demo's page, which loads its script:\n%s", status, body)
+	}
+	if status, _ := get(m[1]); status != http.StatusOK {
+		t.Errorf("GET %s: %d; want the demo's script", m[1], status)
+	}
 }
+
+// demoScriptRE matches the script that the demo's page loads.
+var demoScriptRE = regexp.MustCompile(`<script type="module"[^>]* src="(/app/assets/demo-[^"]+\.js)"`)
 
 // cleanEnvironment returns the process environment without the variables
 // that would configure the instance or Docker Compose, so that the test

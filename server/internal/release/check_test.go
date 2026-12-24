@@ -36,9 +36,27 @@ func fixture() map[string]string {
 	}
 }
 
+// v1Review is a closed review of v1's exit criteria.
+const v1Review = "# Review of v1\n\n## Criteria\n\n| # | Criterion | State | Evidence |\n| --- | --- | --- | --- |\n" +
+	"| 1 | Czech | met | CI |\n| 2 | The demo | met | CI |\n"
+
+// ofV1 makes the fixture's release 1.0.0, which may go too: the release of
+// v1, which the review of v1's exit criteria holds beside the MVP's.
+func ofV1(files map[string]string) {
+	for _, name := range []string{"docs/release-notes/0.2.0.md", "deploy/docker-compose.yml"} {
+		files[name] = strings.ReplaceAll(files[name], "0.2.0", "1.0.0")
+	}
+	files["docs/release-notes/1.0.0.md"] = files["docs/release-notes/0.2.0.md"]
+	delete(files, "docs/release-notes/0.2.0.md")
+	files["docs/release-results/1.0.md"] = files["docs/release-results/0.2.md"]
+	files["web/site/docs-versions/1.0/manifest.json"] = `{"version": "1.0", "release": "1.0.0", "pages": []}`
+	files["docs/exit-review-v1.md"] = v1Review
+}
+
 // TestCheck checks that a release goes only once the repository holds what
-// it is made of, every device check has passed, and the exit review is
-// closed, and that each thing that is missing is named.
+// it is made of, every device check has passed, and the exit reviews that
+// hold it are closed, v1's from 1.0.0 on, and that each thing that is
+// missing is named.
 func TestCheck(t *testing.T) {
 	replace := func(file, old, new string) func(map[string]string) {
 		return func(files map[string]string) {
@@ -123,6 +141,34 @@ func TestCheck(t *testing.T) {
 		{name: "a row in place of the line of dashes", change: replace("docs/exit-review.md", "| --- | --- | --- |\n| #24 |", "| #57 | A fix | open |\n| #24 |"),
 			err: "has no line of dashes under its header, but | #57 |"},
 		{name: "no exit review", change: remove("docs/exit-review.md"), want: []string{"docs/exit-review.md is missing"}},
+		{name: "a release before v1 with an open review of v1", change: func(files map[string]string) {
+			files["docs/exit-review-v1.md"] = v1Review
+			replace("docs/exit-review-v1.md", "| met |", "| open |")(files)
+		}},
+		{name: "v1", version: "1.0.0", change: ofV1},
+		{name: "v1 with an open criterion of its own", version: "1.0.0", change: func(files map[string]string) {
+			ofV1(files)
+			replace("docs/exit-review-v1.md", "| The demo | met |", "| The demo | open |")(files)
+		}, want: []string{"docs/exit-review-v1.md: exit criterion 2 is open"}},
+		{name: "v1 with an open criterion of the MVP's", version: "1.0.0", change: func(files map[string]string) {
+			ofV1(files)
+			replace("docs/exit-review.md", "| met |", "| open |")(files)
+		}, want: []string{"docs/exit-review.md: exit criterion 1 is open"}},
+		{name: "v1 without its exit review", version: "1.0.0", change: func(files map[string]string) {
+			ofV1(files)
+			remove("docs/exit-review-v1.md")(files)
+		}, want: []string{"docs/exit-review-v1.md is missing"}},
+		{name: "v1 with a review without criteria", version: "1.0.0", change: func(files map[string]string) {
+			ofV1(files)
+			files["docs/exit-review-v1.md"] = "# Review of v1\n"
+		}, err: `docs/exit-review-v1.md: its section "Criteria" has no table`},
+		{name: "a release after v1 with an open criterion of v1's", version: "1.0.1", change: func(files map[string]string) {
+			ofV1(files)
+			replace("docs/exit-review-v1.md", "| The demo | met |", "| The demo | open |")(files)
+			replace("deploy/docker-compose.yml", "1.0.0", "1.0.1")(files)
+			replace("web/site/docs-versions/1.0/manifest.json", "1.0.0", "1.0.1")(files)
+			files["docs/release-notes/1.0.1.md"] = "---\nversion: 1.0.1\ndate: 2027-03-02\n---\n\nA fix.\n"
+		}, want: []string{"docs/exit-review-v1.md: exit criterion 2 is open"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			repo, git := gitexectest.Repo(t)
@@ -259,7 +305,8 @@ func TestNotes(t *testing.T) {
 
 // TestRepository checks that the checklist reads this repository's own
 // files: its newest results file lists every device check, in order, with
-// its device, and its exit review parses, whatever is still open in them.
+// its device, and its exit reviews, the MVP's and v1's, parse, whatever is
+// still open in them.
 // An older file is the record of a release that went with the checks of its
 // time.
 func TestRepository(t *testing.T) {
@@ -295,7 +342,7 @@ func TestRepository(t *testing.T) {
 			t.Error(p)
 		}
 	}
-	problems, err = checkExitReview(root)
+	problems, err = checkExitReviews(root, Version{1, 0, 0})
 	if err != nil {
 		t.Fatal(err)
 	}
