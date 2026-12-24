@@ -328,6 +328,16 @@ func table(name, text, heading string, n int) ([][]string, error) {
 	return out, nil
 }
 
+// hasSection reports whether text has a section of heading, as table reads it.
+func hasSection(text, heading string) bool {
+	for line := range strings.Lines(text) {
+		if strings.TrimSpace(line) == "## "+heading {
+			return true
+		}
+	}
+	return false
+}
+
 // checkResults checks that the results file of v's minor version, a table
 // of each check, its device, what it measured, and its result, lists every
 // one of DeviceChecks once, in order, with its device, and that each passed,
@@ -383,6 +393,11 @@ func checkResults(root string, v Version) ([]string, error) {
 	return problems, nil
 }
 
+// waitsSection is the section of an exit review whose table is of the
+// changes that the release waits for. The MVP's review has one, and v1's has
+// had none to list.
+const waitsSection = "Before the release"
+
 // checkExitReviews checks the exit reviews that hold the release v: the
 // MVP's, with the changes that its release waits for, and, from 1.0.0 on,
 // v1's.
@@ -400,9 +415,10 @@ func checkExitReviews(root string, v Version) ([]string, error) {
 
 // checkExitReview checks that the exit review of the file name has no open
 // row: of its criteria, with their numbers, their states, met or open, and
-// their evidence, and, with waits, of the changes that the release waits
-// for, with what the main branch lacks, and their states, landed, dropped,
-// or open.
+// their evidence, and of the changes that the release waits for, with what
+// the main branch lacks, and their states, landed, dropped, or open. With
+// waits, the review must have the table of these changes; without, it is read
+// where the review has its section.
 func checkExitReview(root, name string, waits bool) ([]string, error) {
 	text, ok, err := readFile(root, name)
 	if err != nil {
@@ -416,8 +432,8 @@ func checkExitReview(root, name string, waits bool) ([]string, error) {
 		return nil, err
 	}
 	var changes [][]string
-	if waits {
-		if changes, err = table(name, text, "Before the release", 3); err != nil {
+	if waits || hasSection(text, waitsSection) {
+		if changes, err = table(name, text, waitsSection, 3); err != nil {
 			return nil, err
 		}
 	}

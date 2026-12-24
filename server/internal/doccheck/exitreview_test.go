@@ -21,12 +21,12 @@ var exitCriterion = regexp.MustCompile(`^(\d+)\. `)
 // criterion of PRD §12.1, and one for each performance target that they
 // name, in order, and for no other; that each criterion's row gives its
 // evidence; that it has a row for each change that the MVP's release waits
-// for; and that every test that the review cites exists. Package release
-// holds a release to the rows' states.
+// for; and that every Go test and web test that the review cites exists.
+// Package release holds a release to the rows' states.
 func TestExitReview(t *testing.T) {
 	t.Parallel()
 	review := readDoc(t, "exit-review.md")
-	checkCriteria(t, review, "12.1 ", 7)
+	checkCriteria(t, review, "12.1", 7)
 
 	targets := prdTargets(t)
 	if _, got := reviewTable(t, review, "Performance"); !slices.Equal(got, targets) {
@@ -50,12 +50,13 @@ func TestExitReview(t *testing.T) {
 // TestV1ExitReview checks the review of v1's exit criteria
 // (docs/exit-review-v1.md, plan item 139): that it has a row for each exit
 // criterion of PRD §12.2, in order, and for no other; that each gives its
-// evidence; and that every test that the review cites exists. Package
-// release holds 1.0.0 and every later release to the rows' states.
+// evidence; and that every Go test and web test that the review cites
+// exists. Package release holds 1.0.0 and every later release to the rows'
+// states.
 func TestV1ExitReview(t *testing.T) {
 	t.Parallel()
 	review := readDoc(t, "exit-review-v1.md")
-	checkCriteria(t, review, "12.2 ", 4)
+	checkCriteria(t, review, "12.2", 4)
 	checkCitedTests(t, review)
 }
 
@@ -93,7 +94,7 @@ func reviewTable(t *testing.T, review *document, heading string) (rows []tableRo
 func checkCriteria(t *testing.T, review *document, section string, atLeast int) {
 	t.Helper()
 	prd := readDoc(t, "PRD.md")
-	s, ok := prd.findSection(3, section)
+	s, ok := prd.findSection(3, section+" ")
 	if !ok {
 		t.Fatalf("the PRD has no §%s", section)
 	}
@@ -125,8 +126,11 @@ func checkCriteria(t *testing.T, review *document, section string, atLeast int) 
 // its name, in quotes: “a visitor …”.
 var citedWebTest = regexp.MustCompile(`“([^”]+)”`)
 
-// checkCitedTests checks that every test that review cites exists: a Go test
-// of the server, and one of the web packages, by its whole name.
+// checkCitedTests checks that every Go test of the server that review cites
+// exists, and every test of the web packages, by its whole name, declared
+// with test or it at the start of a line, so that one that is commented out
+// or skipped by its declaration does not count. Another test, as a script of
+// the Godot addon's, is not checked.
 func checkCitedTests(t *testing.T, review *document) {
 	t.Helper()
 	tests := goTests(t)
@@ -141,7 +145,7 @@ func checkCitedTests(t *testing.T, review *document) {
 			if web == "" {
 				web = webTests(t)
 			}
-			if !strings.Contains(web, `test("`+m[1]+`"`) {
+			if !regexp.MustCompile(`(?m)^[ \t]*(?:it|test)\("` + regexp.QuoteMeta(m[1]) + `"`).MatchString(web) {
 				t.Errorf("the review cites “%s”, which is no test of the web packages", m[1])
 			}
 		}
@@ -149,7 +153,8 @@ func checkCitedTests(t *testing.T, review *document) {
 }
 
 // webTests returns the text of the test files of the web packages: their
-// unit tests, the end-to-end tests, and the documentation's walkthroughs.
+// unit tests, the end-to-end tests, and the documentation's walkthroughs. It
+// passes over what a run of theirs writes, and may delete meanwhile.
 func webTests(t *testing.T) string {
 	t.Helper()
 	var text strings.Builder
@@ -157,7 +162,7 @@ func webTests(t *testing.T) string {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && d.Name() == "node_modules" {
+		if d.IsDir() && (d.Name() == "node_modules" || d.Name() == "test-results") {
 			return filepath.SkipDir
 		}
 		if d.IsDir() || !webTestFile.MatchString(d.Name()) {

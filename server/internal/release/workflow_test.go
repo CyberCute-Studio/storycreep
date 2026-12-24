@@ -1,6 +1,7 @@
 package release
 
 import (
+	"encoding/json"
 	"maps"
 	"os"
 	"path/filepath"
@@ -51,6 +52,23 @@ func readWorkflow(t *testing.T, name string) workflow {
 		t.Fatal(err)
 	}
 	return w
+}
+
+// packageScript returns the script name of the repository's package.json,
+// which pnpm runs by it.
+func packageScript(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(root, "package.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pkg struct {
+		Scripts map[string]string `json:"scripts"`
+	}
+	if err := json.Unmarshal(b, &pkg); err != nil {
+		t.Fatal(err)
+	}
+	return pkg.Scripts[name]
 }
 
 // find returns the first of steps whose run holds each of parts, and its
@@ -143,6 +161,9 @@ func TestReleaseWorkflow(t *testing.T) {
 			t.Errorf("the step %q runs in %q, want %q", s.Name, s.WorkingDirectory, c.dir)
 		}
 	}
+	if _, s := find(job.Steps, "./cmd/traceability"); strings.Contains(s.Run, "-phase") {
+		t.Errorf("the step %q names the traceability report's phase, want the command's own, whose criteria TestGate checks", s.Name)
+	}
 	digest, named := find(job.Steps, `echo "digest=$digest" >> "$GITHUB_OUTPUT"`)
 	publish, _ := find(job.Steps, "skopeo copy")
 	attested := slices.IndexFunc(job.Steps, func(s step) bool { return strings.HasPrefix(s.Uses, "actions/attest@") })
@@ -166,7 +187,8 @@ func TestReleaseWorkflow(t *testing.T) {
 // database from, what the commands that find the previous release say, with
 // the history and the tags that they read, on a push to the main branch too,
 // where the API is compared with a release alone, and that a criterion
-// without a test fails it.
+// without a test fails it, of the phases that the report's command takes by
+// itself, up to v1 (TestGate).
 //
 // Verifies: FR-API-01/AC3, FR-ADMIN-04/AC2, NFR-Q-02
 func TestCIBaselines(t *testing.T) {
@@ -192,5 +214,8 @@ func TestCIBaselines(t *testing.T) {
 	// which the report's pipe into the job's summary would hide its failure.
 	if i, s := find(w.Jobs["test"].Steps, "pnpm traceability"); i < 0 || s.If != "" || s.ContinueOnError != "" || s.Shell != "bash" {
 		t.Error("the test job does not run the traceability report, whose gaps fail it")
+	} else if script := packageScript(t, "traceability"); strings.Contains(s.Run+script, "-phase") ||
+		!strings.Contains(script, "./cmd/traceability") {
+		t.Errorf("the test job runs the traceability report by %q, which is %q; want the command, with its own phase", s.Run, script)
 	}
 }

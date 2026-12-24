@@ -140,6 +140,8 @@ func TestCheck(t *testing.T) {
 			err: "ends before this row: | 8 |"},
 		{name: "a row in place of the line of dashes", change: replace("docs/exit-review.md", "| --- | --- | --- |\n| #24 |", "| #57 | A fix | open |\n| #24 |"),
 			err: "has no line of dashes under its header, but | #57 |"},
+		{name: "no table of the changes that the MVP's release waits for", change: replace("docs/exit-review.md", "## Before the release", "## Later"),
+			err: `docs/exit-review.md: its section "Before the release" has no table`},
 		{name: "no exit review", change: remove("docs/exit-review.md"), want: []string{"docs/exit-review.md is missing"}},
 		{name: "a release before v1 with an open review of v1", change: func(files map[string]string) {
 			files["docs/exit-review-v1.md"] = v1Review
@@ -150,6 +152,11 @@ func TestCheck(t *testing.T) {
 			ofV1(files)
 			replace("docs/exit-review-v1.md", "| The demo | met |", "| The demo | open |")(files)
 		}, want: []string{"docs/exit-review-v1.md: exit criterion 2 is open"}},
+		{name: "v1 with a change that it waits for", version: "1.0.0", change: func(files map[string]string) {
+			ofV1(files)
+			files["docs/exit-review-v1.md"] += "\n## Before the release\n\n| Pull request | What the main branch lacks | State |\n" +
+				"| --- | --- | --- |\n| #200 | A fix | open |\n"
+		}, want: []string{"docs/exit-review-v1.md: #200 is open"}},
 		{name: "v1 with an open criterion of the MVP's", version: "1.0.0", change: func(files map[string]string) {
 			ofV1(files)
 			replace("docs/exit-review.md", "| met |", "| open |")(files)
