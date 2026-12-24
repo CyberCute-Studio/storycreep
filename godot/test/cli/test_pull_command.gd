@@ -692,10 +692,22 @@ func test_the_command_in_a_process_of_its_own():
 	assert_string_contains(quits.said, Messages.new(OS.get_locale()).t("cli.interrupted"))
 	assert_eq(quits.said.find("SCRIPT ERROR"), -1, quits.said)
 	# A script of the addon that does not load ends the command too, which a CI
-	# job waits for.
+	# job waits for, and on macOS with a code that Godot would not give of its
+	# own: one that does not parse, one that is not there, and one whose types
+	# are wrong.
 	var broken := _checkout("four", instance, "pass")
-	Disk.write_file(broken.path_join("addons/storycreep/cli/pull_command.gd"), "extends".to_utf8_buffer())
-	assert_eq((await _run(broken, ARGS)).code, PullCommand.FAILED)
+	for change in [["cli/pull_command.gd", "extends"], ["editor/i18n/messages.gd", ""],
+			["editor/connection/http.gd", "extends Node\n\n\nfunc a() -> int:\n\treturn \"a\"\n"]]:
+		var script := broken.path_join("addons/storycreep").path_join(change[0])
+		var whole := FileAccess.get_file_as_bytes(script)
+		if change[1] == "":
+			DirAccess.remove_absolute(script)
+		else:
+			Disk.write_file(script, String(change[1]).to_utf8_buffer())
+		var stopped: Dictionary = await _run(broken, ARGS)
+		assert_eq(stopped.code, PullCommand.FAILED, "%s does not load: %s" % [change[0], stopped.said])
+		Disk.write_file(script, whole)
+	assert_eq(Pull.FAILED, PullCommand.FAILED)
 	# So does one that fails as the command runs, at once, as of an addon that
 	# was updated in part, whose fetch names the release that it downloaded
 	# otherwise, and the download is removed.
@@ -848,7 +860,12 @@ func _run(checkout: String, args: Array, before: Array = []) -> Dictionary:
 	var ended := not OS.is_process_running(pid)
 	if not ended:
 		OS.kill(pid)
-	return {"code": OS.get_process_exit_code(pid) if ended else -1, "ended": ended,
+	var code := OS.get_process_exit_code(pid) if ended else -1
+	# Before 4.5, Godot on Linux and macOS may return the status that the system
+	# gives of a process that ended, which holds its exit code times 256.
+	if code > 255:
+		code = code >> 8
+	return {"code": code, "ended": ended,
 		"said": FileAccess.get_file_as_string(log_file)}
 
 

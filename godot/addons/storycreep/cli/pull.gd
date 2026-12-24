@@ -16,12 +16,15 @@ extends SceneTree
 ## failure where it does not end itself, since a CI job waits for it, and Godot
 ## goes on running the tree after a script's error:
 ##
-## - at once, where its run ends with an error;
+## - at once, where a script that it needs does not load, as of an addon that
+##   was copied in part, or its run ends with an error;
 ## - after TIME_LIMIT, where anything else holds it, as an error in what
 ##   answers a request of the download (review_fetch.gd).
 ##
-## Where a script that it needs does not load, as of an addon that was copied
-## in part, Godot does not run this one, and exits with 1 itself.
+## So it loads those scripts as it runs, and preloads none: where one that it
+## preloads does not load, Godot does not run this one either, and on macOS
+## then exits with 0, as of a success, in 4.7 among other versions. It does so
+## too where this script itself is not there, which README.md says.
 ##
 ## Godot runs the game's autoloads in that tree too, as in every script that
 ## it runs with --script. One that pauses the tree does not stop the pull, and
@@ -33,10 +36,14 @@ extends SceneTree
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
 
-const PullCommand := preload("pull_command.gd")
-const Http := preload("../editor/connection/http.gd")
-const Messages := preload("../editor/i18n/messages.gd")
+## The scripts that the pull needs, by their paths from this one's directory.
+const COMMAND := "pull_command.gd"
+const HTTP := "../editor/connection/http.gd"
+const MESSAGES := "../editor/i18n/messages.gd"
 
+## The exit code of a pull that ends without one of its own:
+## pull_command.gd's FAILED, written here for where that does not load.
+const FAILED := 1
 ## How long the pull may take, in seconds, while the tree runs: 15 minutes,
 ## more than a release's largest export takes to download
 ## (FetchText.EXPORT_SECONDS).
@@ -59,20 +66,32 @@ func _begin() -> void:
 	# as one that ended does, and not this.
 	await _start()
 	if _command == null or not _command.done:
-		quit(PullCommand.FAILED)
+		quit(FAILED)
 
 
 func _start() -> void:
-	var http := Http.new()
+	var command = _script(COMMAND)
+	var http_layer = _script(HTTP)
+	var messages = _script(MESSAGES)
+	if command == null or http_layer == null or messages == null:
+		return
+	var http: Node = http_layer.new()
 	http.process_mode = Node.PROCESS_MODE_ALWAYS
 	root.add_child(http)
-	_command = PullCommand.new(http, Messages.new(OS.get_locale()))
+	_command = command.new(http, messages.new(OS.get_locale()))
 	_command.finished.connect(quit)
 	await _command.run(OS.get_cmdline_user_args(), OS.get_cmdline_args())
 
 
+# _script returns the script at path, from this one's directory, or null where
+# it does not load, which Godot then reports.
+func _script(path: String):
+	var script = load(get_script().resource_path.get_base_dir().path_join(path).simplify_path())
+	return script if script is GDScript and script.can_instantiate() else null
+
+
 func _expire() -> void:
-	quit(PullCommand.FAILED)
+	quit(FAILED)
 	if _command != null:
 		_command.expire(TIME_LIMIT)
 
@@ -80,7 +99,7 @@ func _expire() -> void:
 # The code that quit is given last is the one that Godot exits with, so the
 # pull's is given again here, over that of an autoload that quit too.
 func _finalize() -> void:
-	quit(PullCommand.FAILED)
+	quit(FAILED)
 	if _command != null:
 		_command.interrupt()
 		quit(_command.code)
