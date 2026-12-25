@@ -158,6 +158,8 @@ test.describe("the session over each transport", () => {
     const instance = await startInstance({
       database: databaseName("lan"),
       host: lan as string,
+      // The demo is there while the instance serves the public site.
+      env: { STORYCREEP_PUBLIC_SITE: "on" },
     });
     try {
       expect(instance.url).toMatch(/^http:\/\/\d+\.\d+\.\d+\.\d+:\d+$/);
@@ -179,7 +181,8 @@ test.describe("the session over each transport", () => {
           sameSite: "Lax",
           path: "/",
         });
-        // Every page says that it travels unencrypted, signed in or not.
+        // Every page says that it travels unencrypted, signed in or not, and
+        // the demo's, which has no account.
         await expect(
           page.getByText(en["shell.unencrypted.title"]),
         ).toBeVisible();
@@ -189,10 +192,19 @@ test.describe("the session over each transport", () => {
           page.getByText(en["shell.unencrypted.title"]),
         ).toBeVisible();
 
+        await page.goto("/demo");
+        await expect(
+          page.getByRole("region", { name: en["demo.banner.label"] }),
+        ).toBeVisible();
+        await expect(
+          page.getByText(en["shell.unencrypted.title"]),
+        ).toBeVisible();
+
         // The tool runs online alone: the page is no secure context, which
         // browsers give no service worker, and registers none, and the
         // warning says that installing the app and its offline features
         // need HTTPS, with a link to how to serve the instance over it.
+        await page.goto("/app/login");
         await atStart(page, setupOwner.name);
         expect(
           await page.evaluate(() => [

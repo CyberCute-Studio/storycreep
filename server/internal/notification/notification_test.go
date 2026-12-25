@@ -238,7 +238,8 @@ func TestReadThroughFailsPartWay(t *testing.T) {
 // authentication, which the recipient has not set up, unless they are an
 // instance admin whom it holds back nowhere (PRD FR-AUTH-06 AC3); and that,
 // where the centre shows it all the same, it is not emailed to a recipient
-// whose address is not verified, or whose mention emails are off.
+// whose address is not verified, whose mention emails are off, or whose
+// account is no longer active.
 //
 // Verifies: FR-COMMENT-02/AC3
 func TestMentionToEmail(t *testing.T) {
@@ -325,6 +326,16 @@ func TestMentionToEmail(t *testing.T) {
 	exec(`UPDATE "user" SET email_verified_at = now(), mention_emails = false WHERE id = $1`, user)
 	check("the mention emails off", none, true, false)
 	exec(`UPDATE "user" SET mention_emails = true WHERE id = $1`, user)
+	// An account that an instance admin suspended, or whose deletion is
+	// pending, after the mention: no session reads its centre, and no email
+	// leaves the instance to it.
+	exec(`UPDATE "user" SET status = 'suspended', suspended_at = now() WHERE id = $1`, user)
+	check("the account suspended", none, true, false)
+	exec(`UPDATE "user" SET status = 'pending_deletion', suspended_at = NULL, deleted_at = now(),
+		hard_delete_after = now() + interval '1 day' WHERE id = $1`, user)
+	check("the account's deletion pending", none, true, false)
+	exec(`UPDATE "user" SET status = 'active', deleted_at = NULL, hard_delete_after = NULL WHERE id = $1`, user)
+	check("the account active again", none, true, true)
 
 	exec(`UPDATE workspace SET settings = settings || '{"two_factor_required": true}' WHERE id = $1`, w.ID)
 	check("two-factor authentication required", access, false, false)

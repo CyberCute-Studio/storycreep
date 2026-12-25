@@ -179,7 +179,8 @@ func applyRestore(ctx context.Context, tx *commands.Tx, p restorePayload) error 
 	err = w.restore(ctx, d, files)
 	// The published format does not bound everything that the draft does, as
 	// the length of a text, or of a board's name, so a release that was
-	// imported may hold what no command could set.
+	// imported may hold what no command could set. What only the commands
+	// bound, and not the database, checkLimits has refused by here.
 	if errors.Is(err, errText) {
 		return commands.Refuse("snapshot_id", "is a snapshot of which a text is none that the draft may hold, as one "+
 			"that is too long", nil)

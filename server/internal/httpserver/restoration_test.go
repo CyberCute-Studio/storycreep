@@ -17,10 +17,14 @@ import (
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
 	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
+	"github.com/CyberCute-Studio/storycreep/server/internal/component"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/diff"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/project"
+	"github.com/CyberCute-Studio/storycreep/server/internal/published"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ratelimit"
+	"github.com/CyberCute-Studio/storycreep/server/internal/schemaversion"
 	"github.com/CyberCute-Studio/storycreep/server/internal/scope"
 	"github.com/CyberCute-Studio/storycreep/server/internal/trash"
 )
@@ -650,6 +654,94 @@ func TestRestoreFunctions(t *testing.T) {
 	r.must(undoOf(t, undone)...)
 	r.wantState("the restoration is redone", forward, true)
 	r.wantRelease("the restoration is redone", id)
+}
+
+// TestRestoreLimits checks that a restoration holds the draft to the limits
+// that the commands alone hold it to, which the published format does not: a
+// release at them, of the most host functions, one with the longest
+// description, and of a component type of the most attribute definitions, is
+// restored, also where the draft has another definition in place of one of the
+// release's, and one that is past any of them, as one that was imported may
+// be, is refused, changing nothing.
+//
+// Verifies: FR-SNAP-05/AC2, NFR-SEC-07
+func TestRestoreLimits(t *testing.T) {
+	t.Parallel()
+	r, _, _ := newRestoringProject(t)
+	h, create := newHarbour()
+	r.must(create...)
+	declared := func(i int) project.HostFunction {
+		return project.HostFunction{Name: fmt.Sprintf("f_%03d", i), Parameters: []project.HostFunctionParameter{},
+			Returns: "int", Pure: true}
+	}
+	var functions, definitions []wireCommand
+	for i := range project.MaxFunctions {
+		f := declared(i)
+		if i == 0 {
+			// The longest in characters, which has twice as many bytes.
+			f.Description = strings.Repeat("é", project.MaxFunctionDescription)
+		}
+		functions = append(functions, wireCommand{Type: "project.add_function", Payload: obj("function", f)})
+	}
+	define := func(key string) wireCommand {
+		return wireCommand{Type: "attribute.create", Payload: obj("id", ids.Encode(ids.AttributeDef, ids.New()),
+			"component_type_id", h.typ, "key", key, "name", key, "type", "bool", "runtime", true)}
+	}
+	// The harbour's type has two definitions.
+	for i := range component.MaxAttributes - 2 {
+		definitions = append(definitions, define(fmt.Sprintf("a_%03d", i)))
+	}
+	r.must(functions...)
+	r.must(definitions...)
+	id := r.release()
+	r.must(wireCommand{Type: "project.delete_function", Payload: obj("name", "f_000")},
+		wireCommand{Type: "attribute.delete", Payload: obj("id", h.mood)}, define("other"))
+	r.restore(id)
+	r.wantRelease("a release at the limits is restored", id)
+
+	ws := decode(t, ids.Workspace, r.ws)
+	before := readUndoState(t, r.conn, r.project)
+	for i, c := range []struct {
+		what, path, want string
+		edit             func(doc map[string]any)
+	}{
+		{"a snapshot of one host function too many", published.SettingsPath, "declares 201 host functions",
+			func(doc map[string]any) {
+				doc["functions"] = append(doc["functions"].([]any), map[string]any{"name": "g",
+					"parameters": []any{}, "pure": true, "returns": "int"})
+			}},
+		{"a snapshot of a host function whose description is too long", published.SettingsPath,
+			"host function f_000 has a description of more than 500 characters", func(doc map[string]any) {
+				f := doc["functions"].([]any)[0].(map[string]any)
+				f["description"] = f["description"].(string) + "é"
+			}},
+		{"a snapshot of a component type of one definition too many", published.ComponentTypesPath,
+			"component type person has more than the 100 attribute definitions", func(doc map[string]any) {
+				typ := doc["componentTypes"].([]any)[0].(map[string]any)
+				list := typ["attributes"].([]any)
+				extra := maps.Clone(list[len(list)-1].(map[string]any))
+				extra["id"], extra["key"] = ids.Encode(ids.AttributeDef, ids.New()), "z"
+				typ["attributes"] = append(list, extra)
+			}},
+	} {
+		files, _ := unzip(t, call(r.h, http.MethodGet, projectPath(r.p)+"/draft/export", nil, r.owner.header(false)).body)
+		var doc map[string]any
+		if err := json.Unmarshal(files[c.path], &doc); err != nil {
+			t.Fatal(err)
+		}
+		c.edit(doc)
+		data, err := schemaversion.Encode(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[c.path] = data
+		past := addSnapshot(t, r.conn, ws, r.project, fmt.Sprintf("8.0.%d", i), "ready", ids.UUID{}, files)
+		res := r.send(restoreCommand(past, r.preview(past)))
+		r.refused(c.what, res, http.StatusUnprocessableEntity, api.CodeValidationFailed, "snapshot_id", before)
+		if !strings.Contains(string(res.body), c.want) {
+			t.Errorf("%s is refused with %s, want it to say %q", c.what, res.body, c.want)
+		}
+	}
 }
 
 // TestRestoreSwappedNames checks a restoration of a draft in which entities

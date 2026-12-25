@@ -35,6 +35,9 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 	if err != nil {
 		return nil, err
 	}
+	if err := r.checkLimits(); err != nil {
+		return nil, err
+	}
 	fresh := renewals{}
 	params := struct{ ws, project, by pgtype.UUID }{w.ws, w.project, w.by}
 	// A change adds one to its entity's revision, which so never reaches the

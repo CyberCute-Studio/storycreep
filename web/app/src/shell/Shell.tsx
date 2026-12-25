@@ -11,10 +11,12 @@
 // main landmark, which gets the focus once the control that had it goes
 // (keepFocusOnPage). On the demo's page (PRD FR-PUB-03), which has no
 // account, and sends nothing, the header shows the demo's banner in place of
-// all that is an account's or the instance's. The page's commands are registered within it
-// (CommandsProvider), whose keys act wherever the focus is on the page, and
-// it listens to the account's notifications over the real-time channel
-// while the page is signed in (useNotificationListener).
+// all that is an account's or the instance's, but the warning, which every
+// page shows, as the demo leads to the instance's sign-up page. The page's
+// commands are registered within it (CommandsProvider), whose keys act
+// wherever the focus is on the page, and it listens to the account's
+// notifications over the real-time channel while the page is signed in
+// (useNotificationListener).
 
 import { useQuery } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
@@ -78,8 +80,8 @@ export function Shell({ children }: { children: ReactNode }) {
             {t("shell.skip_to_content")}
           </a>
           <header className="border-b border-border bg-surface">
+            {unencrypted(window.location) && <UnencryptedWarning />}
             {demo && <DemoBanner demo={demo} />}
-            {!demo && unencrypted(window.location) && <UnencryptedWarning />}
             <div className="flex min-h-14 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-1">
               {/* The product's name leads a signed-in user to the project
                 list, rather than to the start page, which opens the board
