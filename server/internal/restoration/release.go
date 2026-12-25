@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"unicode/utf8"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
+	components "github.com/CyberCute-Studio/storycreep/server/internal/component"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
 	"github.com/CyberCute-Studio/storycreep/server/internal/published"
 	"github.com/CyberCute-Studio/storycreep/server/internal/richtext"
@@ -258,6 +261,37 @@ func (r *release) addNode(boardID string, n published.Node, id func(string) stri
 // unit, as the draft keeps it (FR-EDIT-02 AC4).
 func hundredths(v float64) int64 {
 	return int64(math.Round(v * 100))
+}
+
+// checkLimits refuses a release that is past a limit of the draft's that its
+// commands alone hold, and neither the published format nor the database: how
+// many host functions a project declares, how long the description of one is,
+// and how many attribute definitions a component type has. The definitions
+// are those that the type is left with, as the restoration puts the draft's
+// others in the trash (trashOthers). A description is held to its length
+// alone, as an import holds it, since a text rule may be newer than it.
+func (r *release) checkLimits() error {
+	if n := len(r.functions); n > project.MaxFunctions {
+		return commands.Refuse("snapshot_id", fmt.Sprintf("is a snapshot that declares %d host functions, more than "+
+			"the %d that a project may declare", n, project.MaxFunctions), nil)
+	}
+	for _, f := range r.functions {
+		if utf8.RuneCountInString(f.Description) > project.MaxFunctionDescription {
+			return commands.Refuse("snapshot_id", fmt.Sprintf("is a snapshot whose host function %s has a description "+
+				"of more than %d characters", f.Name, project.MaxFunctionDescription), nil)
+		}
+	}
+	definitions := map[string]int{}
+	for _, siblings := range r.attributeOrder {
+		for _, id := range siblings {
+			t := r.attributes[id].ComponentType
+			if definitions[t]++; definitions[t] > components.MaxAttributes {
+				return commands.Refuse("snapshot_id", fmt.Sprintf("is a snapshot whose component type %s has more than "+
+					"the %d attribute definitions that a type may have", r.types[t].Key, components.MaxAttributes), nil)
+			}
+		}
+	}
+	return nil
 }
 
 // errText is the error of a text of the release that the draft may not hold.
