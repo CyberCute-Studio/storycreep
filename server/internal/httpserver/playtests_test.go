@@ -428,13 +428,14 @@ func TestPlaytestPasswordWaitsPastRevocation(t *testing.T) {
 }
 
 // TestPlaytestLinkFollowsItsCreator checks that a link works only while it
-// has not expired and the user who made it could make it: not once their
-// role is below editor, their account is suspended, or the project is in the
-// trash, and again once each of those is undone; and that removing them from
-// the workspace revokes it for good, which the audit log records, whether or
-// not they join again. The project's list says of the link whether it works
-// each time. A link of an archived project plays, and takes no feedback. A
-// link that fails answers as a token that was never one.
+// has not expired and the user who made it could make it: not once their role
+// is below editor, their account is suspended, the project is in the trash,
+// the workspace requires the two-factor authentication that they have not set
+// up, or its deletion is pending, and again once each of those is undone; and
+// that removing them from the workspace revokes it for good, which the audit
+// log records, whether or not they join again. The project's list says of the
+// link whether it works each time. A link of an archived project plays, and
+// takes no feedback. A link that fails answers as a token that was never one.
 //
 // Verifies: FR-PLAY-07/AC2, FR-TEN-07/AC2
 func TestPlaytestLinkFollowsItsCreator(t *testing.T) {
@@ -480,13 +481,18 @@ func TestPlaytestLinkFollowsItsCreator(t *testing.T) {
 		{"the link of a member without the two-factor authentication that the workspace requires",
 			`UPDATE workspace SET settings = settings || '{"two_factor_required": true}' WHERE id = $1`,
 			"UPDATE workspace SET settings = settings - 'two_factor_required' WHERE id = $1", workspace, false},
+		{"the link of a workspace whose deletion is pending", `UPDATE workspace SET status = 'pending_deletion',
+			deleted_at = now(), hard_delete_after = now() + interval '30 days' WHERE id = $1`,
+			`UPDATE workspace SET status = 'active', deleted_at = NULL, hard_delete_after = NULL WHERE id = $1`,
+			workspace, false},
 	} {
 		wantPlays(t, "before "+c.what, h, token)
 		listed("the link before "+c.what, false, true)
 		exec(c.end, c.of)
 		wantDead(t, c.what, h, token)
-		// A project in the trash has no list, and the owner, without two-factor
-		// authentication too, reads none of a workspace that requires it.
+		// A project in the trash has no list, nor has one of a workspace whose
+		// deletion is pending, and the owner, without two-factor authentication
+		// too, reads none of a workspace that requires it.
 		if c.of != project && c.of != workspace {
 			listed(c.what, c.expired, false)
 		}
@@ -895,9 +901,9 @@ func TestPlaytestFeedbackPastTheTrash(t *testing.T) {
 }
 
 // TestPlaytestFeedbackLimit checks that a link takes only so much feedback in
-// an hour, from however many addresses, that another link of the project takes
-// its own, and that feedback that the project takes none of, as it has no
-// board or is archived, uses up nothing of it (PRD NFR-SEC-06).
+// an hour, that another link of the project takes its own, and that feedback
+// that the project takes none of, as it has no board or is archived, uses up
+// nothing of it (PRD NFR-SEC-06).
 //
 // Verifies: NFR-SEC-06
 func TestPlaytestFeedbackLimit(t *testing.T) {

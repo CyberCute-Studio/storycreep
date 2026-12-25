@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"bytes"
+	"encoding/base32"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/logging"
+	"github.com/CyberCute-Studio/storycreep/server/internal/totp"
 )
 
 // The log of the package's tests (PRD NFR-SEC-14): every server that
@@ -35,11 +37,15 @@ import (
 const minSecretLength = 10
 
 // secretFields are the fields of a request's or an answer's JSON that hold a
-// secret: a password, a link's token, a token's secret, a session's CSRF
-// token, and the secret key of a bucket that first-run setup chooses.
+// secret, or a list of them: a password, a link's token, a token's secret, or
+// an authenticator's, which its otpauth URI holds too, the secret of a
+// sign-in's second step, an account's recovery codes, a session's CSRF token,
+// and the secret key of a bucket that first-run setup chooses. An
+// authenticator's code of 6 digits, which signs in once, is shorter than
+// minSecretLength.
 var secretFields = map[string]bool{
 	"password": true, "current_password": true, "new_password": true, "token": true, "secret": true,
-	"csrf_token": true, "secret_access_key": true,
+	"challenge": true, "recovery_codes": true, "csrf_token": true, "secret_access_key": true,
 }
 
 // linkSecret matches the token of a link that an answer holds, as the links
@@ -150,8 +156,8 @@ func (l *secretLog) rememberResponse(header http.Header, body []byte) {
 	}
 }
 
-// rememberJSON remembers the strings of the secret fields of b, if it is
-// JSON, at any depth.
+// rememberJSON remembers the strings of the secret fields of b, and those of
+// the lists that they hold, if it is JSON, at any depth.
 func (l *secretLog) rememberJSON(b []byte) {
 	var v any
 	if json.Unmarshal(b, &v) != nil {
@@ -162,8 +168,16 @@ func (l *secretLog) rememberJSON(b []byte) {
 		switch v := v.(type) {
 		case map[string]any:
 			for k, x := range v {
-				if s, ok := x.(string); ok && secretFields[k] {
-					l.remember(s)
+				if secretFields[k] {
+					values, ok := x.([]any)
+					if !ok {
+						values = []any{x}
+					}
+					for _, value := range values {
+						if s, ok := value.(string); ok {
+							l.remember(s)
+						}
+					}
 				}
 				walk(x)
 			}
@@ -288,7 +302,8 @@ func suiteLogger() *slog.Logger {
 // a password's hash that no test did, and masks them in what it reports, the
 // whole of a secret that holds another too; and that a server's log at the
 // debug level, of signing up, signing in, making an API token and using it,
-// being refused with a token that is no token's, changing the password, and
+// being refused with a token that is no token's, changing the password,
+// setting up two-factor authentication, signing in with a recovery code, and
 // signing out, holds none of their secrets, nor those of its configuration,
 // its metrics token and its SMTP server's password (NFR-SEC-14). The test
 // reads what the server logs as it handles a request, the logger that it
@@ -336,11 +351,36 @@ func TestLogsHoldNoSecrets(t *testing.T) {
 	do(http.MethodGet, workspacesPath+"/"+ws, nil, bearer(tok.Secret))
 	do(http.MethodGet, workspacesPath+"/"+ws, nil, bearer("scp_"+strings.Repeat("A", 43)))
 	do(http.MethodPost, loginPath, credentials(t, "secrets@example.com", "not the password at all"), nil)
-	do(http.MethodPost, "/api/v1/auth/password", jsonBody(t, map[string]string{"current_password": testPassword,
-		"new_password": "a new password, longer still"}), si.header(true))
+	const newPassword = "a new password, longer still"
+	si = signedInFrom(t, do(http.MethodPost, "/api/v1/auth/password", jsonBody(t, map[string]string{
+		"current_password": testPassword, "new_password": newPassword}), si.header(true)))
+	var setup twoFactorSetupBody
+	if res := do(http.MethodPost, twoFactorSetupPath, nil, si.header(true)); res.status != http.StatusOK ||
+		json.Unmarshal(res.body, &setup) != nil {
+		t.Fatalf("set up two-factor authentication: %d %s", res.status, res.body)
+	}
+	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(setup.Secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var enabled twoFactorEnabledBody
+	if res := do(http.MethodPost, twoFactorPath, jsonBody(t, map[string]string{"current_password": newPassword,
+		"code": totp.Code(key, totp.Step(time.Now()))}), si.header(true)); res.status != http.StatusOK ||
+		json.Unmarshal(res.body, &enabled) != nil || len(enabled.RecoveryCodes) == 0 {
+		t.Fatalf("turn on two-factor authentication: %d %s", res.status, res.body)
+	}
+	challenge := challengeFrom(t, do(http.MethodPost, loginPath, credentials(t, "secrets@example.com", newPassword),
+		nil))
+	si = signedInFrom(t, do(http.MethodPost, loginCodePath, jsonBody(t, map[string]string{"challenge": challenge,
+		"code": enabled.RecoveryCodes[0]}), nil))
 	do(http.MethodPost, "/api/v1/auth/logout", nil, si.header(true))
-	if len(l.secrets) < 6 || !l.secrets[tok.Secret] || !l.secrets[testPassword] {
-		t.Errorf("the test remembered %d secrets, without the token's or the password", len(l.secrets))
+	for what, value := range map[string]string{"the token's": tok.Secret, "the password": testPassword,
+		"the authenticator's": setup.Secret, "the second step's": challenge,
+		"the first recovery code": enabled.RecoveryCodes[0],
+		"the last recovery code":  enabled.RecoveryCodes[len(enabled.RecoveryCodes)-1]} {
+		if !l.secrets[value] {
+			t.Errorf("the test did not remember %s, of %d secrets", what, len(l.secrets))
+		}
 	}
 	if !strings.Contains(buf.String(), `"route":"/api/v1/workspaces/{workspace_id}/tokens"`) {
 		t.Fatalf("the server's log holds no request: %s", buf.String())

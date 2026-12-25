@@ -123,7 +123,7 @@ type Options struct {
 	// Pipeline applies the batch that posts a tester's feedback.
 	Pipeline *commands.Pipeline
 	// Hasher hashes the links' passwords, as it does the accounts'
-	// (NFR-SEC-02), in the slots that bound how much memory all of them take.
+	// (NFR-SEC-03), in the slots that bound how much memory all of them take.
 	Hasher *account.Hasher
 	// PublicURL is the instance's, which a link's URL is on.
 	PublicURL config.PublicURL
