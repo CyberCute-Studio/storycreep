@@ -2,7 +2,7 @@
 
 How a maintainer releases Storycreep: the server, with the web app, the public site, and the documentation in its container image. The Godot addon has releases of its own ([Releasing the addon](../CONTRIBUTING.md#releasing-the-addon)).
 
-A release is a commit of the main branch with the tag `v<version>`, as `v0.1.0`, MAJOR.MINOR.PATCH without a pre-release's suffix. Pushing the tag runs [`release.yml`](../.github/workflows/release.yml), which checks the commit, publishes its image as `ghcr.io/cybercute-studio/storycreep:<version>`, and drafts the release on GitHub (plan note N127). `go run ./cmd/release check -tag v<version>`, in `server/`, makes the workflow's checks of the repository, so you can run it before you tag.
+A release is a commit of the main branch with the tag `v<version>`, as `v0.1.0`, MAJOR.MINOR.PATCH without a pre-release's suffix. The first is `v0.1.0`, the MVP's, and `v1.0.0`, v1's, goes after it (plan note N156). Pushing the tag runs [`release.yml`](../.github/workflows/release.yml), which checks the commit, publishes its image as `ghcr.io/cybercute-studio/storycreep:<version>`, and drafts the release on GitHub (plan note N127). `go run ./cmd/release check -tag v<version>`, in `server/`, makes the workflow's checks of the repository, so you can run it before you tag.
 
 ## 1. Check the reference devices
 
@@ -40,7 +40,7 @@ In one pull request, with the version in place of `0.1.0`:
 
 1. Add the release's note, `docs/release-notes/0.1.0.md`, as [its README](release-notes/README.md) says, dated the day that you mean to tag it. The changelog and the release on GitHub show it. List what the release deprecates of the API under `### Deprecated`, the entries of `server/internal/httpserver/deprecations.go` whose `Since` is this release, and what it removes under `### Removed`, the parts that the previous release had as deprecated and that the API lacks now, not those whose deprecation was taken back, which are still there. If the release has another version than an entry expected, change its `Since`, and if it comes so late that a sunset is less than 6 months away, move the sunset, and regenerate the OpenAPI document ([Deprecating a part of the API](../CONTRIBUTING.md#deprecating-a-part-of-the-api)). For the first release, a changed `Since` needs an `API-Break` trailer too, as `pnpm api:check` compares with the main branch until then.
 2. Name the release's image as the default of `STORYCREEP_IMAGE` in `deploy/docker-compose.yml`, `deploy/.env.example`, and the settings' table of `deploy/README.md`. `go test -count=1 ./internal/deploy`, in `server/`, holds the three to the newest release note. Between this pull request's merge and the image's publication, the main branch's compose file names an image that does not exist yet.
-3. Close what is open in [the exit review](exit-review.md), with its evidence, and read [the security review](security-review.md) against what changed since it was last read.
+3. Close what is open in [the exit review](exit-review.md), with its evidence, and, from 1.0.0 on, in [v1's](exit-review-v1.md) too, and read [the security review](security-review.md) against what changed since it was last read. `go test -count=1 ./internal/doccheck`, in `server/`, checks that each exit review has a row for each exit criterion of the PRD, and that the Go tests and the web tests that it cites exist.
 4. Last, once your branch holds the newest main branch, archive the documentation. Every release changes it, a patch release too, as it shows `deploy/README.md`, which names the release's image. Archive it again if another pull request that changes it is merged before this one, or if a fix changes it before the release is tagged, as the release's checks see which release the archive is of, and not whether it is out of date:
 
    ```sh
@@ -66,11 +66,11 @@ git push origin v0.1.0
 The tag runs the workflow, which fails at the first of these that does not hold:
 
 - The commit is one of the main branch's own history, as its merge of a pull request, and newer than the release before it.
-- The repository holds the release's note, its archived documentation, a compose file that runs it, the passed device checks, and a closed exit review.
+- The repository holds the release's note, its archived documentation, a compose file that runs it, the passed device checks, and a closed exit review, from 1.0.0 on of v1 too.
 - The note lists every part of the API that the release deprecates, each with a sunset at least 6 months after the note's day, and a patch release removes no part.
 - CI's run of the commit's push to the main branch passed. A scheduled or manual run does not count, as it runs no benchmark. GitHub drops a queued run for a newer one, so run a dropped one again.
 - The image that it builds of the release's version passes the tests of the image and the compose files.
-- No MVP acceptance criterion lacks a test (PRD NFR-Q-02).
+- No acceptance criterion of the MVP or of v1 lacks a test (PRD NFR-Q-02).
 - The tag still names the commit.
 
 Then it signs where it built the image, publishes the image that it tested, checks that anyone can pull it, and drafts the release.
@@ -86,6 +86,6 @@ If it fails before it publishes the image, nothing is released: delete the tag a
    pnpm --filter @storycreep/app walkthrough
    ```
 
-3. Release the Godot addon, if it changed since its last release.
+3. [Release the Godot addon](../CONTRIBUTING.md#releasing-the-addon), if it has no release yet, or changed since its last one. The documentation has its readers download the zip of its newest release, and `v1.0.0` waits for the first one ([v1's exit review](exit-review-v1.md#before-the-release), whose row you then set to `landed`).
 
 From then on, CI compares the API with this release's, and upgrades a database from this release's migrations (PRD FR-API-01 AC3, FR-ADMIN-04 AC2): each finds the newest release's tag itself. Before the first release, both go by the main branch, and an `API-Break` trailer may allow a change that breaks the API, which a release ends.

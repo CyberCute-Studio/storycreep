@@ -98,6 +98,84 @@ async function newBoard(page: Page, name: string) {
   return openBoard(page, name);
 }
 
+/**
+ * Makes a board of three elements in the demo, and two choices between them,
+ * of which a condition gates one, and plays it: the gated choice shows only
+ * once its variable is set (PRD §12.2, exit criterion 2).
+ */
+async function gateAndPlay(page: Page): Promise<void> {
+  // A board of three elements, and the two choices from one to the others.
+  const canvas = await newBoard(page, "The cellar");
+  await addHere(canvas, { x: 0, y: 0 }, "Quay", "The wind is up.");
+  await addHere(canvas, { x: 0, y: 320 }, "Below", "It smells of lamp oil.");
+  await addHere(canvas, { x: 400, y: 0 }, "Cellar door", "It is locked.");
+  const door = await inspect(page, "Cellar door");
+  for (const [i, node] of ["Quay", "Below"].entries()) {
+    await door
+      .getByLabel(en["inspector.connect_to"], { exact: true })
+      .selectOption({
+        label: message("inspector.node_option", {
+          node,
+          type: en["canvas.node.dialogue"],
+        }),
+      });
+    await press(
+      door.getByRole("button", {
+        name: en["inspector.connect"],
+        exact: true,
+      }),
+    );
+    await expect(canvas).toHaveAttribute("data-connections", String(i + 1));
+  }
+  await press(
+    door.getByRole("button", {
+      name: message("inspector.choice_edit", { place: "2" }),
+    }),
+  );
+  const choice = await inspect(page, en["inspector.connection"]);
+  await typeInto(
+    choice.getByRole("textbox", { name: en["inspector.label"], exact: true }),
+    "Go down.",
+  );
+  await typeInto(
+    choice.getByRole("textbox", { name: en["inspector.condition"] }),
+    "has_oil == true",
+  );
+  await press(
+    choice.getByRole("button", { name: en["inspector.save_connection"] }),
+  );
+
+  // Its explanation is worked out from the project that the page holds.
+  const why = choice.getByRole("region", { name: en["gating.title"] });
+  await press(why.getByRole("button", { name: en["gating.show"] }));
+  await expect(why.getByRole("status")).toContainText(
+    "once the condition below holds",
+  );
+  await expect(
+    why.getByRole("list", { name: en["gating.conditions"] }),
+  ).toContainText("has_oil");
+  await uncover(choice);
+
+  // Played, the choice is hidden until its variable is set.
+  await press(
+    page.getByRole("button", { name: en["canvas.fit"], exact: true }),
+  );
+  const play = await playFrom(canvas, {
+    id: "",
+    title: "Cellar door",
+    x: 400,
+    y: 0,
+  });
+  await expect(lineOf(play).getByText("It is locked.")).toBeVisible();
+  await expect(choicesOf(play)).toHaveCount(1);
+  await press(play.getByRole("checkbox", { name: "has_oil" }));
+  await expect(choicesOf(play)).toHaveCount(2);
+  await press(choicesOf(play).filter({ hasText: "Go down." }));
+  await expect(lineOf(play).getByText("It smells of lamp oil.")).toBeVisible();
+  await press(play.getByRole("button", { name: en["play.stop"] }));
+  await expect(play).toBeHidden();
+}
+
 test.describe("on a host of static files", () => {
   let host: StaticHost;
   test.beforeAll(async () => {
@@ -114,78 +192,7 @@ test.describe("on a host of static files", () => {
     await page.goto(`${host.origin}/demo`);
     await atEntry(page);
 
-    // A board of three elements, and the two choices from one to the others.
-    const canvas = await newBoard(page, "The cellar");
-    await addHere(canvas, { x: 0, y: 0 }, "Quay", "The wind is up.");
-    await addHere(canvas, { x: 0, y: 320 }, "Below", "It smells of lamp oil.");
-    await addHere(canvas, { x: 400, y: 0 }, "Cellar door", "It is locked.");
-    const door = await inspect(page, "Cellar door");
-    for (const [i, node] of ["Quay", "Below"].entries()) {
-      await door
-        .getByLabel(en["inspector.connect_to"], { exact: true })
-        .selectOption({
-          label: message("inspector.node_option", {
-            node,
-            type: en["canvas.node.dialogue"],
-          }),
-        });
-      await press(
-        door.getByRole("button", {
-          name: en["inspector.connect"],
-          exact: true,
-        }),
-      );
-      await expect(canvas).toHaveAttribute("data-connections", String(i + 1));
-    }
-    await press(
-      door.getByRole("button", {
-        name: message("inspector.choice_edit", { place: "2" }),
-      }),
-    );
-    const choice = await inspect(page, en["inspector.connection"]);
-    await typeInto(
-      choice.getByRole("textbox", { name: en["inspector.label"], exact: true }),
-      "Go down.",
-    );
-    await typeInto(
-      choice.getByRole("textbox", { name: en["inspector.condition"] }),
-      "has_oil == true",
-    );
-    await press(
-      choice.getByRole("button", { name: en["inspector.save_connection"] }),
-    );
-
-    // Its explanation is worked out from the project that the page holds.
-    const why = choice.getByRole("region", { name: en["gating.title"] });
-    await press(why.getByRole("button", { name: en["gating.show"] }));
-    await expect(why.getByRole("status")).toContainText(
-      "once the condition below holds",
-    );
-    await expect(
-      why.getByRole("list", { name: en["gating.conditions"] }),
-    ).toContainText("has_oil");
-    await uncover(choice);
-
-    // Played, the choice is hidden until its variable is set.
-    await press(
-      page.getByRole("button", { name: en["canvas.fit"], exact: true }),
-    );
-    const play = await playFrom(canvas, {
-      id: "",
-      title: "Cellar door",
-      x: 400,
-      y: 0,
-    });
-    await expect(lineOf(play).getByText("It is locked.")).toBeVisible();
-    await expect(choicesOf(play)).toHaveCount(1);
-    await press(play.getByRole("checkbox", { name: "has_oil" }));
-    await expect(choicesOf(play)).toHaveCount(2);
-    await press(choicesOf(play).filter({ hasText: "Go down." }));
-    await expect(
-      lineOf(play).getByText("It smells of lamp oil."),
-    ).toBeVisible();
-    await press(play.getByRole("button", { name: en["play.stop"] }));
-    await expect(play).toBeHidden();
+    await gateAndPlay(page);
 
     // The dependency view draws what the choice reads, and the validation
     // finds what the sample has on purpose.
@@ -458,14 +465,16 @@ test.describe("on an instance", () => {
   });
 
   // Verifies: FR-PUB-03/AC1
-  test("it runs before the first account is made, under the server's policy, and asks the API for nothing", async ({
+  test("before the first account is made, a visitor makes a choice that a condition gates, and plays it, under the server's policy, and asks the API for nothing", async ({
     page,
   }) => {
+    test.slow();
     const asked = requestsOf(page);
     const res = await page.goto(`${instance.url}/demo`);
     expect(res?.status()).toBe(200);
     expect(res?.headers()["x-robots-tag"]).toBe("noindex");
     await atEntry(page);
+    await gateAndPlay(page);
     await openVariables(page);
     expect(asked.filter((url) => /\/api\/|^wss?:/.test(url))).toEqual([]);
     expect(await page.context().cookies()).toEqual([]);

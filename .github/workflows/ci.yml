@@ -153,10 +153,10 @@ jobs:
         shell: bash
         run: pnpm i18n:coverage | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # PRD NFR-Q-02 and §12.1, exit criterion 2: the tests that verify each
-      # requirement. An MVP acceptance criterion that no test verifies fails
-      # the build, and so does a tag that cannot be read or names an unknown
-      # requirement.
+      # PRD NFR-Q-02, §12.1, exit criterion 2, and §12.2, exit criterion 4:
+      # the tests that verify each requirement. An acceptance criterion of the
+      # MVP or of v1 that no test verifies fails the build, and so does a tag
+      # that cannot be read or names an unknown requirement.
       - name: Traceability report
         id: traceability
         shell: bash

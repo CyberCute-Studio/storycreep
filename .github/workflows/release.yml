@@ -58,7 +58,8 @@ jobs:
 
       # The tagged commit is one of the main branch, and holds the release's
       # note, its archived documentation, a compose file that runs it, the
-      # passed checks of the reference devices, and a closed exit review.
+      # passed checks of the reference devices, and a closed exit review, from
+      # 1.0.0 on of v1 too.
       - name: The release's checklist
         working-directory: server
         run: go run ./cmd/release check -tag "$TAG"

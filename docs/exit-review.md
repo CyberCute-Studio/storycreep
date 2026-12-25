@@ -7,7 +7,7 @@
 | Release | `v0.1.0` |
 | State | Open while a row of *Criteria* or of *Before the release* is |
 
-The MVP is released once every exit criterion of PRD §12.1 is met with evidence. The release workflow reads this page, and refuses a release while a row of *Criteria* or of *Before the release* is open (`server/internal/release`). [Releasing Storycreep](release-checklist.md) says how to close them.
+The MVP is released once every exit criterion of PRD §12.1 is met with evidence. The release workflow reads this page, and refuses a release while a row of *Criteria* or of *Before the release* is open (`server/internal/release`). [Releasing Storycreep](release-checklist.md) says how to close them. v1's exit criteria have [a review of their own](exit-review-v1.md), which holds `v1.0.0` and every later release beside this one.
 
 The evidence from CI is of its [run of `dd707bc7`](https://github.com/CyberCute-Studio/storycreep/actions/runs/49116227782) on the main branch, of 2026-12-13, whose jobs all passed. CI makes the same checks of every pull request, and the release needs a run of its own commit that passed.
 
