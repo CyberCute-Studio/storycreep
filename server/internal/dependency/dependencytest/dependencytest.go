@@ -32,8 +32,8 @@ type Querier interface {
 // nothing if they are the same: a row of each use (dependency.Uses) of the
 // AST of each expression that compiled, in the trash or not, and of each use
 // (dependency.TextUses) of each node's text, each connection's label, and
-// each component's description, in the trash or not, each with its site's
-// board.
+// each component's and each quest's description, in the trash or not, each
+// with its site's board.
 func Drift(ctx context.Context, conn Querier, project ids.UUID) ([]string, error) {
 	var want []string
 	add := func(site string, board pgtype.UUID, uses []dependency.Use) {
@@ -66,12 +66,27 @@ func Drift(ctx context.Context, conn Querier, project ids.UUID) ([]string, error
 		}
 		add("expression "+ids.UUID(e.ID.Bytes).String(), e.Board, uses)
 	}
+	// The tests of older migrations read the index of a schema that has no
+	// quests yet.
+	rows, err = conn.Query(ctx, "SELECT to_regclass('public.quest') IS NOT NULL")
+	if err != nil {
+		return nil, err
+	}
+	quests, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[bool])
+	if err != nil {
+		return nil, err
+	}
+	questTexts, questSite := "", ""
+	if quests {
+		questTexts = ` UNION ALL SELECT 'quest ' || id::text, NULL, description FROM quest WHERE project_id = $1`
+		questSite = ` WHEN quest_id IS NOT NULL THEN 'quest ' || quest_id::text`
+	}
 	rows, err = conn.Query(ctx, `SELECT 'node ' || id::text, board_id, text FROM node
 			WHERE project_id = $1 AND text IS NOT NULL
 		UNION ALL
 		SELECT 'connection ' || id::text, board_id, label FROM connection WHERE project_id = $1
 		UNION ALL
-		SELECT 'component ' || id::text, NULL, description FROM component WHERE project_id = $1`, project)
+		SELECT 'component ' || id::text, NULL, description FROM component WHERE project_id = $1`+questTexts, project)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +112,7 @@ func Drift(ctx context.Context, conn Querier, project ids.UUID) ([]string, error
 	}
 	rows, err = conn.Query(ctx, `SELECT CASE WHEN expression_id IS NOT NULL THEN 'expression ' || expression_id::text
 			WHEN node_id IS NOT NULL THEN 'node ' || node_id::text
-			WHEN connection_id IS NOT NULL THEN 'connection ' || connection_id::text
+			WHEN connection_id IS NOT NULL THEN 'connection ' || connection_id::text`+questSite+`
 			ELSE 'component ' || component_id::text END,
 			board_id, target_kind, target_id, attribute_def_id, access
 		FROM expression_ref WHERE project_id = $1`, project)

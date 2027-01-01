@@ -18,6 +18,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/node"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
+	"github.com/CyberCute-Studio/storycreep/server/internal/quest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/richtext"
 	"github.com/CyberCute-Studio/storycreep/server/internal/validation"
 	"github.com/CyberCute-Studio/storycreep/server/internal/variable"
@@ -213,6 +214,7 @@ func TestTextNeutral(t *testing.T) {
 	board.Register(r)
 	variable.Register(r)
 	component.Register(r)
+	quest.Register(r)
 	node.Register(r)
 	connection.Register(r)
 	annotation.Register(r)
@@ -231,8 +233,8 @@ func TestTextNeutral(t *testing.T) {
 // TestGraphEnums checks the enums that the graph's API declares against the
 // values that the graph gives: an edge's kinds, in their order, and a
 // contribution's end's sites, which are a usage's sites on a board, all but
-// a node's speaker, which is no site of the index, and a component's
-// description, which is on no board, and the node itself.
+// a node's speaker, which is no site of the index, and a component's and a
+// quest's description, which are on no board, and the node itself.
 func TestGraphEnums(t *testing.T) {
 	enum := func(v any, field string) []string {
 		t.Helper()
@@ -251,7 +253,8 @@ func TestGraphEnums(t *testing.T) {
 	}
 	sites := []string{dependency.SiteNode}
 	for _, s := range enum(dependency.Usage{}, "Site") {
-		if s != dependency.SiteNodeSpeaker && s != dependency.SiteComponentDescription {
+		if s != dependency.SiteNodeSpeaker && s != dependency.SiteComponentDescription &&
+			s != dependency.SiteQuestDescription {
 			sites = append(sites, s)
 		}
 	}

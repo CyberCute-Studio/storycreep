@@ -274,8 +274,8 @@ type NodeSearchSourcesRow struct {
 }
 
 // Project search (package search, PRD FR-PROJ-03, plan note N57): a document
-// of each node, connection, variable, component, and comment of a project, in
-// the trash or not, which a search reads of the entities that are not. A
+// of each node, connection, variable, component, comment, and quest of a
+// project, in the trash or not, which a search reads of the entities that are not. A
 // batch's transaction writes the documents of the entities that it changed,
 // once every command of the batch has applied, under the lock of the
 // project's row (NodeSearchSources and the other kinds', which read each
@@ -360,6 +360,90 @@ func (q *Queries) ProjectsToIndex(ctx context.Context, arg ProjectsToIndexParams
 	return items, nil
 }
 
+const questSearchSources = `-- name: QuestSearchSources :many
+SELECT u.id, u.name, u.key::text AS key, u.description AS doc,
+    ARRAY(
+        SELECT w.word
+        FROM quest_task k, LATERAL (VALUES (1, k.name), (2, k.key::text)) AS w (n, word)
+        WHERE k.workspace_id = u.workspace_id AND k.project_id = u.project_id AND k.quest_id = u.id
+            AND k.deleted_at IS NULL
+        ORDER BY k.id, w.n
+    )::text[] AS tasks,
+    e.title AS entry_title,
+    coalesce(encode(sha256(convert_to(e.body, 'UTF8')), 'hex'), '')::text AS entry_body_sha256,
+    e.version AS entry_version
+FROM quest u
+LEFT JOIN search_entry e ON e.workspace_id = u.workspace_id AND e.project_id = u.project_id AND e.kind = 'quest'
+    AND e.entity_id = u.id
+WHERE u.workspace_id = $1 AND u.project_id = $2 AND (
+    u.id = ANY($3::uuid[])
+    OR u.id IN (
+        SELECT k.quest_id FROM quest_task k
+        WHERE k.workspace_id = $1 AND k.project_id = $2 AND k.id = ANY($4::uuid[])
+    )
+)
+`
+
+type QuestSearchSourcesParams struct {
+	WorkspaceID pgtype.UUID
+	ProjectID   pgtype.UUID
+	Ids         []pgtype.UUID
+	TaskIds     []pgtype.UUID
+}
+
+type QuestSearchSourcesRow struct {
+	ID              pgtype.UUID
+	Name            string
+	Key             string
+	Doc             []byte
+	Tasks           []string
+	EntryTitle      pgtype.Text
+	EntryBodySha256 string
+	EntryVersion    pgtype.Int4
+}
+
+// QuestSearchSources returns what the documents of the project's quests
+// whose IDs are among ids, or that a task among task_ids is of, are made of,
+// in the trash or not: their names, their keys, their descriptions, and the
+// names and the keys of their tasks that are not deleted themselves, each
+// task's name and then its key, in the order of the tasks' IDs, so that a
+// move of one changes no document, and whatever becomes of their quests'
+// place in the trash; with each quest's document as the index holds it, or
+// none.
+func (q *Queries) QuestSearchSources(ctx context.Context, arg QuestSearchSourcesParams) ([]QuestSearchSourcesRow, error) {
+	rows, err := q.db.Query(ctx, questSearchSources,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.Ids,
+		arg.TaskIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []QuestSearchSourcesRow
+	for rows.Next() {
+		var i QuestSearchSourcesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Key,
+			&i.Doc,
+			&i.Tasks,
+			&i.EntryTitle,
+			&i.EntryBodySha256,
+			&i.EntryVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const search = `-- name: Search :many
 WITH hits AS (
     SELECT e.kind, e.entity_id, n.board_id, n.id AS node_id, NULL::text AS target_type, NULL::uuid AS target_id,
@@ -388,6 +472,12 @@ WITH hits AS (
         AND m.id = e.entity_id
     WHERE e.workspace_id = $3 AND e.project_id = $4 AND e.kind = 'component'
         AND $5::text IN ('', 'component') AND e.vector @@ $6::tsquery
+    UNION ALL
+    SELECT e.kind, e.entity_id, NULL::uuid, NULL::uuid, NULL, NULL, e.vector
+    FROM search_entry e
+    JOIN live_quest u ON u.workspace_id = e.workspace_id AND u.project_id = e.project_id AND u.id = e.entity_id
+    WHERE e.workspace_id = $3 AND e.project_id = $4 AND e.kind = 'quest'
+        AND $5::text IN ('', 'quest') AND e.vector @@ $6::tsquery
     UNION ALL
     SELECT e.kind, e.entity_id, t.board_id, t.node_id, t.target_type, t.target_id, e.vector
     FROM search_entry e
@@ -611,6 +701,12 @@ WITH hits AS (
         AND m.id = e.entity_id
     WHERE e.workspace_id = $3 AND e.project_id = $4 AND e.kind = 'component'
         AND $5::text IN ('', 'component') AND e.vector @@ $6::tsquery
+    UNION ALL
+    SELECT e.kind, e.entity_id, NULL::uuid, NULL::uuid, NULL, NULL, e.vector
+    FROM search_entry e
+    JOIN live_quest u ON u.workspace_id = e.workspace_id AND u.project_id = e.project_id AND u.id = e.entity_id
+    WHERE e.workspace_id = $3 AND e.project_id = $4 AND e.kind = 'quest'
+        AND $5::text IN ('', 'quest') AND e.vector @@ $6::tsquery
 ), title_words AS MATERIALIZED (
     SELECT t.word::tsquery AS query FROM unnest($7::text[]) AS t (word)
 ), ranked AS (
@@ -798,6 +894,13 @@ WHERE c.workspace_id = $2 AND c.project_id = $3 AND NOT EXISTS (
     SELECT 1 FROM search_entry e WHERE e.workspace_id = c.workspace_id AND e.project_id = c.project_id
         AND e.kind = 'comment' AND e.entity_id = c.id AND e.version >= $4
 )
+UNION ALL
+SELECT 'quest', u.id
+FROM quest u
+WHERE u.workspace_id = $2 AND u.project_id = $3 AND NOT EXISTS (
+    SELECT 1 FROM search_entry e WHERE e.workspace_id = u.workspace_id AND e.project_id = u.project_id
+        AND e.kind = 'quest' AND e.entity_id = u.id AND e.version >= $4
+)
 LIMIT $1
 `
 
@@ -814,8 +917,8 @@ type UnindexedSearchEntitiesRow struct {
 }
 
 // UnindexedSearchEntities returns at most max_rows of the project's nodes,
-// connections, variables, components, and comments, in the trash or not,
-// that have no document of the version, or of a newer one, which an older
+// connections, variables, components, comments, and quests, in the trash or
+// not, that have no document of the version, or of a newer one, which an older
 // version's job leaves as it is, each with its kind.
 func (q *Queries) UnindexedSearchEntities(ctx context.Context, arg UnindexedSearchEntitiesParams) ([]UnindexedSearchEntitiesRow, error) {
 	rows, err := q.db.Query(ctx, unindexedSearchEntities,

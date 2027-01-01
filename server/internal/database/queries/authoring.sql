@@ -57,6 +57,17 @@ WHERE workspace_id = @workspace_id AND project_id = @project_id ORDER BY id;
 SELECT id, component_type_id, folder_id, folder_kind, "order" AS sort_key, key, name, description, image_asset_id
 FROM live_component WHERE workspace_id = @workspace_id AND project_id = @project_id ORDER BY id;
 
+-- name: AuthoringQuests :many
+-- AuthoringQuests returns the project's quests that are not in its trash.
+SELECT id, folder_id, "order" AS sort_key, key, name, description, completes_itself
+FROM live_quest WHERE workspace_id = @workspace_id AND project_id = @project_id ORDER BY id;
+
+-- name: AuthoringQuestTasks :many
+-- AuthoringQuestTasks returns the tasks of the project's quests that are not
+-- in its trash, each quest's in their order.
+SELECT id, quest_id, "order" AS sort_key, key, name, optional
+FROM live_quest_task WHERE workspace_id = @workspace_id AND project_id = @project_id ORDER BY quest_id, "order", id;
+
 -- name: AuthoringNodes :many
 -- AuthoringNodes returns the project's nodes that are not in its trash, their
 -- geometry as the decimals that it is stored as, each with its speaker and a

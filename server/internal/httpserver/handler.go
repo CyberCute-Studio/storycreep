@@ -40,6 +40,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/playstate"
 	"github.com/CyberCute-Studio/storycreep/server/internal/playtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
+	"github.com/CyberCute-Studio/storycreep/server/internal/quest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ratelimit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/realtime"
 	"github.com/CyberCute-Studio/storycreep/server/internal/restoration"
@@ -91,6 +92,9 @@ type server struct {
 	// components reads the projects' component types and components, which
 	// their commands change (package component).
 	components *component.Service
+	// quests reads the projects' quests, with their tasks, which their
+	// commands change (package quest).
+	quests *quest.Service
 	// nodes reads the projects' nodes, which their commands change (package
 	// node).
 	nodes *node.Service
@@ -170,6 +174,7 @@ func newCommandRegistry() *commands.Registry {
 	board.Register(registry)
 	variable.Register(registry)
 	component.Register(registry)
+	quest.Register(registry)
 	node.Register(registry)
 	connection.Register(registry)
 	annotation.Register(registry)
@@ -244,6 +249,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	s.boards = board.New(readyDB{s.ready}, board.Options{Projects: s.projects})
 	s.variables = variable.New(readyDB{s.ready}, variable.Options{Projects: s.projects})
 	s.components = component.New(readyDB{s.ready}, component.Options{Projects: s.projects})
+	s.quests = quest.New(readyDB{s.ready}, quest.Options{Projects: s.projects})
 	s.nodes = node.New(readyDB{s.ready}, node.Options{Projects: s.projects})
 	s.connections = connection.New(readyDB{s.ready}, connection.Options{Projects: s.projects})
 	s.dependencies = dependency.New(readyDB{s.ready}, dependency.Options{Projects: s.projects})
@@ -380,6 +386,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	registerBoards(s.main, s.boards)
 	registerVariables(s.main, s.variables)
 	registerComponents(s.main, s.components)
+	registerQuests(s.main, s.quests)
 	registerNodes(s.main, s.nodes)
 	registerConnections(s.main, s.connections)
 	registerDependencies(s.main, s.dependencies)

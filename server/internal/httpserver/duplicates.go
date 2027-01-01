@@ -58,7 +58,7 @@ func registerDuplicates(m *api.Mux, imports *authoring.Service) {
 		Description: "Copies the project into a new project of its workspace, with fresh IDs, and answers 201 with " +
 			"the copy, whose duplicated_from names the project (PRD FR-PROJ-01). The copy holds the project's draft " +
 			"as a content-only authoring export of it with its assets holds it: its folders, boards, variables, " +
-			"component types and components, nodes, connections, muted findings, and assets, outside the trash, and " +
+			"component types and components, quests, nodes, connections, muted findings, and assets, outside the trash, and " +
 			"not its comments, play states, canvas annotations, or releases. It is made whole or not at all, in the " +
 			"request. An archived project may be duplicated, and its copy is not archived. Only an owner or an admin " +
 			"of the workspace may, and anyone else with a role on the project is answered with 403 insufficient_role. A name that its field " +

@@ -22,6 +22,7 @@ const kinds: readonly Kind[] = [
   "connection",
   "variable",
   "component",
+  "quest",
   "comment",
 ];
 

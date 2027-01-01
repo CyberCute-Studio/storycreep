@@ -93,10 +93,11 @@ const (
 	KindBoard     = "board"
 	KindVariable  = "variable"
 	KindComponent = "component"
+	KindQuest     = "quest"
 )
 
 // kinds are the kinds of folder.
-var kinds = []string{KindBoard, KindVariable, KindComponent}
+var kinds = []string{KindBoard, KindVariable, KindComponent, KindQuest}
 
 // Kinds returns the kinds of folder, in the order of the database's check
 // and of the schemas' enums, as a copy that the caller may change.
@@ -113,10 +114,11 @@ var (
 	// (commands.RefusedError), which the API answers with slug_taken.
 	ErrSlugTaken = errors.New("board: another board of the project has the slug")
 	// ErrFolderNotEmpty is the reason of a command's refusal to delete a
-	// folder that holds a folder, a board, a variable, or a component that
-	// is not in the trash, which the API answers with folder_not_empty.
-	ErrFolderNotEmpty = errors.New("board: the folder holds folders, boards, variables, or components that are not " +
-		"deleted")
+	// folder that holds a folder, a board, a variable, a component, or a
+	// quest that is not in the trash, which the API answers with
+	// folder_not_empty.
+	ErrFolderNotEmpty = errors.New("board: the folder holds folders, boards, variables, components, or quests that " +
+		"are not deleted")
 )
 
 // Board is a board as the API shows it, and as an answer of revision_conflict
@@ -144,7 +146,7 @@ type Board struct {
 type Folder struct {
 	ID        string `json:"id" doc:"The folder's ID"`
 	ProjectID string `json:"project_id" doc:"The ID of the folder's project"`
-	Kind      string `json:"kind" enum:"board,variable,component" doc:"What the folder holds: boards, variables, or components, each in a tree of folders of its own"`
+	Kind      string `json:"kind" enum:"board,variable,component,quest" doc:"What the folder holds: boards, variables, components, or quests, each in a tree of folders of its own"`
 	ParentID  string `json:"parent_id,omitempty" doc:"The ID of the folder that the folder is in, of the same kind, if it is in one, or none for a folder at the top"`
 	Name      string `json:"name" doc:"The folder's name"`
 	Order     string `json:"order" doc:"The folder's place among the folders, and for a folder of boards the boards, of its parent, or of the top: they are ordered by their order, compared by its bytes, then by their IDs without the prefix, bd_ or fld_, compared by their bytes too (package orderkey)"`

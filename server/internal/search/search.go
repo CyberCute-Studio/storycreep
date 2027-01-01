@@ -1,8 +1,8 @@
 // Package search keeps the index of a project's content that project search
 // reads, and answers the search from it (PRD FR-PROJ-03, plan note N57):
 // PostgreSQL's full-text search over a document of each node, connection,
-// variable, component, and comment of a project (Document), compared without
-// regard to case or diacritics, through the search configuration that
+// variable, component, comment, and quest of a project (Document), compared
+// without regard to case or diacritics, through the search configuration that
 // migration 00029 creates, which reads every word of every language whole,
 // with unaccent's dictionary (FR-PROJ-03 AC4).
 //
@@ -50,6 +50,7 @@ const (
 	Variable   Kind = "variable"
 	Component  Kind = "component"
 	Comment    Kind = "comment"
+	Quest      Kind = "quest"
 )
 
 // kinds are the kinds of entity that have a document, in the order in which
@@ -59,7 +60,7 @@ var kinds = []struct {
 	kind Kind
 	ids  ids.Kind
 }{{Comment, ids.Comment}, {Component, ids.Component}, {Connection, ids.Connection}, {Node, ids.Node},
-	{Variable, ids.Variable}}
+	{Quest, ids.Quest}, {Variable, ids.Variable}}
 
 // Kinds returns the kinds of entity that have a document, in the order of
 // their names.
@@ -100,8 +101,8 @@ func IsKind(k Kind) bool { return idKind(k) != 0 }
 // while the older job leaves alone the documents and the states of a newer
 // version (queries.ProjectsToIndex, queries.UnindexedSearchEntities,
 // queries.SetSearchState). Version 2 adds the comments' documents (plan item
-// 74).
-const Version = 2
+// 74), and version 3 the quests' (plan item 141).
+const Version = 3
 
 // MaxQueryLength is how many characters a search's query has at most.
 const MaxQueryLength = 200
@@ -140,23 +141,23 @@ type Span struct {
 // client opens it, and its title and a snippet of its body with the query's
 // matches marked (FR-PROJ-03 AC2).
 type Result struct {
-	Type Kind   `json:"type" enum:"node,connection,variable,component,comment" doc:"The kind of the entity: a node, a connection, a variable, a component, or a comment"`
+	Type Kind   `json:"type" enum:"node,connection,variable,component,comment,quest" doc:"The kind of the entity: a node, a connection, a variable, a component, a comment, or a quest"`
 	ID   string `json:"id" doc:"The entity's ID"`
 	// BoardID and BoardName are those of a node, a connection, and a
 	// variable of a board, and of a comment's target's, and none of a global
-	// variable or a component.
-	BoardID   string  `json:"board_id,omitempty" doc:"The ID of the entity's board: a node's, a connection's, or a board variable's, or a comment's target's, which may be the board itself. A global variable and a component have none, and nor does a comment on a global variable."`
+	// variable, a component, or a quest.
+	BoardID   string  `json:"board_id,omitempty" doc:"The ID of the entity's board: a node's, a connection's, or a board variable's, or a comment's target's, which may be the board itself. A global variable, a component, and a quest have none, and nor does a comment on a global variable."`
 	BoardName *string `json:"board_name,omitempty" doc:"The name of the entity's board, which a result has exactly when it has board_id"`
 	// NodeID and NodeTitle are those of a node itself, of the node that a
 	// connection leaves, and of a comment's target's.
-	NodeID    string  `json:"node_id,omitempty" doc:"The ID of the node that a client opens the result by: a node's own, the node that a connection leaves, or a comment's target's, a node target's own or the node that a connection target leaves. A variable and a component have none, and nor does a comment on a board or a variable."`
+	NodeID    string  `json:"node_id,omitempty" doc:"The ID of the node that a client opens the result by: a node's own, the node that a connection leaves, or a comment's target's, a node target's own or the node that a connection target leaves. A variable, a component, and a quest have none, and nor does a comment on a board or a variable."`
 	NodeTitle *string `json:"node_title,omitempty" doc:"The title of the result's node, which may be empty, and which a result has exactly when it has node_id"`
 	// TargetType and TargetID are a comment's thread's target's, and none of
 	// another kind of entity.
 	TargetType string `json:"target_type,omitempty" enum:"node,connection,board,variable" doc:"The kind of the target of a comment's thread, by which a client opens the thread: a node, a connection, a board, or a variable. Only a comment has one."`
 	TargetID   string `json:"target_id,omitempty" doc:"The ID of the target of a comment's thread, which a result has exactly when it has target_type"`
-	Title      []Span `json:"title" nullable:"false" doc:"The entity's title, whole, in parts, with the words that match a word of the query marked: a node's title, a variable's key, or a component's name. A connection and a comment have none, and an empty title no part."`
-	Snippet    []Span `json:"snippet" nullable:"false" doc:"Some of the first 10,000 characters of the entity's body, in parts, with the words that match a word of the query marked: from such a word on, up to 35 words, or, where fewer than 15 are left from it, up to 35 words that end those characters, the last of which may be a word that they cut; or else, where they hold no word that the query matched, as where it matched only the title, or only words of the body past them, the body's first 15 words, without a mark. A body of at most 15 words is whole. The body is a node's text, a connection's label, a variable's description, a component's key, description, and values of text, each on a line of its own, or a comment's body. An empty body has no part."`
+	Title      []Span `json:"title" nullable:"false" doc:"The entity's title, whole, in parts, with the words that match a word of the query marked: a node's title, a variable's key, or a component's or a quest's name. A connection and a comment have none, and an empty title no part."`
+	Snippet    []Span `json:"snippet" nullable:"false" doc:"Some of the first 10,000 characters of the entity's body, in parts, with the words that match a word of the query marked: from such a word on, up to 35 words, or, where fewer than 15 are left from it, up to 35 words that end those characters, the last of which may be a word that they cut; or else, where they hold no word that the query matched, as where it matched only the title, or only words of the body past them, the body's first 15 words, without a mark. A body of at most 15 words is whole. The body is a node's text, a connection's label, a variable's description, a component's key, description, and values of text, each on a line of its own, a comment's body, or a quest's key, description, and tasks' names and keys, each on a line of its own. An empty body has no part."`
 	key        Key
 }
 

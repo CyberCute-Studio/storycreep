@@ -96,6 +96,9 @@ var tokenRoutes = map[api.Route]scope.Scope{
 		"{attribute_id}/conversion"}: scope.ProjectRead,
 	{Method: http.MethodGet, Pattern: "/api/v1/projects/{project_id}/components"}:                scope.ProjectRead,
 	{Method: http.MethodGet, Pattern: "/api/v1/projects/{project_id}/components/{component_id}"}: scope.ProjectRead,
+	// So are its quests, which change through its commands.
+	{Method: http.MethodGet, Pattern: "/api/v1/projects/{project_id}/quests"}:            scope.ProjectRead,
+	{Method: http.MethodGet, Pattern: "/api/v1/projects/{project_id}/quests/{quest_id}"}: scope.ProjectRead,
 	// So are its nodes, which change through its commands, and the tags
 	// that they suggest.
 	{Method: http.MethodGet, Pattern: "/api/v1/projects/{project_id}/boards/{board_id}/nodes"}:         scope.ProjectRead,

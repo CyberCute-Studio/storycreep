@@ -29,18 +29,20 @@ const (
 // Source is what the document of an entity is made of, as its rows hold it
 // (queries.NodeSearchSources and the other kinds'): a node's title and text,
 // a connection's label, a variable's key and description, a component's
-// name, key, description, and values of text, and a comment's body.
+// name, key, description, and values of text, a comment's body, and a quest's
+// name, key, and description, and its tasks' names and keys.
 type Source struct {
 	Kind Kind
 	ID   ids.UUID
-	// Title is a node's title, a variable's key, or a component's name, and
-	// "" for a connection and a comment, which have none.
+	// Title is a node's title, a variable's key, or a component's or a
+	// quest's name, and "" for a connection and a comment, which have none.
 	Title string
 	// Doc is the rich text of a node's text, a connection's label, a
-	// component's description, or a comment's body, as it is stored, or nil
-	// for a node that has none, a branch or a jumper, and for a variable.
+	// component's or a quest's description, or a comment's body, as it is
+	// stored, or nil for a node that has none, a branch or a jumper, and for
+	// a variable.
 	Doc []byte
-	// Key is a component's key.
+	// Key is a component's or a quest's key.
 	Key string
 	// Description is a variable's description.
 	Description string
@@ -50,7 +52,9 @@ type Source struct {
 	// their first MaxBodyLength characters, each cut there, as
 	// queries.ComponentSearchSources reads them, which make the same
 	// document, since a body holds them after the key and the description,
-	// and is cut there too.
+	// and is cut there too; or the names and the keys of a quest's tasks that
+	// are not deleted themselves, each task's name and then its key, in the
+	// order of the tasks' IDs.
 	Values []string
 }
 
@@ -59,13 +63,14 @@ type Source struct {
 type Document struct {
 	Kind Kind
 	ID   ids.UUID
-	// Title is a node's title, a variable's key, a component's name, or ""
-	// for a connection and a comment.
+	// Title is a node's title, a variable's key, a component's or a quest's
+	// name, or "" for a connection and a comment.
 	Title string
 	// Body is the plain text of a node's text, a connection's label, or a
-	// comment's body, a variable's description, or a component's key, the
-	// plain text of its description, and its values, each on a line of its
-	// own, but for those that are empty.
+	// comment's body, a variable's description, or a component's or a
+	// quest's key, the plain text of its description, and the component's
+	// values, or the quest's tasks' names and keys, each on a line of its own,
+	// but for those that are empty.
 	Body string
 }
 
@@ -91,10 +96,10 @@ func NewDocument(s Source) (Document, error) {
 		parts = []string{text}
 	case Variable:
 		parts = []string{s.Description}
-	case Component:
+	case Component, Quest:
 		text, err := plainText(s.Doc)
 		if err != nil {
-			return Document{}, fmt.Errorf("search: the description of the component %s: %w", s.ID, err)
+			return Document{}, fmt.Errorf("search: the description of the %s %s: %w", s.Kind, s.ID, err)
 		}
 		parts = append([]string{s.Key, text}, s.Values...)
 	default:

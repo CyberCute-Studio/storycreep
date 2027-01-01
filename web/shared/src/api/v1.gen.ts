@@ -1424,7 +1424,7 @@ export interface CommandBatchesBody {
 }
 
 /** A command of the batch: its ID, its type, its payload, as the type's schema says, and the revisions that it expects (PRD FR-API-03). */
-export type CommandBody = AnnotationCreateCommand | AnnotationDeleteCommand | AnnotationMoveCommand | AnnotationRestoreCommand | AnnotationUpdateCommand | AttributeCreateCommand | AttributeDeleteCommand | AttributeMoveCommand | AttributeRenameCommand | AttributeRestoreCommand | AttributeRetypeCommand | AttributeSetDefaultCommand | AttributeSetKeyCommand | AttributeSetOptionsCommand | AttributeSetRuntimeCommand | BoardCreateCommand | BoardDeleteCommand | BoardDescribeCommand | BoardMoveCommand | BoardRenameCommand | BoardRestoreCommand | BoardSetColorCommand | BoardSetEntryNodeCommand | BoardSetSlugCommand | BranchOutputCreateCommand | BranchOutputDeleteCommand | BranchOutputReorderCommand | BranchOutputRestoreCommand | BranchOutputUpdateCommand | ClipboardPasteCommand | CommentCreateCommand | CommentDeleteCommand | CommentEditCommand | CommentResolveCommand | CommentRestoreCommand | CommentUnresolveCommand | ComponentCreateCommand | ComponentDeleteCommand | ComponentDescribeCommand | ComponentMoveCommand | ComponentRenameCommand | ComponentRestoreCommand | ComponentSetAttributeCommand | ComponentSetImageCommand | ComponentSetKeyCommand | ComponentTypeCreateCommand | ComponentTypeDeleteCommand | ComponentTypeRenameCommand | ComponentTypeRestoreCommand | ComponentTypeSetIconCommand | ComponentTypeSetKeyCommand | ConnectionCreateCommand | ConnectionDeleteCommand | ConnectionReconnectCommand | ConnectionReorderCommand | ConnectionRestoreCommand | ConnectionUpdateCommand | DraftRestoreCommand | DraftRevertCommand | FolderCreateCommand | FolderDeleteCommand | FolderMoveCommand | FolderRenameCommand | FolderRestoreCommand | NodeCreateCommand | NodeDeleteCommand | NodeDeleteManyCommand | NodeDuplicateCommand | NodeMoveCommand | NodeRestoreCommand | NodeRestoreManyCommand | NodeUpdateCommand | PlayStateCreateCommand | PlayStateDeleteCommand | PlayStateRenameCommand | PlayStateRestoreCommand | PlayStateSetStateCommand | ProjectAddFunctionCommand | ProjectArchiveCommand | ProjectChangeFunctionCommand | ProjectDeleteCommand | ProjectDeleteFunctionCommand | ProjectDescribeCommand | ProjectRenameCommand | ProjectRestoreCommand | ProjectSetSlugCommand | ProjectUnarchiveCommand | ProjectUpdateSettingsCommand | ValidationMuteCommand | ValidationUnmuteCommand | VariableCreateCommand | VariableDeleteCommand | VariableDescribeCommand | VariableMoveCommand | VariableRenameCommand | VariableRestoreCommand | VariableRetypeCommand | VariableSetDefaultCommand | VariableSetResetOnEnterCommand | VariableSetScopeCommand;
+export type CommandBody = AnnotationCreateCommand | AnnotationDeleteCommand | AnnotationMoveCommand | AnnotationRestoreCommand | AnnotationUpdateCommand | AttributeCreateCommand | AttributeDeleteCommand | AttributeMoveCommand | AttributeRenameCommand | AttributeRestoreCommand | AttributeRetypeCommand | AttributeSetDefaultCommand | AttributeSetKeyCommand | AttributeSetOptionsCommand | AttributeSetRuntimeCommand | BoardCreateCommand | BoardDeleteCommand | BoardDescribeCommand | BoardMoveCommand | BoardRenameCommand | BoardRestoreCommand | BoardSetColorCommand | BoardSetEntryNodeCommand | BoardSetSlugCommand | BranchOutputCreateCommand | BranchOutputDeleteCommand | BranchOutputReorderCommand | BranchOutputRestoreCommand | BranchOutputUpdateCommand | ClipboardPasteCommand | CommentCreateCommand | CommentDeleteCommand | CommentEditCommand | CommentResolveCommand | CommentRestoreCommand | CommentUnresolveCommand | ComponentCreateCommand | ComponentDeleteCommand | ComponentDescribeCommand | ComponentMoveCommand | ComponentRenameCommand | ComponentRestoreCommand | ComponentSetAttributeCommand | ComponentSetImageCommand | ComponentSetKeyCommand | ComponentTypeCreateCommand | ComponentTypeDeleteCommand | ComponentTypeRenameCommand | ComponentTypeRestoreCommand | ComponentTypeSetIconCommand | ComponentTypeSetKeyCommand | ConnectionCreateCommand | ConnectionDeleteCommand | ConnectionReconnectCommand | ConnectionReorderCommand | ConnectionRestoreCommand | ConnectionUpdateCommand | DraftRestoreCommand | DraftRevertCommand | FolderCreateCommand | FolderDeleteCommand | FolderMoveCommand | FolderRenameCommand | FolderRestoreCommand | NodeCreateCommand | NodeDeleteCommand | NodeDeleteManyCommand | NodeDuplicateCommand | NodeMoveCommand | NodeRestoreCommand | NodeRestoreManyCommand | NodeUpdateCommand | PlayStateCreateCommand | PlayStateDeleteCommand | PlayStateRenameCommand | PlayStateRestoreCommand | PlayStateSetStateCommand | ProjectAddFunctionCommand | ProjectArchiveCommand | ProjectChangeFunctionCommand | ProjectDeleteCommand | ProjectDeleteFunctionCommand | ProjectDescribeCommand | ProjectRenameCommand | ProjectRestoreCommand | ProjectSetSlugCommand | ProjectUnarchiveCommand | ProjectUpdateSettingsCommand | QuestCreateCommand | QuestDeleteCommand | QuestDescribeCommand | QuestMoveCommand | QuestRenameCommand | QuestRestoreCommand | QuestSetCompletesItselfCommand | QuestSetKeyCommand | QuestTaskCreateCommand | QuestTaskDeleteCommand | QuestTaskMoveCommand | QuestTaskRenameCommand | QuestTaskRestoreCommand | QuestTaskSetKeyCommand | QuestTaskSetOptionalCommand | ValidationMuteCommand | ValidationUnmuteCommand | VariableCreateCommand | VariableDeleteCommand | VariableDescribeCommand | VariableMoveCommand | VariableRenameCommand | VariableRestoreCommand | VariableRetypeCommand | VariableSetDefaultCommand | VariableSetResetOnEnterCommand | VariableSetScopeCommand;
 
 export interface CommandOutcomeBody {
   /** Why the batch was rejected: the error that a request of the batch alone would be answered with, as the error envelope holds it */
@@ -2631,7 +2631,7 @@ export interface FieldChange {
 }
 
 export interface Finding {
-  /** The ID of the board of the entity, by which a client opens it: a node's, a connection's, an output's, a board's own, and a board's variable's. A global variable, a component, and the project have none. */
+  /** The ID of the board of the entity, by which a client opens it: a node's, a connection's, an output's, a board's own, and a board's variable's. A global variable, a component, a quest, and the project have none. */
   board_id?: string;
   /** The name of the board of the entity, which a finding has exactly when it has board_id */
   board_name?: string;
@@ -2640,7 +2640,7 @@ export interface Finding {
   /** The ID of the entity that the finding is about, by which a client opens its editor, and which a mute names */
   entity_id: string;
   /** The type of the entity that the finding is about: an expression's or a text's owner, what holds a dangling reference, or what the rule is about */
-  entity_type: "project" | "board" | "node" | "branch_output" | "connection" | "variable" | "component";
+  entity_type: "project" | "board" | "node" | "branch_output" | "connection" | "variable" | "component" | "quest";
   /** The field of the entity that the finding is about, if it is about one: the expression of expr_invalid; the text, the speaker, the board's entry node, or the project's entry of ref_dangling; or a jumper's target */
   field?: "on_enter" | "on_exit" | "condition" | "on_traverse" | "text" | "label" | "description" | "speaker_component_id" | "entry_node_id" | "entry" | "target";
   /** What is wrong, in the request's locale */
@@ -2664,8 +2664,8 @@ export interface Folder {
   deleted_at?: string;
   /** The folder's ID */
   id: string;
-  /** What the folder holds: boards, variables, or components, each in a tree of folders of its own */
-  kind: "board" | "variable" | "component";
+  /** What the folder holds: boards, variables, components, or quests, each in a tree of folders of its own */
+  kind: "board" | "variable" | "component" | "quest";
   /** The folder's name */
   name: string;
   /** The folder's place among the folders, and for a folder of boards the boards, of its parent, or of the top: they are ordered by their order, compared by its bytes, then by their IDs without the prefix, bd_ or fld_, compared by their bytes too (package orderkey) */
@@ -2697,8 +2697,8 @@ export interface FolderCreateCommand {
 export interface FolderCreatePayload {
   /** The new folder's ID, a fld_ ID of a UUIDv7 that the client makes, which no entity of the instance has (PRD §5.2) */
   id: string;
-  /** What the folder holds: boards, variables, or components, each in a tree of folders of its own */
-  kind: "board" | "variable" | "component";
+  /** What the folder holds: boards, variables, components, or quests, each in a tree of folders of its own */
+  kind: "board" | "variable" | "component" | "quest";
   /** The folder's name, of 1 to 100 characters, not all of them blank, without white space around it, and without control characters, bidirectional controls, and line separators among them */
   name: string;
   /** The folder's place among the children of its parent, or of the top. A key of base-62 digits, 0-9, A-Z, and a-z, that does not end in 0, of at most 128 digits, which orders the children by its bytes, and those with the same key by their IDs without the prefix, bd_ or fld_, compared by their bytes too: pick one between the keys of the children that it goes between, as V where there are none, 8 between 7 and 9, or 7V between 7 and 8. Without it, the folder goes after the last child. */
@@ -3559,6 +3559,12 @@ export interface PageProjectImportBody {
   next_cursor: string | null;
 }
 
+export interface PageQuestSummary {
+  items: Array<QuestSummary>;
+  /** The cursor of the next page, or null if this is the last page */
+  next_cursor: string | null;
+}
+
 export interface PageRenameSite {
   items: Array<RenameSite>;
   /** The cursor of the next page, or null if this is the last page */
@@ -4159,6 +4165,8 @@ export interface ProjectImportReport {
   project_id: string;
   /** The new project's name. */
   project_name: string;
+  /** How many quests it imported, each with its tasks. None for an import of before they were. */
+  quests: number;
   /** How many releases it imported, each verified. */
   releases: number;
   /** How many variables it imported. */
@@ -4295,6 +4303,412 @@ export interface PublishInputBody {
   version: string;
 }
 
+export interface Quest {
+  /** Whether the quest completes once all of its tasks that are not optional are done (PRD FR-QUEST-05), rather than only when a script completes it */
+  completes_itself: boolean;
+  /** When the quest was created */
+  created_at: string;
+  /** When the quest went to the project's trash, if it is there */
+  deleted_at?: string;
+  /** The quest's description, which a player reads, a rich-text document (PRD FR-TEXT-01), which may show a global variable's and a runtime attribute's value, and mention a component. It belongs to no board, so a board's variable that it shows is a validation error, ref_dangling (PRD FR-DEP-03). */
+  description: RichTextDoc;
+  /** The ID of the folder of quests that the quest is in, if it is in one, or none for a quest at the top */
+  folder_id?: string;
+  /** The quest's ID */
+  id: string;
+  /** The quest's key: an identifier of the expression language (PRD §5.8.1), unique among the project's quests that are not in its trash, and apart from the keys of its variables and its components. A change of the quest's name leaves it as it is. */
+  key: string;
+  /** The quest's name, which a player reads, as The ferryman's debt */
+  name: string;
+  /** The quest's place among the folders and quests of its folder, or of the top: they are ordered by their order, compared by its bytes, then by their IDs without the prefix, qst_ or fld_, compared by their bytes too (package orderkey) */
+  order: string;
+  /** The ID of the quest's project */
+  project_id: string;
+  /** The quest's revision, which every change of it increments, and which a change expects with expected_rev. A change of one of its tasks changes the task's revision, not the quest's. */
+  rev: number;
+  /** The quest's tasks that are not in the project's trash, in their order: by their order, compared by its bytes, then by their IDs without the prefix, tsk_, compared by their bytes too (package orderkey) */
+  tasks: Array<QuestTask>;
+  /** When the quest last changed */
+  updated_at: string;
+}
+
+/** A command of the type quest.create. */
+export interface QuestCreateCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: QuestCreatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "quest.create";
+}
+
+/** The payload of a command of the type quest.create. */
+export interface QuestCreatePayload {
+  /** Whether the quest completes once all of its tasks that are not optional are done (PRD FR-QUEST-05), rather than only when a script completes it. Without it, true. */
+  completes_itself?: boolean;
+  /** The quest's description, which a player reads, a rich-text document (PRD FR-TEXT-01), which may show a global variable's and a runtime attribute's value, and mention a component. A board's variable that it shows is stored, and is a validation error, ref_dangling, since a quest belongs to no board (PRD FR-QUEST-01, FR-DEP-03). Without it, an empty paragraph. */
+  description?: RichTextDoc;
+  /** The ID of the folder of quests that the quest goes into, which is not deleted. Without it, the quest goes at the top. */
+  folder_id?: string;
+  /** The new quest's ID, a qst_ ID of a UUIDv7 that the client makes, which no entity of the instance has (PRD §5.2). A project has at most 500 quests that are not in its trash, and one more is answered with 422 validation_failed. */
+  id: string;
+  /** The quest's key: an identifier of the expression language (PRD §5.8.1): an ASCII letter or an underscore, then ASCII letters, digits, and underscores, of at most 64 characters, as ferrymans_debt, compared case by case, and not one of its reserved words, true, false, and, or, not, global, board, null, if, else, and elseif, which is answered with 422 key_invalid, and that no other quest of the project has, of those that are not in its trash, which is answered with 409 key_taken. A variable, a component, and a task may have the same key. Without it, the key is derived from the name, as a component's is (PRD FR-COMP-02): its letters and digits in lowercase ASCII, without their accents, each run of other characters an underscore, with an underscore before it if it starts with a digit, or quest for a name without them, and with _2, _3, and so on after it if another quest of the project that is not in its trash has it, or it is a reserved word. */
+  key?: string;
+  /** The quest's name, of 1 to 100 characters, not all of them blank, without white space around it, and without control characters, bidirectional controls, and line separators among them */
+  name: string;
+  /** The quest's place among the children of its folder, or of the top. A key of base-62 digits, 0-9, A-Z, and a-z, that does not end in 0, of at most 128 digits, which orders the children by its bytes, and those with the same key by their IDs without the prefix, qst_ or fld_, compared by their bytes too: pick one between the keys of the children that it goes between, as V where there are none, 8 between 7 and 9, or 7V between 7 and 8. Without it, the quest goes after the last child. */
+  order?: string;
+}
+
+/** A command of the type quest.delete. */
+export interface QuestDeleteCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: QuestDeletePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "quest.delete";
+}
+
+/** The payload of a command of the type quest.delete. */
+export interface QuestDeletePayload {
+  /** The quest's ID */
+  id: string;
+}
+
+/** A command of the type quest.describe. */
+export interface QuestDescribeCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: QuestDescribePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "quest.describe";
+}
+
+/** The payload of a command of the type quest.describe. */
+export interface QuestDescribePayload {
+  /** The quest's new description, which a player reads, a rich-text document (PRD FR-TEXT-01), which may show a global variable's and a runtime attribute's value, and mention a component. A board's variable that it shows is stored, and is a validation error, ref_dangling, since a quest belongs to no board (PRD FR-QUEST-01, FR-DEP-03). It may be an empty paragraph. */
+  description: RichTextDoc;
+  /** The quest's ID */
+  id: string;
+}
+
+/** A command of the type quest.move. */
+export interface QuestMoveCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: QuestMovePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "quest.move";
+}
+
+/** The payload of a command of the type quest.move. */
+export interface QuestMovePayload {
+  /** The ID of the folder of quests that the quest goes into, which is not deleted. Without it, the quest goes to the top. */
+  folder_id?: string;
+  /** The quest's ID */
+  id: string;
+  /** The quest's place among the children of its folder, or of the top. A key of base-62 digits, 0-9, A-Z, and a-z, that does not end in 0, of at most 128 digits, which orders the children by its bytes, and those with the same key by their IDs without the prefix, qst_ or fld_, compared by their bytes too: pick one between the keys of the children that it goes between, as V where there are none, 8 between 7 and 9, or 7V between 7 and 8. Without it, the quest goes after the last child, or stays where it is if it is the last child of the folder already that is not deleted. */
+  order?: string;
+}
+
+/** A command of the type quest.rename. */
+export interface QuestRenameCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: QuestRenamePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "quest.rename";
+}
+
+/** The payload of a command of the type quest.rename. */
+export interface QuestRenamePayload {
+  /** The quest's ID */
+  id: string;
+  /** The quest's new name, of 1 to 100 characters, not all of them blank, without white space around it, and without control characters, bidirectional controls, and line separators among them. Its key stays as it is. */
+  name: string;
+}
+
+/** A command of the type quest.restore. */
+export interface QuestRestoreCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: QuestRestorePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "quest.restore";
+}
+
+/** The payload of a command of the type quest.restore. */
+export interface QuestRestorePayload {
+  /** The quest's ID */
+  id: string;
+}
+
+/** A command of the type quest.set_completes_itself. */
+export interface QuestSetCompletesItselfCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: QuestSetCompletesItselfPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "quest.set_completes_itself";
+}
+
+/** The payload of a command of the type quest.set_completes_itself. */
+export interface QuestSetCompletesItselfPayload {
+  /** Whether the quest completes once all of its tasks that are not optional are done (PRD FR-QUEST-05), rather than only when a script completes it */
+  completes_itself: boolean;
+  /** The quest's ID */
+  id: string;
+}
+
+/** A command of the type quest.set_key. */
+export interface QuestSetKeyCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: QuestSetKeyPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "quest.set_key";
+}
+
+/** The payload of a command of the type quest.set_key. */
+export interface QuestSetKeyPayload {
+  /** The quest's ID */
+  id: string;
+  /** The quest's new key: an identifier of the expression language (PRD §5.8.1): an ASCII letter or an underscore, then ASCII letters, digits, and underscores, of at most 64 characters, as ferrymans_debt, compared case by case, and not one of its reserved words, true, false, and, or, not, global, board, null, if, else, and elseif, which is answered with 422 key_invalid, and that no other quest of the project has, of those that are not in its trash, which is answered with 409 key_taken. The quest keeps its ID. */
+  key: string;
+}
+
+export interface QuestSummary {
+  /** Whether the quest completes once all of its tasks that are not optional are done (PRD FR-QUEST-05), rather than only when a script completes it */
+  completes_itself: boolean;
+  /** When the quest was created */
+  created_at: string;
+  /** When the quest went to the project's trash, if it is there */
+  deleted_at?: string;
+  /** The ID of the folder of quests that the quest is in, if it is in one, or none for a quest at the top */
+  folder_id?: string;
+  /** The quest's ID */
+  id: string;
+  /** The quest's key: an identifier of the expression language (PRD §5.8.1), unique among the project's quests that are not in its trash, and apart from the keys of its variables and its components. A change of the quest's name leaves it as it is. */
+  key: string;
+  /** The quest's name, which a player reads, as The ferryman's debt */
+  name: string;
+  /** The quest's place among the folders and quests of its folder, or of the top: they are ordered by their order, compared by its bytes, then by their IDs without the prefix, qst_ or fld_, compared by their bytes too (package orderkey) */
+  order: string;
+  /** The ID of the quest's project */
+  project_id: string;
+  /** The quest's revision, which every change of it increments, and which a change expects with expected_rev. A change of one of its tasks changes the task's revision, not the quest's. */
+  rev: number;
+  /** The quest's tasks that are not in the project's trash, in their order: by their order, compared by its bytes, then by their IDs without the prefix, tsk_, compared by their bytes too (package orderkey) */
+  tasks: Array<QuestTask>;
+  /** When the quest last changed */
+  updated_at: string;
+}
+
+export interface QuestTask {
+  /** When the task was created */
+  created_at: string;
+  /** When the task went to the project's trash, if it is there: when it was deleted, or, if it was not, but its quest is in the trash, with which it is in the trash too, when the quest was deleted */
+  deleted_at?: string;
+  /** The task's ID */
+  id: string;
+  /** The task's key: an identifier of the expression language (PRD §5.8.1), unique among its quest's tasks that are not in the project's trash. A change of the task's name leaves it as it is. */
+  key: string;
+  /** The task's name, which a player reads, as Find the oar */
+  name: string;
+  /** Whether the quest completes itself without the task (PRD FR-QUEST-05) */
+  optional: boolean;
+  /** The task's place among its quest's: they are ordered by their order, compared by its bytes, then by their IDs without the prefix, tsk_, compared by their bytes too (package orderkey) */
+  order: string;
+  /** The ID of the task's quest, which is fixed once the task is created */
+  quest_id: string;
+  /** The task's revision, which every change of it increments, and which a change expects with expected_rev */
+  rev: number;
+  /** When the task last changed */
+  updated_at: string;
+}
+
+/** A command of the type quest_task.create. */
+export interface QuestTaskCreateCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: QuestTaskCreatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "quest_task.create";
+}
+
+/** The payload of a command of the type quest_task.create. */
+export interface QuestTaskCreatePayload {
+  /** The new task's ID, a tsk_ ID of a UUIDv7 that the client makes, which no entity of the instance has (PRD §5.2) */
+  id: string;
+  /** The task's key: an identifier of the expression language (PRD §5.8.1): an ASCII letter or an underscore, then ASCII letters, digits, and underscores, of at most 64 characters, as find_the_oar, compared case by case, and not one of its reserved words, true, false, and, or, not, global, board, null, if, else, and elseif, which is answered with 422 key_invalid, and that no other task of the quest has, of those that are not in the project's trash, which is answered with 409 key_taken. A task of another quest may have the same key. Without it, the key is derived from the name, as a component's is (PRD FR-COMP-02): its letters and digits in lowercase ASCII, without their accents, each run of other characters an underscore, with an underscore before it if it starts with a digit, or task for a name without them, and with _2, _3, and so on after it if another task of the quest that is not in the project's trash has it, or it is a reserved word. */
+  key?: string;
+  /** The task's name, of 1 to 100 characters, not all of them blank, without white space around it, and without control characters, bidirectional controls, and line separators among them */
+  name: string;
+  /** Whether the quest completes itself without the task (PRD FR-QUEST-05). Without it, false. */
+  optional?: boolean;
+  /** The task's place among its quest's. A key of base-62 digits, 0-9, A-Z, and a-z, that does not end in 0, of at most 128 digits, which orders the tasks by its bytes, and those with the same key by their IDs without the prefix, tsk_, compared by their bytes too: pick one between the keys of the tasks that it goes between, as V where there are none, 8 between 7 and 9, or 7V between 7 and 8. Without it, the task goes after the quest's last. */
+  order?: string;
+  /** The ID of the quest that the task is added to, which is not in the project's trash, which has fewer than 50 tasks that are not, and which is fixed once the task is created */
+  quest_id: string;
+}
+
+/** A command of the type quest_task.delete. */
+export interface QuestTaskDeleteCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: QuestTaskDeletePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "quest_task.delete";
+}
+
+/** The payload of a command of the type quest_task.delete. */
+export interface QuestTaskDeletePayload {
+  /** The task's ID */
+  id: string;
+}
+
+/** A command of the type quest_task.move. */
+export interface QuestTaskMoveCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: QuestTaskMovePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "quest_task.move";
+}
+
+/** The payload of a command of the type quest_task.move. */
+export interface QuestTaskMovePayload {
+  /** The task's ID */
+  id: string;
+  /** The task's place among its quest's. A key of base-62 digits, 0-9, A-Z, and a-z, that does not end in 0, of at most 128 digits, which orders the tasks by its bytes, and those with the same key by their IDs without the prefix, tsk_, compared by their bytes too: pick one between the keys of the tasks that it goes between, as V where there are none, 8 between 7 and 9, or 7V between 7 and 8. Without it, the task goes after the quest's last, or stays where it is if it is the last already that is not deleted. */
+  order?: string;
+}
+
+/** A command of the type quest_task.rename. */
+export interface QuestTaskRenameCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: QuestTaskRenamePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "quest_task.rename";
+}
+
+/** The payload of a command of the type quest_task.rename. */
+export interface QuestTaskRenamePayload {
+  /** The task's ID */
+  id: string;
+  /** The task's new name, of 1 to 100 characters, not all of them blank, without white space around it, and without control characters, bidirectional controls, and line separators among them. Its key stays as it is. */
+  name: string;
+}
+
+/** A command of the type quest_task.restore. */
+export interface QuestTaskRestoreCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: QuestTaskRestorePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "quest_task.restore";
+}
+
+/** The payload of a command of the type quest_task.restore. */
+export interface QuestTaskRestorePayload {
+  /** The task's ID */
+  id: string;
+}
+
+/** A command of the type quest_task.set_key. */
+export interface QuestTaskSetKeyCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: QuestTaskSetKeyPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "quest_task.set_key";
+}
+
+/** The payload of a command of the type quest_task.set_key. */
+export interface QuestTaskSetKeyPayload {
+  /** The task's ID */
+  id: string;
+  /** The task's new key: an identifier of the expression language (PRD §5.8.1): an ASCII letter or an underscore, then ASCII letters, digits, and underscores, of at most 64 characters, as find_the_oar, compared case by case, and not one of its reserved words, true, false, and, or, not, global, board, null, if, else, and elseif, which is answered with 422 key_invalid, and that no other task of the quest has, of those that are not in the project's trash, which is answered with 409 key_taken. The task keeps its ID. */
+  key: string;
+}
+
+/** A command of the type quest_task.set_optional. */
+export interface QuestTaskSetOptionalCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: QuestTaskSetOptionalPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "quest_task.set_optional";
+}
+
+/** The payload of a command of the type quest_task.set_optional. */
+export interface QuestTaskSetOptionalPayload {
+  /** The task's ID */
+  id: string;
+  /** Whether the quest completes itself without the task (PRD FR-QUEST-05) */
+  optional: boolean;
+}
+
 export interface ReadAllBody {
   /** The ID of the newest notification that the client shows, as the first of the list's first page: it and every notification of the account made before it are marked read, so that one that arrived after the client read the list stays unread, but for one of another project's batch that applied before through's and committed after the list was read */
   through: string;
@@ -4393,26 +4807,26 @@ export interface RestoredAccountBody {
 }
 
 export interface Result {
-  /** The ID of the entity's board: a node's, a connection's, or a board variable's, or a comment's target's, which may be the board itself. A global variable and a component have none, and nor does a comment on a global variable. */
+  /** The ID of the entity's board: a node's, a connection's, or a board variable's, or a comment's target's, which may be the board itself. A global variable, a component, and a quest have none, and nor does a comment on a global variable. */
   board_id?: string;
   /** The name of the entity's board, which a result has exactly when it has board_id */
   board_name?: string;
   /** The entity's ID */
   id: string;
-  /** The ID of the node that a client opens the result by: a node's own, the node that a connection leaves, or a comment's target's, a node target's own or the node that a connection target leaves. A variable and a component have none, and nor does a comment on a board or a variable. */
+  /** The ID of the node that a client opens the result by: a node's own, the node that a connection leaves, or a comment's target's, a node target's own or the node that a connection target leaves. A variable, a component, and a quest have none, and nor does a comment on a board or a variable. */
   node_id?: string;
   /** The title of the result's node, which may be empty, and which a result has exactly when it has node_id */
   node_title?: string;
-  /** Some of the first 10,000 characters of the entity's body, in parts, with the words that match a word of the query marked: from such a word on, up to 35 words, or, where fewer than 15 are left from it, up to 35 words that end those characters, the last of which may be a word that they cut; or else, where they hold no word that the query matched, as where it matched only the title, or only words of the body past them, the body's first 15 words, without a mark. A body of at most 15 words is whole. The body is a node's text, a connection's label, a variable's description, a component's key, description, and values of text, each on a line of its own, or a comment's body. An empty body has no part. */
+  /** Some of the first 10,000 characters of the entity's body, in parts, with the words that match a word of the query marked: from such a word on, up to 35 words, or, where fewer than 15 are left from it, up to 35 words that end those characters, the last of which may be a word that they cut; or else, where they hold no word that the query matched, as where it matched only the title, or only words of the body past them, the body's first 15 words, without a mark. A body of at most 15 words is whole. The body is a node's text, a connection's label, a variable's description, a component's key, description, and values of text, each on a line of its own, a comment's body, or a quest's key, description, and tasks' names and keys, each on a line of its own. An empty body has no part. */
   snippet: Array<Span>;
   /** The ID of the target of a comment's thread, which a result has exactly when it has target_type */
   target_id?: string;
   /** The kind of the target of a comment's thread, by which a client opens the thread: a node, a connection, a board, or a variable. Only a comment has one. */
   target_type?: "node" | "connection" | "board" | "variable";
-  /** The entity's title, whole, in parts, with the words that match a word of the query marked: a node's title, a variable's key, or a component's name. A connection and a comment have none, and an empty title no part. */
+  /** The entity's title, whole, in parts, with the words that match a word of the query marked: a node's title, a variable's key, or a component's or a quest's name. A connection and a comment have none, and an empty title no part. */
   title: Array<Span>;
-  /** The kind of the entity: a node, a connection, a variable, a component, or a comment */
-  type: "node" | "connection" | "variable" | "component" | "comment";
+  /** The kind of the entity: a node, a connection, a variable, a component, a comment, or a quest */
+  type: "node" | "connection" | "variable" | "component" | "comment" | "quest";
 }
 
 export interface RetentionBody {
@@ -4801,8 +5215,8 @@ export interface TrashItemBody {
   deleted_at: string;
   /** The entity's ID */
   id: string;
-  /** What the entity is: a board, a node, a variable, or a component (PRD FR-PROJ-06). The command of its kind, as board.restore, restores it with its ID as id. */
-  kind: "board" | "node" | "variable" | "component";
+  /** What the entity is: a board, a node, a variable, a component, or a quest (PRD FR-PROJ-06). The command of its kind, as board.restore, restores it with its ID as id. */
+  kind: "board" | "node" | "variable" | "component" | "quest";
   /** The entity's name, a node's title, which may be empty, or a variable's key */
   name: string;
   /** When the entity's time in the trash ends. The purge, which runs every hour, deletes it for good then; until it does, the entity can be restored. */
@@ -4921,7 +5335,7 @@ export interface UpdateWorkspaceBody {
 export interface Usage {
   /** The ID of the attribute definition of the component's attribute that the site reads or writes, in a list of a component's reads or writes, of which a site may read or write several, each listed once */
   attribute_id?: string;
-  /** The ID of the site's board. A component's description has none. */
+  /** The ID of the site's board. A component's or a quest's description has none. */
   board_id?: string;
   /** The name of the site's board, which a site has exactly when it has board_id */
   board_name?: string;
@@ -4931,12 +5345,14 @@ export interface Usage {
   component_id?: string;
   /** The ID of the connection of a connection's condition, on-traverse script, or label */
   connection_id?: string;
-  /** The ID of the site's node: the node of its script, text, or speaker, the node that its connection leaves, or its output's branch. A component's description has none. */
+  /** The ID of the site's node: the node of its script, text, or speaker, the node that its connection leaves, or its output's branch. A component's or a quest's description has none. */
   node_id?: string;
   /** The title of the site's node, which may be empty, and which a site has exactly when it has node_id */
   node_title?: string;
-  /** What the site is: a node's on-enter or on-exit script, its text, or its speaker; a connection's condition, its on-traverse script, or its label; a branch output's condition; or a component's description */
-  site: "node_on_enter" | "node_on_exit" | "node_text" | "node_speaker" | "connection_condition" | "connection_on_traverse" | "connection_label" | "branch_output_condition" | "component_description";
+  /** The ID of the quest of a quest's description */
+  quest_id?: string;
+  /** What the site is: a node's on-enter or on-exit script, its text, or its speaker; a connection's condition, its on-traverse script, or its label; a branch output's condition; or a component's or a quest's description */
+  site: "node_on_enter" | "node_on_exit" | "node_text" | "node_speaker" | "connection_condition" | "connection_on_traverse" | "connection_label" | "branch_output_condition" | "component_description" | "quest_description";
 }
 
 export interface UsageBody {
@@ -5437,7 +5853,7 @@ export interface Operations {
   /**
    * Apply batches of commands to a project
    *
-   * Applies a batch of commands to a project, every change of whose content is a command of a type that the body's schema describes, with its payload (PRD FR-API-03). The body is a batch, {"commands": [...]}, or a list of batches, {"batches": [{"commands": [...]}, ...]}. A batch applies whole, in one transaction, or not at all, and is one step of undo: its answer holds its undo, the commands that undo it, each with the revisions that it expects, which a client sends back as a batch, each with a command_id of its own, to undo it, and which is refused with 409 revision_conflict, applying nothing, if what the batch changed has changed since (PRD FR-EDIT-08). Each command is authorised by the signed-in user's role as its type's operation of the permission matrix needs (PRD §5.6), and a role that does not allow one refuses its batch with 403 insufficient_role, or owner_required; a change of a comment that only its author may make, an edit, a deletion, or a restoration of it, that another user sends refuses its batch with 403 author_required, whatever their role. The feedback of a playtest has no author: an edit of it is refused with that code whoever sends it, and a deletion or a restoration of it unless the user may create and revoke the project's playtest links (PRD FR-PLAY-07). A batch with a command that only a session may apply, as deleting or restoring the project, which an API token sends is refused with 403 session_required, whatever the token's scopes (PRD FR-AUTH-04). A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). Every expected_rev of a batch is checked against the entities as they are before the batch, and a stale one refuses it with 409 revision_conflict, whose details hold the entities' current revisions and states. An archived project refuses a batch with 409 project_archived, unless each of its commands applies to an archived project, as unarchiving, deleting, or restoring it does, and a batch that would take the workspace past a limit of its plan is refused with 409 limit_exceeded. A batch that unarchives the project applies to it whatever its other commands, as does one that restores it from the trash, unless the project is archived too, which it still is once restored, so that such a batch applies other commands only if it unarchives the project too, or they apply to an archived project; so the undo of a batch that archived or deleted the project with others applies. A batch that its schema, or its commands' own checks, refuse is answered with 422 validation_failed, whose details locate each problem, as body.commands[2].payload.name, as is a rich text of a payload that mentions a member (memberMention), which only a comment's body may, at the mention, as body.commands[0].payload.text.content[0].content[1]; a comment's body that mentions a user who cannot read the project is answered with 422 mention_no_access at the mention. A command may also refuse its batch for what the project's state makes of its payload, at the payload's field, as body.commands[0].payload.folder_id: with 422 validation_failed for a value that the state does not take, as the ID of a folder that the project does not have, or that is deleted, or with the code that the field's description names, as 422 slug_invalid for a slug that is not one, 409 slug_taken for a slug that another board has, 409 folder_not_empty for a folder to delete that holds folders, boards, variables, or components, 422 key_invalid for a key of a variable, a component type, an attribute definition, or a component that is not an identifier, 409 key_taken for a key that another entity of its scope has, 409 component_type_in_use for a component type to delete of which a component that is not in the trash is, 409 board_referenced for a board to delete whose nodes jumpers on other boards target, which the command does not confirm, whose details list them, or 409 branch_output_connected for a branch output to delete that connections leave, which the command does not confirm, whose details list them. A batch whose undo, the inverses of its commands as the operation log keeps them, each number without an exponent, would take more than 4 MiB, with the revisions that they expect, or would have more than 1000 commands, so that the batch that undoes it would not fit in a request, is refused with 422 validation_failed, whose details.reason is undo_too_large, at the command that takes it past: at its payload, as body.commands[3].payload, or at the field whose change the undo holds the values of, as body.commands[3].payload.type for an attribute.retype that would lose too much. The batch that undoes another is bounded alike, by its own undo, which writes again what the other's commands wrote, so the undo of a batch whose commands wrote more than 4 MiB, as several large descriptions over small ones, is refused so too, and is sent in smaller batches, each of which expects what it writes back, as the undo field describes.
+   * Applies a batch of commands to a project, every change of whose content is a command of a type that the body's schema describes, with its payload (PRD FR-API-03). The body is a batch, {"commands": [...]}, or a list of batches, {"batches": [{"commands": [...]}, ...]}. A batch applies whole, in one transaction, or not at all, and is one step of undo: its answer holds its undo, the commands that undo it, each with the revisions that it expects, which a client sends back as a batch, each with a command_id of its own, to undo it, and which is refused with 409 revision_conflict, applying nothing, if what the batch changed has changed since (PRD FR-EDIT-08). Each command is authorised by the signed-in user's role as its type's operation of the permission matrix needs (PRD §5.6), and a role that does not allow one refuses its batch with 403 insufficient_role, or owner_required; a change of a comment that only its author may make, an edit, a deletion, or a restoration of it, that another user sends refuses its batch with 403 author_required, whatever their role. The feedback of a playtest has no author: an edit of it is refused with that code whoever sends it, and a deletion or a restoration of it unless the user may create and revoke the project's playtest links (PRD FR-PLAY-07). A batch with a command that only a session may apply, as deleting or restoring the project, which an API token sends is refused with 403 session_required, whatever the token's scopes (PRD FR-AUTH-04). A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). Every expected_rev of a batch is checked against the entities as they are before the batch, and a stale one refuses it with 409 revision_conflict, whose details hold the entities' current revisions and states. An archived project refuses a batch with 409 project_archived, unless each of its commands applies to an archived project, as unarchiving, deleting, or restoring it does, and a batch that would take the workspace past a limit of its plan is refused with 409 limit_exceeded. A batch that unarchives the project applies to it whatever its other commands, as does one that restores it from the trash, unless the project is archived too, which it still is once restored, so that such a batch applies other commands only if it unarchives the project too, or they apply to an archived project; so the undo of a batch that archived or deleted the project with others applies. A batch that its schema, or its commands' own checks, refuse is answered with 422 validation_failed, whose details locate each problem, as body.commands[2].payload.name, as is a rich text of a payload that mentions a member (memberMention), which only a comment's body may, at the mention, as body.commands[0].payload.text.content[0].content[1]; a comment's body that mentions a user who cannot read the project is answered with 422 mention_no_access at the mention. A command may also refuse its batch for what the project's state makes of its payload, at the payload's field, as body.commands[0].payload.folder_id: with 422 validation_failed for a value that the state does not take, as the ID of a folder that the project does not have, or that is deleted, or with the code that the field's description names, as 422 slug_invalid for a slug that is not one, 409 slug_taken for a slug that another board has, 409 folder_not_empty for a folder to delete that holds folders, boards, variables, components, or quests, 422 key_invalid for a key of a variable, a component type, an attribute definition, a component, a quest, or a quest's task that is not an identifier, 409 key_taken for a key that another entity of its scope has, 409 component_type_in_use for a component type to delete of which a component that is not in the trash is, 409 board_referenced for a board to delete whose nodes jumpers on other boards target, which the command does not confirm, whose details list them, or 409 branch_output_connected for a branch output to delete that connections leave, which the command does not confirm, whose details list them. A batch whose undo, the inverses of its commands as the operation log keeps them, each number without an exponent, would take more than 4 MiB, with the revisions that they expect, or would have more than 1000 commands, so that the batch that undoes it would not fit in a request, is refused with 422 validation_failed, whose details.reason is undo_too_large, at the command that takes it past: at its payload, as body.commands[3].payload, or at the field whose change the undo holds the values of, as body.commands[3].payload.type for an attribute.retype that would lose too much. The batch that undoes another is bounded alike, by its own undo, which writes again what the other's commands wrote, so the undo of a batch whose commands wrote more than 4 MiB, as several large descriptions over small ones, is refused so too, and is sent in smaller batches, each of which expects what it writes back, as the undo field describes.
    *
    * A command_id is the client's, unique within the project, and makes the batch idempotent. A batch sent again, as when its answer was lost, is answered as it was the first time and applies nothing again, before the project's state and the workspace's limits are checked: the same batch, with the same commands in the same order, for as long as the workspace's retention of the idempotency records says, its retention.idempotency_hours, 24 at least, whether it applied or was refused with revision_conflict, project_archived, or limit_exceeded; after that, a batch whose commands applied is answered with the status already_applied, the seq that applied them, and the current revisions of the entities that they changed, as the operation log still holds those batches, which its compaction drops once they are older than the workspace's retention of the log (PRD FR-GDPR-03), and one that was refused is checked anew. So is any other batch whose commands were all applied before, however they are grouped. A batch with commands that were applied and commands that were not is refused with 422 idempotency_mismatch, which lists the applied ones, and applies nothing. A command's payload is not compared with the one that its ID was applied with. Any other refusal, as of the role, is checked anew when the batch is sent again.
    *
@@ -6055,7 +6471,7 @@ export interface Operations {
   /**
    * Duplicate a project
    *
-   * Copies the project into a new project of its workspace, with fresh IDs, and answers 201 with the copy, whose duplicated_from names the project (PRD FR-PROJ-01). The copy holds the project's draft as a content-only authoring export of it with its assets holds it: its folders, boards, variables, component types and components, nodes, connections, muted findings, and assets, outside the trash, and not its comments, play states, canvas annotations, or releases. It is made whole or not at all, in the request. An archived project may be duplicated, and its copy is not archived. Only an owner or an admin of the workspace may, and anyone else with a role on the project is answered with 403 insufficient_role. A name that its field does not allow is answered with 422 validation_failed, a workspace that has as many projects as its plan allows, or no room for the copy's assets, with 409 limit_exceeded or storage_limit_exceeded, and a project that the copy's import refuses, as one of more assets than an import takes, with 409 duplicate_refused. Until the instance's first-run setup has completed, the answer is 403 setup_required, unless STORYCREEP_ASSET_STORAGE names where files are stored. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Exports share a rate limit of 60 an hour for each IP address, and 30 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is export, and whose Retry-After header says how many seconds to wait.
+   * Copies the project into a new project of its workspace, with fresh IDs, and answers 201 with the copy, whose duplicated_from names the project (PRD FR-PROJ-01). The copy holds the project's draft as a content-only authoring export of it with its assets holds it: its folders, boards, variables, component types and components, quests, nodes, connections, muted findings, and assets, outside the trash, and not its comments, play states, canvas annotations, or releases. It is made whole or not at all, in the request. An archived project may be duplicated, and its copy is not archived. Only an owner or an admin of the workspace may, and anyone else with a role on the project is answered with 403 insufficient_role. A name that its field does not allow is answered with 422 validation_failed, a workspace that has as many projects as its plan allows, or no room for the copy's assets, with 409 limit_exceeded or storage_limit_exceeded, and a project that the copy's import refuses, as one of more assets than an import takes, with 409 duplicate_refused. Until the instance's first-run setup has completed, the answer is 403 setup_required, unless STORYCREEP_ASSET_STORAGE names where files are stored. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Exports share a rate limit of 60 an hour for each IP address, and 30 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is export, and whose Retry-After header says how many seconds to wait.
    */
   duplicateProject: {
     input: {
@@ -6615,6 +7031,24 @@ export interface Operations {
     };
   };
   /**
+   * Get a quest
+   *
+   * Returns a quest of the project, with its description and its tasks that are not in the project's trash, in their order. They change through the project's command endpoint, POST /api/v1/projects/{project_id}/commands, whose commands of the types quest.* and quest_task.* create, rename, rekey, describe, move, delete, and restore them, and say whether a quest completes itself and whether a task is optional. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). A quest that the project does not have, or that is in its trash, is answered with 404 not_found. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   */
+  getQuest: {
+    input: {
+      path: {
+        /** The project's ID */
+        project_id: string;
+        /** The quest's ID */
+        quest_id: string;
+      };
+    };
+    responses: {
+      200: Quest;
+    };
+  };
+  /**
    * Report whether the server can serve
    *
    * Answers 200 when the server has finished starting, the database has every migration applied, and the database answers. Otherwise it answers 503 with not_ready, and details.reason says why.
@@ -7140,7 +7574,7 @@ export interface Operations {
   /**
    * List a component's usages
    *
-   * Lists the sites of the project that use the component, as use says (PRD FR-COMP-04): the nodes whose speaker it is, the texts that mention it (PRD FR-TEXT-03), or the sites that read its attributes, or those that write them, each with the attribute that it reads or writes, and once for each of them that it reads or writes: the scripts and the conditions that read or assign its runtime attributes, and the texts whose value references show its attributes, runtime or not, as one that is no longer runtime is. A site of another component's attribute of the same definition, as mira.trust is of elara.trust's, is no usage of the component. Each usage names its site and the site's board and node, by which a client opens it: a node's script, text, or speaker is of the node, a connection's condition, script, or label of the node that the connection leaves, an output's condition of its branch, and a component's description of no board and no node. The usages are those of the sites that are not in the project's trash, in the order of their boards, their nodes, and the sites themselves. An expression that does not compile uses nothing, since it names what it names by keys that resolve to nothing, and a text uses what its value references show, and the components that it mentions, by their IDs, whatever becomes of their keys and names. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). A component that the project does not have, or that is in its trash, is answered with 404 not_found. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   * Lists the sites of the project that use the component, as use says (PRD FR-COMP-04): the nodes whose speaker it is, the texts that mention it (PRD FR-TEXT-03), or the sites that read its attributes, or those that write them, each with the attribute that it reads or writes, and once for each of them that it reads or writes: the scripts and the conditions that read or assign its runtime attributes, and the texts whose value references show its attributes, runtime or not, as one that is no longer runtime is. A site of another component's attribute of the same definition, as mira.trust is of elara.trust's, is no usage of the component. Each usage names its site and the site's board and node, by which a client opens it: a node's script, text, or speaker is of the node, a connection's condition, script, or label of the node that the connection leaves, an output's condition of its branch, and a component's or a quest's description of no board and no node. The usages are those of the sites that are not in the project's trash, in the order of their boards, their nodes, and the sites themselves. An expression that does not compile uses nothing, since it names what it names by keys that resolve to nothing, and a text uses what its value references show, and the components that it mentions, by their IDs, whatever becomes of their keys and names. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). A component that the project does not have, or that is in its trash, is answered with 404 not_found. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
    */
   listComponentUsages: {
     input: {
@@ -7244,7 +7678,7 @@ export interface Operations {
   /**
    * List a project's folders
    *
-   * Lists the project's folders that are not deleted, of boards, variables, and components, or of the kind that kind names, in the order of their IDs, oldest first. Each names its parent and its place among the parent's children, from which a client builds each kind's tree. They change through the project's command endpoint, POST /api/v1/projects/{project_id}/commands, whose commands of the types board.* and folder.* create, rename, move, delete, and restore them. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   * Lists the project's folders that are not deleted, of boards, variables, components, and quests, or of the kind that kind names, in the order of their IDs, oldest first. Each names its parent and its place among the parent's children, from which a client builds each kind's tree. They change through the project's command endpoint, POST /api/v1/projects/{project_id}/commands, whose commands of the types board.* and folder.* create, rename, move, delete, and restore them. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
    */
   listFolders: {
     input: {
@@ -7255,8 +7689,8 @@ export interface Operations {
       query?: {
         /** The next_cursor of the previous page; empty for the first page */
         cursor?: string;
-        /** What the folders hold: boards, variables, or components. Without it, folders of every kind. */
-        kind?: "board" | "variable" | "component";
+        /** What the folders hold: boards, variables, components, or quests. Without it, folders of every kind. */
+        kind?: "board" | "variable" | "component" | "quest";
         /** How many items the page holds at most */
         limit?: number;
       };
@@ -7548,6 +7982,28 @@ export interface Operations {
     };
   };
   /**
+   * List a project's quests
+   *
+   * Lists the project's quests that are not in its trash, each with its tasks that are not, in the order of their IDs, oldest first (PRD FR-QUEST-01). A project has at most 500, and a quest at most 50 tasks. Each names its folder and its place among the folder's children, from which a client builds the tree of folders of quests (GET /api/v1/projects/{project_id}/folders?kind=quest), but not its description, which the quest's own read returns. They change through the project's command endpoint, POST /api/v1/projects/{project_id}/commands, whose commands of the types quest.* and quest_task.* create, rename, rekey, describe, move, delete, and restore them, and say whether a quest completes itself and whether a task is optional. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   */
+  listQuests: {
+    input: {
+      path: {
+        /** The project's ID */
+        project_id: string;
+      };
+      query?: {
+        /** The next_cursor of the previous page; empty for the first page */
+        cursor?: string;
+        /** How many items the page holds at most */
+        limit?: number;
+      };
+    };
+    responses: {
+      200: PageQuestSummary;
+    };
+  };
+  /**
    * List the account's sessions
    *
    * Lists the signed-in account's active sessions, newest first, each with the IP address and user agent that it started with, and when it was last used. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). Requests that read share a rate limit of 1,200 a minute for each IP address, and 600 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
@@ -7614,7 +8070,7 @@ export interface Operations {
   /**
    * List a project's trash
    *
-   * Lists what is in the project's trash, the most recently deleted first: its boards, variables, and components, and, once they exist, its nodes, each with its kind. Each stays in the trash for as many days as the workspace's retention of its trash says, its retention.trash_days, 30 unless its owners or admins changed it from its deletion, until its purge_after, when a purge that runs every hour deletes it for good; until then, the command of its kind restores it where it was, as board.restore with its ID, through POST /api/v1/projects/{project_id}/commands. A board's variables are in the trash with it, unlisted, come back with it, and are purged with it, a variable of the board deleted on its own among them, which is listed, and restored only once its board is. A deleted folder is not listed: restoring a board restores the deleted folders above it, and the purge deletes a deleted folder once its time in the trash has passed and it holds nothing. Neither is a deleted component type or attribute definition: a type's definitions are in the trash with it, restoring a component restores its type, and the purge deletes a type once its time in the trash has passed and it holds no component. Nothing in the trash is in the project's other reads. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   * Lists what is in the project's trash, the most recently deleted first: its boards, its nodes, its variables, its components, and its quests, each with its kind. Each stays in the trash for as many days as the workspace's retention of its trash says, its retention.trash_days, 30 unless its owners or admins changed it from its deletion, until its purge_after, when a purge that runs every hour deletes it for good; until then, the command of its kind restores it where it was, as board.restore with its ID, through POST /api/v1/projects/{project_id}/commands. A board's variables are in the trash with it, unlisted, come back with it, and are purged with it, a variable of the board deleted on its own among them, which is listed, and restored only once its board is. A deleted folder is not listed: restoring a board restores the deleted folders above it, and the purge deletes a deleted folder once its time in the trash has passed and it holds nothing. Neither is a deleted component type or attribute definition: a type's definitions are in the trash with it, restoring a component restores its type, and the purge deletes a type once its time in the trash has passed and it holds no component. Nor is a deleted task of a quest: a quest's tasks are in the trash with it, come back with it, but for those that were deleted before it, and are purged with it. Nothing in the trash is in the project's other reads. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
    */
   listTrash: {
     input: {
@@ -7732,7 +8188,7 @@ export interface Operations {
   /**
    * List a variable's usages
    *
-   * Lists the sites of the project that read the variable, or those that write it, as access says (PRD FR-DEP-01): the scripts and the conditions that read it or assign it, a script that updates it, as with +=, both reading and writing it, and the texts whose value references show it, which read it. Each usage names its site and the site's board and node, by which a client opens it: a node's script, text, or speaker is of the node, a connection's condition, script, or label of the node that the connection leaves, an output's condition of its branch, and a component's description of no board and no node. The usages are those of the sites that are not in the project's trash, in the order of their boards, their nodes, and the sites themselves. An expression that does not compile uses nothing, since it names what it names by keys that resolve to nothing, and a text uses what its value references show, and the components that it mentions, by their IDs, whatever becomes of their keys and names. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). A variable that the project does not have, or that is in its trash, as one of a board in the trash is, is answered with 404 not_found. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   * Lists the sites of the project that read the variable, or those that write it, as access says (PRD FR-DEP-01): the scripts and the conditions that read it or assign it, a script that updates it, as with +=, both reading and writing it, and the texts whose value references show it, which read it. Each usage names its site and the site's board and node, by which a client opens it: a node's script, text, or speaker is of the node, a connection's condition, script, or label of the node that the connection leaves, an output's condition of its branch, and a component's or a quest's description of no board and no node. The usages are those of the sites that are not in the project's trash, in the order of their boards, their nodes, and the sites themselves. An expression that does not compile uses nothing, since it names what it names by keys that resolve to nothing, and a text uses what its value references show, and the components that it mentions, by their IDs, whatever becomes of their keys and names. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). A variable that the project does not have, or that is in its trash, as one of a board in the trash is, is answered with 404 not_found. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
    */
   listVariableUsages: {
     input: {
@@ -8487,7 +8943,7 @@ export interface Operations {
   /**
    * Search a project
    *
-   * Lists the project's nodes, connections, variables, components, and comments that are not in its trash whose titles or bodies hold a word that starts with each word of the query, compared without regard to case or diacritics (PRD FR-PROJ-03): a node's title and text, a connection's label, a variable's key and description, a component's name, key, description, and values of text, of the types string, text, and enum, and a comment's body, of a comment that is not deleted, of a thread whose target is not in the trash (FR-COMMENT-01). A text is searched as its author wrote it, without what its value references show or its mentions name, which the usage lists find (GET /api/v1/projects/{project_id}/variables/{variable_id}/usages and its twin for components), and a body as far as its first 100,000 characters. Each result names its kind, its board and its node, and a comment its thread's target, by which a client opens it, and its title and a snippet of its body's first 10,000 characters, each in parts, with the words that match a word of the query marked (AC2). The results are in the order of how well each word of the query matches them, a match in a title above one in a body, then of their kinds and IDs. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). A query that holds a control character is answered with 422 validation_failed at query.q, once the project is found. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   * Lists the project's nodes, connections, variables, components, comments, and quests that are not in its trash whose titles or bodies hold a word that starts with each word of the query, compared without regard to case or diacritics (PRD FR-PROJ-03): a node's title and text, a connection's label, a variable's key and description, a component's name, key, description, and values of text, of the types string, text, and enum, a comment's body, of a comment that is not deleted, of a thread whose target is not in the trash (FR-COMMENT-01), and a quest's name, key, and description, and the names and keys of its tasks that are not in the trash (FR-QUEST-01). A text is searched as its author wrote it, without what its value references show or its mentions name, which the usage lists find (GET /api/v1/projects/{project_id}/variables/{variable_id}/usages and its twin for components), and a body as far as its first 100,000 characters. Each result names its kind, its board and its node, and a comment its thread's target, by which a client opens it, and its title and a snippet of its body's first 10,000 characters, each in parts, with the words that match a word of the query marked (AC2). The results are in the order of how well each word of the query matches them, a match in a title above one in a body, then of their kinds and IDs. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). A query that holds a control character is answered with 422 validation_failed at query.q, once the project is found. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
    */
   searchProject: {
     input: {
@@ -8503,7 +8959,7 @@ export interface Operations {
         /** What to search for, of 1 to 200 characters, without control characters: each of its words must start a word of a result's title or body, compared without regard to case or diacritics, so that ela tru finds Elara trusts and zlut finds Žluťoučký. A query without a word, as one of punctuation alone, finds nothing. */
         q: string;
         /** A kind of entity: only the results of that kind are listed. Without it, those of every kind. */
-        type?: "node" | "connection" | "variable" | "component" | "comment";
+        type?: "node" | "connection" | "variable" | "component" | "comment" | "quest";
       };
     };
     responses: {
@@ -8864,6 +9320,7 @@ export const routes = {
   getProject: { method: "GET", path: "/api/v1/projects/{project_id}" },
   getProjectImport: { method: "GET", path: "/api/v1/workspaces/{workspace_id}/project-imports/{import_id}" },
   getProjectStatistics: { method: "GET", path: "/api/v1/projects/{project_id}/statistics" },
+  getQuest: { method: "GET", path: "/api/v1/projects/{project_id}/quests/{quest_id}" },
   getReadiness: { method: "GET", path: "/readyz" },
   getSession: { method: "GET", path: "/api/v1/auth/session" },
   getSetup: { method: "GET", path: "/api/v1/setup" },
@@ -8909,6 +9366,7 @@ export const routes = {
   listProjectMembers: { method: "GET", path: "/api/v1/projects/{project_id}/members" },
   listProjectTokens: { method: "GET", path: "/api/v1/projects/{project_id}/tokens" },
   listProjects: { method: "GET", path: "/api/v1/workspaces/{workspace_id}/projects" },
+  listQuests: { method: "GET", path: "/api/v1/projects/{project_id}/quests" },
   listSessions: { method: "GET", path: "/api/v1/auth/sessions" },
   listSnapshots: { method: "GET", path: "/api/v1/projects/{project_id}/snapshots" },
   listTags: { method: "GET", path: "/api/v1/projects/{project_id}/tags" },

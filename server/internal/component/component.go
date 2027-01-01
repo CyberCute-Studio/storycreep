@@ -63,6 +63,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/ident"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/input"
+	"github.com/CyberCute-Studio/storycreep/server/internal/keys"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
 	"github.com/CyberCute-Studio/storycreep/server/internal/richtext"
 	"github.com/CyberCute-Studio/storycreep/server/internal/value"
@@ -649,7 +650,7 @@ func checkTarget(to Target) input.FieldErrors {
 // moment, that of the read's start (project.Service.ReadSnapshot). It returns
 // the errors of project.Service.Get first, ErrNotFound if the project has no
 // such component outside its trash, and the refusal that the change refuses
-// the key with (checkKey), which wraps an *ident.Error for a key that is no
+// the key with (keys.Check), which wraps an *ident.Error for a key that is no
 // identifier, and ErrKeyTaken for a key that another component of the
 // project has.
 func (s *Service) RenamePreview(ctx context.Context, actor commands.Actor, projectID, componentID ids.UUID,
@@ -666,7 +667,7 @@ func (s *Service) RenamePreview(ctx context.Context, actor commands.Actor, proje
 			return fmt.Errorf("component: read the component: %w", err)
 		}
 		c := queries.Component(row.LiveComponent)
-		if err := checkKey(ctx, componentKeyOwner(q, ws, project), "key", key, c.ID, "component"); err != nil {
+		if err := keys.Check(ctx, componentKeyOwner(q, ws, project), "key", key, c.ID, "component"); err != nil {
 			return err
 		}
 		out, err = expression.Preview(ctx, q, ws, project, rekey(c, key), qualified, after, limit)
@@ -687,7 +688,7 @@ func (s *Service) RenamePreview(ctx context.Context, actor commands.Actor, proje
 // read's start (project.Service.ReadSnapshot). It returns the errors of
 // project.Service.Get first, ErrTypeNotFound if the type is in the project's
 // trash, ErrAttributeNotFound if the type has no such definition outside the
-// trash, and the refusal that the change refuses the key with (checkKey),
+// trash, and the refusal that the change refuses the key with (keys.Check),
 // which wraps an *ident.Error for a key that is no identifier, and
 // ErrKeyTaken for a key that another definition of the type has.
 func (s *Service) AttributeRenamePreview(ctx context.Context, actor commands.Actor, projectID, typeID,
@@ -709,7 +710,7 @@ func (s *Service) AttributeRenamePreview(ctx context.Context, actor commands.Act
 			return ErrAttributeNotFound
 		}
 		a := row.AttributeDef
-		if err := checkKey(ctx, attributeKeyOwner(q, ws, project, a.ComponentTypeID), "key", key, a.ID,
+		if err := keys.Check(ctx, attributeKeyOwner(q, ws, project, a.ComponentTypeID), "key", key, a.ID,
 			"attribute definition of the type"); err != nil {
 			return err
 		}

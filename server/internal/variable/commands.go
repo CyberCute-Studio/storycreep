@@ -131,9 +131,9 @@ type idPayload struct {
 // revisions a command expects as it does any entity's, and its commands, each
 // of which changes the project's draft, so that an API token needs
 // project:write for it (FR-AUTH-04), and its role "Manage variables,
-// components, component types" (§5.6). The variable's commands refer to its
-// board and its folder, so r has the board and the folder registered already
-// (board.Register).
+// components, component types, quests, host functions" (§5.6). The variable's
+// commands refer to its board and its folder, so r has the board and the
+// folder registered already (board.Register).
 func Register(r *commands.Registry) {
 	commands.RegisterEntity(r, commands.Entity{
 		Kind: ids.Variable,

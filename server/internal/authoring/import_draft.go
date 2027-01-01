@@ -19,6 +19,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/orderkey"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
 	"github.com/CyberCute-Studio/storycreep/server/internal/published"
+	"github.com/CyberCute-Studio/storycreep/server/internal/quest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/richtext"
 	"github.com/CyberCute-Studio/storycreep/server/internal/schemaversion"
 	"github.com/CyberCute-Studio/storycreep/server/internal/serializer"
@@ -32,9 +33,9 @@ import (
 // data is registered in both directions (plan item 84, standing checklist).
 var importedTables = map[string]bool{
 	"project": true, "folder": true, "board": true, "variable": true, "component_type": true, "attribute_def": true,
-	"component": true, "attribute_value": true, "node": true, "branch_output": true, "connection": true,
-	"expression": true, "validation_mute": true, "annotation": true, "comment": true, "play_state": true,
-	"snapshot": true, "snapshot_file": true, "asset": true,
+	"component": true, "attribute_value": true, "quest": true, "quest_task": true, "node": true,
+	"branch_output": true, "connection": true, "expression": true, "validation_mute": true, "annotation": true,
+	"comment": true, "play_state": true, "snapshot": true, "snapshot_file": true, "asset": true,
 }
 
 // archivedSettings are the settings that a draft's project section holds.
@@ -59,8 +60,8 @@ func (c *archived) settings() (archivedSettings, error) {
 // buildFromRelease fills the draft's sections from the files of the release
 // that an archive of a release holds, at the version of package published's
 // types: what a release has of the draft, since it keeps no folders, no
-// descriptions of components, and none of the other data that only a draft
-// holds (FR-DATA-01, plan note N90).
+// descriptions of components, no quests, and none of the other data that only
+// a draft holds (FR-DATA-01, plan note N90).
 func (c *archived) buildFromRelease(files schemaversion.Files) error {
 	decode := func(path string, v any) error {
 		data, ok := files[path]
@@ -310,11 +311,11 @@ type expressionKey struct{ owner, field string }
 
 // applyDraft creates the draft's entities in an order in which each finds what
 // it refers to: folders from the top down, boards, variables, component types
-// and their definitions, components, nodes, branch outputs, connections, and
-// annotations, and then what refers back: jumpers' targets, boards' entry
-// nodes, and the project's settings. Each expression's source goes with its
-// owner, and the pipeline's derivation compiles it once all of them are in, so
-// the ASTs of an archive are never read (FR-DATA-01).
+// and their definitions, components, quests and their tasks, nodes, branch
+// outputs, connections, and annotations, and then what refers back: jumpers'
+// targets, boards' entry nodes, and the project's settings. Each expression's
+// source goes with its owner, and the pipeline's derivation compiles it once
+// all of them are in, so the ASTs of an archive are never read (FR-DATA-01).
 func applyDraft(ctx context.Context, t *commands.Tx, c *archived) error {
 	p := parts{ctx: ctx, tx: t}
 	sources := make(map[expressionKey]string, len(c.expressions))
@@ -395,6 +396,22 @@ func applyDraft(ctx context.Context, t *commands.Tx, c *archived) error {
 		}
 		if err := p.apply("components", x.ID, component.Create, payload); err != nil {
 			return err
+		}
+	}
+	for _, x := range c.quests {
+		payload := quest.CreatePayload{ID: x.ID, Name: x.Name, Key: x.Key, CompletesItself: &x.CompletesItself,
+			FolderID: x.FolderID, Order: x.Order}
+		if payload.Description, err = docOf("quests", x.ID, x.Description); err != nil {
+			return err
+		}
+		if err := p.apply("quests", x.ID, quest.Create, payload); err != nil {
+			return err
+		}
+		for _, k := range x.Tasks {
+			if err := p.apply("quests", k.ID, quest.CreateTask, quest.CreateTaskPayload{ID: k.ID, QuestID: x.ID,
+				Name: k.Name, Key: k.Key, Optional: k.Optional, Order: k.Order}); err != nil {
+				return err
+			}
 		}
 	}
 	for _, n := range c.nodes {

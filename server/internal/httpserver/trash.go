@@ -44,8 +44,8 @@ func registerTrash(m *api.Mux, items *trash.Service) {
 		Method:      http.MethodGet,
 		Path:        "/api/v1/projects/{project_id}/trash",
 		Summary:     "List a project's trash",
-		Description: "Lists what is in the project's trash, the most recently deleted first: its boards, " +
-			"variables, and components, and, once they exist, its nodes, each with its kind. Each stays in the " +
+		Description: "Lists what is in the project's trash, the most recently deleted first: its boards, its " +
+			"nodes, its variables, its components, and its quests, each with its kind. Each stays in the " +
 			"trash for " + trashDaysDoc + " from its deletion, until its purge_after, when a purge " +
 			"that runs every hour deletes it for good; until then, the command of its kind restores it where it " +
 			"was, as board.restore with its ID, through POST /api/v1/projects/{project_id}/commands. A board's " +
@@ -55,7 +55,9 @@ func registerTrash(m *api.Mux, items *trash.Service) {
 			"deletes a deleted folder once its time in the trash has passed and it holds " +
 			"nothing. Neither is a deleted component type or attribute definition: a type's definitions are in the " +
 			"trash with it, restoring a component restores its type, and the purge deletes a type once its " +
-			"time in the trash has passed and it holds no component. Nothing in the trash is in the " +
+			"time in the trash has passed and it holds no component. Nor is a deleted task of a quest: a quest's " +
+			"tasks are in the trash with it, come back with it, but for those that were deleted before it, and are " +
+			"purged with it. Nothing in the trash is in the " +
 			"project's other reads." +
 			projectNotFoundDoc + tokenNotFoundDoc + tokenAuthDoc(scope.ProjectRead),
 		Tags: []string{"Trash"},

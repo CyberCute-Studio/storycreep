@@ -448,7 +448,7 @@ const textsNaming = `-- name: TextsNaming :many
 SELECT DISTINCT r.node_id, r.connection_id
 FROM expression_ref r
 WHERE r.workspace_id = $1 AND r.project_id = $2 AND r.expression_id IS NULL
-    AND r.component_id IS NULL AND (
+    AND r.component_id IS NULL AND r.quest_id IS NULL AND (
         r.target_kind = 'variable' AND r.target_id = ANY($3::uuid[])
         OR r.target_kind = 'component' AND r.target_id = ANY($4::uuid[])
         OR r.target_kind = 'attribute' AND r.target_id = ANY($5::uuid[])
@@ -509,7 +509,8 @@ const textsNamingDefinitions = `-- name: TextsNamingDefinitions :many
 SELECT DISTINCT r.node_id, r.connection_id
 FROM expression_ref r
 WHERE r.workspace_id = $1 AND r.project_id = $2 AND r.expression_id IS NULL
-    AND r.component_id IS NULL AND r.target_kind = 'attribute' AND r.attribute_def_id = ANY($3::uuid[])
+    AND r.component_id IS NULL AND r.quest_id IS NULL AND r.target_kind = 'attribute'
+    AND r.attribute_def_id = ANY($3::uuid[])
 `
 
 type TextsNamingDefinitionsParams struct {
@@ -558,7 +559,7 @@ const textsNamingMissing = `-- name: TextsNamingMissing :many
 SELECT DISTINCT r.node_id, r.connection_id
 FROM expression_ref r
 WHERE r.workspace_id = $1 AND r.project_id = $2 AND r.expression_id IS NULL
-    AND r.component_id IS NULL AND (
+    AND r.component_id IS NULL AND r.quest_id IS NULL AND (
         r.target_kind = 'variable' AND NOT EXISTS (
             SELECT 1 FROM variable v WHERE v.workspace_id = r.workspace_id AND v.project_id = r.project_id
                 AND v.id = r.target_id

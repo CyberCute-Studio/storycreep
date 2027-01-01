@@ -20,11 +20,11 @@ const Name = "text_references"
 // Register registers in r the derivation that replaces, once every command of
 // a batch has applied, the rows of the index of the texts that the batch may
 // have changed: the body of each node, the label of each connection, and the
-// description of each component that a command of the batch changed, but for
-// the changes that commands of textNeutral types alone made. It changes no
-// entity's revision, as the index is no part of what the API shows of one.
-// Register it after expression.Register, whose derivation's changes of the
-// owners of expressions it passes over.
+// description of each component and each quest that a command of the batch
+// changed, but for the changes that commands of textNeutral types alone made.
+// It changes no entity's revision, as the index is no part of what the API
+// shows of one. Register it after expression.Register, whose derivation's
+// changes of the owners of expressions it passes over.
 func Register(r *commands.Registry) {
 	commands.RegisterDerivation(r, commands.Derivation{Name: Name, Derive: derive})
 }
@@ -43,10 +43,10 @@ func Register(r *commands.Registry) {
 // checks that each is a registered type.
 var SourceRewrites = []commands.Type{"variable.rename", "component.set_key", "attribute.set_key"}
 
-// textNeutral are the types of command that change a node, a connection, or
-// a component, but none of their texts, those of SourceRewrites and the
-// mutes of the validation's findings among them (package validation), and the
-// name of the derivation that compiles expressions (expression.Name,
+// textNeutral are the types of command that change a node, a connection, a
+// component, or a quest, but none of their texts, those of SourceRewrites and
+// the mutes of the validation's findings among them (package validation), and
+// the name of the derivation that compiles expressions (expression.Name,
 // which this package cannot import, as package expression imports it), which
 // changes their owners' revisions alone. derive passes over a change that
 // these alone made, so that moving a selection of 2,000 nodes, or adding an
@@ -65,16 +65,17 @@ var textNeutral = append([]commands.Type{
 	"component.delete", "component.restore",
 	"attribute.create", "attribute.rename", "attribute.set_default", "attribute.set_runtime",
 	"attribute.set_options", "attribute.retype", "attribute.move", "attribute.delete", "attribute.restore",
+	"quest.rename", "quest.set_key", "quest.set_completes_itself", "quest.move", "quest.delete", "quest.restore",
 	"validation.mute", "validation.unmute",
 }, SourceRewrites...)
 
 // derive replaces the rows of the index of the texts of the nodes, the
-// connections, and the components that changed holds, but of those that the
-// commands of textNeutral types alone changed: what their value references
-// and mentions name now, which a text that changed holds, and one that did
-// not holds as it did.
+// connections, the components, and the quests that changed holds, but of those
+// that the commands of textNeutral types alone changed: what their value
+// references and mentions name now, which a text that changed holds, and one
+// that did not holds as it did.
 func derive(ctx context.Context, tx *commands.Tx, changed []commands.Change) error {
-	var nodes, connections, components []pgtype.UUID
+	var nodes, connections, components, quests []pgtype.UUID
 	for c := range ChangedTexts(slices.Values(changed)) {
 		switch c.Kind {
 		case ids.Node:
@@ -83,22 +84,25 @@ func derive(ctx context.Context, tx *commands.Tx, changed []commands.Change) err
 			connections = append(connections, nullUUID(c.ID))
 		case ids.Component:
 			components = append(components, nullUUID(c.ID))
+		case ids.Quest:
+			quests = append(quests, nullUUID(c.ID))
 		}
 	}
-	if len(nodes) == 0 && len(connections) == 0 && len(components) == 0 {
+	if len(nodes) == 0 && len(connections) == 0 && len(components) == 0 && len(quests) == 0 {
 		return nil
 	}
 	q := queries.New(tx)
 	ws, project := nullUUID(tx.WorkspaceID()), nullUUID(tx.ProjectID())
 	refs, err := q.TextReferences(ctx, queries.TextReferencesParams{WorkspaceID: ws, ProjectID: project,
-		NodeIds: list(nodes), ConnectionIds: list(connections), ComponentIds: list(components)})
+		NodeIds: list(nodes), ConnectionIds: list(connections), ComponentIds: list(components),
+		QuestIds: list(quests)})
 	if err != nil {
 		return fmt.Errorf("dependency: read what the texts name: %w", err)
 	}
 	// The sites of the texts that name something, each once, by their
-	// owners' kinds and UUIDs, since a node, a connection, and a component
-	// may share a UUID, as a client chooses their IDs, in the order of their
-	// first reference.
+	// owners' kinds and UUIDs, since a node, a connection, a component, and a
+	// quest may share a UUID, as a client chooses their IDs, in the order of
+	// their first reference.
 	at := map[commands.Ref]int{}
 	var sites []Site
 	for _, r := range refs {
@@ -107,8 +111,8 @@ func derive(ctx context.Context, tx *commands.Tx, changed []commands.Change) err
 			return err
 		}
 		s := Site{Node: r.NodeID.Bytes, Connection: r.ConnectionID.Bytes, Component: r.ComponentID.Bytes,
-			Board: r.BoardID.Bytes}
-		owner := textOwner(r.NodeID, r.ConnectionID, r.ComponentID)
+			Quest: r.QuestID.Bytes, Board: r.BoardID.Bytes}
+		owner := textOwner(r.NodeID, r.ConnectionID, r.ComponentID, r.QuestID)
 		i, ok := at[owner]
 		if !ok {
 			i = len(sites)
@@ -122,7 +126,7 @@ func derive(ctx context.Context, tx *commands.Tx, changed []commands.Change) err
 	}
 	return replace(ctx, q, queries.DeleteReferencesParams{WorkspaceID: ws, ProjectID: project,
 		ExpressionIds: list(nil), NodeIds: list(nodes), ConnectionIds: list(connections),
-		ComponentIds: list(components)}, sites)
+		ComponentIds: list(components), QuestIds: list(quests)}, sites)
 }
 
 // neutralTexts holds the types of textNeutral, which ChangedTexts looks the
@@ -135,20 +139,20 @@ var neutralTexts = func() map[commands.Type]bool {
 	return m
 }()
 
-// ChangedTexts yields the nodes, the connections, and the components of
-// changed whose texts the batch's commands may have changed, with their
-// latest revisions, as a derivation reads them (commands.Derivation.Derive,
-// commands.Tx.Changes): each that a command of a type that is not
-// textNeutral changed, whose rows of the index derive replaces, and which a
-// command's Apply that reads what the texts name before the batch is indexed
-// reads anew (TextsUsing), so that both read the same texts anew, and whose
-// words and characters package statistics counts again, so that one list
-// says which commands change a text.
+// ChangedTexts yields the nodes, the connections, the components, and the
+// quests of changed whose texts the batch's commands may have changed, with
+// their latest revisions, as a derivation reads them
+// (commands.Derivation.Derive, commands.Tx.Changes): each that a command of a
+// type that is not textNeutral changed, whose rows of the index derive
+// replaces, and which a command's Apply that reads what the texts name before
+// the batch is indexed reads anew (TextsUsing), so that both read the same
+// texts anew, and whose words and characters package statistics counts again,
+// so that one list says which commands change a text.
 func ChangedTexts(changed iter.Seq[commands.Change]) iter.Seq[commands.Revision] {
 	return func(yield func(commands.Revision) bool) {
 		for c := range changed {
 			switch {
-			case c.Kind != ids.Node && c.Kind != ids.Connection && c.Kind != ids.Component,
+			case c.Kind != ids.Node && c.Kind != ids.Connection && c.Kind != ids.Component && c.Kind != ids.Quest,
 				!slices.ContainsFunc(c.By, func(t commands.Type) bool { return !neutralTexts[t] }):
 				continue
 			}

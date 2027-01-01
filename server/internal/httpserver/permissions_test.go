@@ -795,6 +795,15 @@ var permissionMatrix = []struct {
 					return call(f.s.main, http.MethodGet, componentUsagesPath(p, f.component(t, p, f.componentType(t, p)),
 						"speaker"), nil, si.header(false))
 				}},
+			{name: "list a project's quests", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodGet, questsPath(f.project(t, "")), nil, si.header(false))
+				}},
+			{name: "read a quest", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					p := f.project(t, "")
+					return call(f.s.main, http.MethodGet, questPath(p, f.quest(t, p)), nil, si.header(false))
+				}},
 			{name: "read the dependencies between a project's boards", project: true, success: http.StatusOK,
 				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
 					return call(f.s.main, http.MethodGet, dependenciesPath(f.project(t, "")), nil, si.header(false))
@@ -1205,7 +1214,7 @@ var permissionMatrix = []struct {
 		},
 	},
 	{
-		row:     "Manage variables, components, component types, host functions",
+		row:     "Manage variables, components, component types, quests, host functions",
 		op:      authz.ManageVariablesAndComponents,
 		allowed: [5]bool{true, true, true, false, false},
 		ops: []matrixOp{
@@ -1246,6 +1255,25 @@ var permissionMatrix = []struct {
 					p := f.project(t, "")
 					return call(f.s.main, http.MethodPost, commandsPath(p), commandBatch(t, wireCommand{
 						Type: "variable.delete", Payload: map[string]string{"id": f.variable(t, p)}}), si.header(true))
+				}},
+			{name: "create a quest", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodPost, commandsPath(f.project(t, "")), commandBatch(t,
+						wireCommand{Type: "quest.create", Payload: map[string]string{
+							"id": newQuestID(), "name": "The ferryman's debt"}}), si.header(true))
+				}},
+			{name: "add a task to a quest", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					p := f.project(t, "")
+					return call(f.s.main, http.MethodPost, commandsPath(p), commandBatch(t, wireCommand{
+						Type: "quest_task.create", Payload: map[string]string{"id": newQuestTaskID(),
+							"quest_id": f.quest(t, p), "name": "Find the oar"}}), si.header(true))
+				}},
+			{name: "delete a quest", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					p := f.project(t, "")
+					return call(f.s.main, http.MethodPost, commandsPath(p), commandBatch(t, wireCommand{
+						Type: "quest.delete", Payload: map[string]string{"id": f.quest(t, p)}}), si.header(true))
 				}},
 			{name: "create a component type", project: true, success: http.StatusOK,
 				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
@@ -1889,6 +1917,7 @@ func routeParams(t *testing.T, f *rolesFixture) map[string]string {
 		"component_type_id": ct,
 		"attribute_id":      f.attribute(t, p, ct),
 		"component_id":      f.component(t, p, ct),
+		"quest_id":          f.quest(t, p),
 		"node_id":           f.node(t, p),
 		"connection_id":     f.connection(t, p),
 		"annotation_id":     f.annotation(t, p),
@@ -2107,6 +2136,8 @@ var commandCapabilities = map[string]authz.Operation{
 	"node":           authz.EditContent,
 	"play_state":     authz.EditContent,
 	"project":        authz.ChangeProjectSettings,
+	"quest":          authz.ManageVariablesAndComponents,
+	"quest_task":     authz.ManageVariablesAndComponents,
 	"validation":     authz.EditContent,
 	"variable":       authz.ManageVariablesAndComponents,
 }

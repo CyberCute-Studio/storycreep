@@ -134,6 +134,9 @@ func (s *Service) read(ctx context.Context, row queries.AuthoringExport) (*conte
 			if err != nil {
 				return err
 			}
+			if items == 0 && sec.omitted != nil && sec.omitted(r) {
+				continue
+			}
 			data, err := marshal(v)
 			if err != nil {
 				return fmt.Errorf("authoring: write the section %s: %w", sec.Name, err)

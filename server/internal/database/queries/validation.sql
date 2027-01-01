@@ -62,22 +62,28 @@ WHERE workspace_id = @workspace_id AND project_id = @project_id AND expression_i
 
 -- name: ValidationTextReferences :many
 -- ValidationTextReferences returns the value references and the mentions of
--- the texts of the project's nodes, connections, and components, in the
--- trash or not, read from the texts themselves, as TextReferences reads
+-- the texts of the project's nodes, connections, components, and quests, in
+-- the trash or not, read from the texts themselves, as TextReferences reads
 -- them, each inline node's JSON with the text's owner: what a text refers
 -- to, whether or not the index holds it.
-SELECT n.id AS node_id, NULL::uuid AS connection_id, NULL::uuid AS component_id, r.inline::jsonb AS inline
+SELECT n.id AS node_id, NULL::uuid AS connection_id, NULL::uuid AS component_id, NULL::uuid AS quest_id,
+    r.inline::jsonb AS inline
 FROM node n, jsonb_path_query(n.text, 'strict $.**?(@.type == "valueRef" || @.type == "mention")') AS r (inline)
 WHERE n.workspace_id = @workspace_id AND n.project_id = @project_id AND n.text IS NOT NULL
 UNION ALL
-SELECT NULL, c.id, NULL, r.inline
+SELECT NULL, c.id, NULL, NULL, r.inline
 FROM connection c, jsonb_path_query(c.label, 'strict $.**?(@.type == "valueRef" || @.type == "mention")') AS r (inline)
 WHERE c.workspace_id = @workspace_id AND c.project_id = @project_id
 UNION ALL
-SELECT NULL, NULL, m.id, r.inline
+SELECT NULL, NULL, m.id, NULL, r.inline
 FROM component m,
     jsonb_path_query(m.description, 'strict $.**?(@.type == "valueRef" || @.type == "mention")') AS r (inline)
-WHERE m.workspace_id = @workspace_id AND m.project_id = @project_id;
+WHERE m.workspace_id = @workspace_id AND m.project_id = @project_id
+UNION ALL
+SELECT NULL, NULL, NULL, u.id, r.inline
+FROM quest u,
+    jsonb_path_query(u.description, 'strict $.**?(@.type == "valueRef" || @.type == "mention")') AS r (inline)
+WHERE u.workspace_id = @workspace_id AND u.project_id = @project_id;
 
 -- name: ValidationVariables :many
 -- ValidationVariables returns the project's variables that are not in its
@@ -89,6 +95,11 @@ SELECT id, key, board_id FROM live_variable WHERE workspace_id = @workspace_id A
 -- ValidationComponents returns the IDs of the project's components that are
 -- not in its trash, each with its type.
 SELECT id, component_type_id FROM live_component WHERE workspace_id = @workspace_id AND project_id = @project_id;
+
+-- name: ValidationQuests :many
+-- ValidationQuests returns the IDs of the project's quests that are not in
+-- its trash, whose descriptions the rules read.
+SELECT id FROM live_quest WHERE workspace_id = @workspace_id AND project_id = @project_id;
 
 -- name: ValidationAttributeDefs :many
 -- ValidationAttributeDefs returns the IDs of the project's attribute

@@ -50,7 +50,7 @@ WHERE c.workspace_id = @workspace_id AND c.project_id = @project_id AND c.id = A
 SELECT DISTINCT r.node_id, r.connection_id
 FROM expression_ref r
 WHERE r.workspace_id = @workspace_id AND r.project_id = @project_id AND r.expression_id IS NULL
-    AND r.component_id IS NULL AND (
+    AND r.component_id IS NULL AND r.quest_id IS NULL AND (
         r.target_kind = 'variable' AND r.target_id = ANY(@variable_ids::uuid[])
         OR r.target_kind = 'component' AND r.target_id = ANY(@named_ids::uuid[])
         OR r.target_kind = 'attribute' AND r.target_id = ANY(@keyed_ids::uuid[])
@@ -71,7 +71,8 @@ WHERE r.workspace_id = @workspace_id AND r.project_id = @project_id AND r.expres
 SELECT DISTINCT r.node_id, r.connection_id
 FROM expression_ref r
 WHERE r.workspace_id = @workspace_id AND r.project_id = @project_id AND r.expression_id IS NULL
-    AND r.component_id IS NULL AND r.target_kind = 'attribute' AND r.attribute_def_id = ANY(@attribute_ids::uuid[]);
+    AND r.component_id IS NULL AND r.quest_id IS NULL AND r.target_kind = 'attribute'
+    AND r.attribute_def_id = ANY(@attribute_ids::uuid[]);
 
 -- name: TextsNamingMissing :many
 -- TextsNamingMissing returns the nodes and the connections of the project,
@@ -83,7 +84,7 @@ WHERE r.workspace_id = @workspace_id AND r.project_id = @project_id AND r.expres
 SELECT DISTINCT r.node_id, r.connection_id
 FROM expression_ref r
 WHERE r.workspace_id = @workspace_id AND r.project_id = @project_id AND r.expression_id IS NULL
-    AND r.component_id IS NULL AND (
+    AND r.component_id IS NULL AND r.quest_id IS NULL AND (
         r.target_kind = 'variable' AND NOT EXISTS (
             SELECT 1 FROM variable v WHERE v.workspace_id = r.workspace_id AND v.project_id = r.project_id
                 AND v.id = r.target_id

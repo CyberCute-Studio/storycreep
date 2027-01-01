@@ -34,7 +34,7 @@
   "error.export_in_progress": "You already have an export of this project on its way. Wait for it to finish before you start another.",
   "error.export_not_ready": "This export has no file to download: it is still being built, or its build failed.",
   "error.feature_unavailable": "The workspace's plan does not include this.",
-  "error.folder_not_empty": "This folder still holds folders, boards, variables, or components. Move them out of it, or delete them, first.",
+  "error.folder_not_empty": "This folder still holds folders, boards, variables, components, or quests. Move them out of it, or delete them, first.",
   "error.idempotency_mismatch": "Some of these changes were saved already and others were not, so none of them was saved.",
   "error.image_invalid": "The file is not an image that can be uploaded.",
   "error.image_invalid.dimensions": "The image is too large: it may have at most {pixels, number} pixels, and {side, number} on each side.",
@@ -143,7 +143,7 @@
   "validation.node_empty": "This element has no text, and no connection leaves it.",
   "validation.node_unreachable": "The flow never reaches this node from the entry of any board, whatever the conditions.",
   "validation.port_unconnected": "No connection leaves this output, so the flow ends here when the branch picks it.",
-  "validation.ref_dangling": "{reason, select, scope {This shows a variable of another board, which only that board can read.} runtime {This shows a component's attribute that is not runtime, which the game's state does not hold.} other {This refers to {target, select, variable {a variable} attribute {a component's attribute} component {a component} node {a node} board {a board} other {something}} that was deleted, or that does not exist.}}",
+  "validation.ref_dangling": "{reason, select, scope {This shows a variable of another board, which only that board can read.} quest {This shows a board's variable, which only that board can read, as a quest belongs to no board.} runtime {This shows a component's attribute that is not runtime, which the game's state does not hold.} other {This refers to {target, select, variable {a variable} attribute {a component's attribute} component {a component} node {a node} board {a board} other {something}} that was deleted, or that does not exist.}}",
   "validation.speaker_missing": "This line of dialogue has no speaker.",
   "validation.var_read_never_written": "The variable {key} is read, but nothing assigns it, so it always holds its default.",
   "validation.var_written_never_read": "The variable {key} is assigned, but nothing reads it."

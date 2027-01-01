@@ -32,6 +32,7 @@ const report = {
   nodes: 7,
   variables: 3,
   components: 1,
+  quests: 6,
   comments: 4,
   play_states: 1,
   annotations: 0,

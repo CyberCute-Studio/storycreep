@@ -162,6 +162,7 @@ type ImportReport struct {
 	Nodes         int    `json:"nodes"`
 	Variables     int    `json:"variables"`
 	Components    int    `json:"components"`
+	Quests        int    `json:"quests"`
 	Comments      int    `json:"comments"`
 	PlayStates    int    `json:"play_states"`
 	Annotations   int    `json:"annotations"`
@@ -1548,7 +1549,7 @@ func (s *Service) writeImport(ctx context.Context, run importRun, a *archive, c 
 	}
 	report := ImportReport{Policy: policy, ProjectID: ids.Encode(ids.Project, projectID),
 		ProjectName: c.project.Name, Boards: len(c.boards), Nodes: len(c.nodes),
-		Variables: len(c.variables), Components: len(c.components), Comments: live,
+		Variables: len(c.variables), Components: len(c.components), Quests: len(c.quests), Comments: live,
 		PlayStates: len(c.playStates), Annotations: len(c.annotations), Releases: len(c.releases),
 		Assets: len(c.assets), MissingAssets: missing}
 	err = s.db.InTx(ctx, database.Scope{WorkspaceID: run.workspace, UserID: run.user}, func(tx pgx.Tx) error {

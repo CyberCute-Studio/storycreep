@@ -264,6 +264,7 @@ export const siteTypes: readonly Usage["site"][] = [
   "connection_label",
   "branch_output_condition",
   "component_description",
+  "quest_description",
 ];
 
 /** A use of a component that its usages list (FR-COMP-04). */

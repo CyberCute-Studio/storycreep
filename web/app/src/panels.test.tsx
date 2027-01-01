@@ -5044,8 +5044,8 @@ describe("the components", () => {
         throw refused(409, {
           code: "component_in_use",
           details: {
-            usage_count: 2,
-            counts: { speaker: 1, read: 1 },
+            usage_count: 3,
+            counts: { speaker: 1, mention: 1, read: 1 },
             usages: [
               {
                 use: "speaker",
@@ -5060,6 +5060,11 @@ describe("the components", () => {
                 site: "component_description",
                 component_id: "cmp_lamp",
                 attribute_id: "atr_trust",
+              },
+              {
+                use: "mention",
+                site: "quest_description",
+                quest_id: "qst_debt",
               },
             ],
           },
@@ -5078,7 +5083,7 @@ describe("the components", () => {
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     expect(
       await within(dialog).findByText(
-        "It is used 2 times in the project: as a speaker once, in mentions nowhere, reading its attributes once, and changing them nowhere. So it was not deleted.",
+        "It is used 3 times in the project: as a speaker once, in mentions once, reading its attributes once, and changing them nowhere. So it was not deleted.",
       ),
     ).toBeDefined();
     const listed = within(dialog).getByRole("list", {
@@ -5091,6 +5096,7 @@ describe("the components", () => {
     ).toEqual([
       "Speaker · The speaker of Hello · Harbour",
       "Reads · The description of Lamp · Open the component",
+      "Mentions · The description of a quest",
     ]);
   });
 });

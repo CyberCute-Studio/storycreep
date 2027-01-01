@@ -247,6 +247,7 @@ type ProjectImportReport struct {
 	Nodes         int    `json:"nodes" doc:"How many nodes it imported."`
 	Variables     int    `json:"variables" doc:"How many variables it imported."`
 	Components    int    `json:"components" doc:"How many components it imported."`
+	Quests        int    `json:"quests" doc:"How many quests it imported, each with its tasks. None for an import of before they were."`
 	Comments      int    `json:"comments" doc:"How many comments it imported."`
 	PlayStates    int    `json:"play_states" doc:"How many play states it imported."`
 	Annotations   int    `json:"annotations" doc:"How many canvas annotations it imported, frames and notes. None for an import of before they were."`
@@ -288,7 +289,7 @@ func projectImportBody(i authoring.Import) ProjectImportBody {
 	}
 	if r := i.Report; r != nil {
 		body.Report = &ProjectImportReport{Policy: r.Policy, ProjectID: r.ProjectID, ProjectName: r.ProjectName,
-			Boards: r.Boards, Nodes: r.Nodes, Variables: r.Variables, Components: r.Components, Comments: r.Comments,
+			Boards: r.Boards, Nodes: r.Nodes, Variables: r.Variables, Components: r.Components, Quests: r.Quests, Comments: r.Comments,
 			PlayStates: r.PlayStates, Annotations: r.Annotations, Releases: r.Releases, Assets: r.Assets,
 			ImportedUsers: r.ImportedUsers, MissingAssets: r.MissingAssets}
 	}

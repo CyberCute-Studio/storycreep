@@ -206,7 +206,7 @@ func exportOf(t *testing.T, s *server, si signedIn, project string) map[string][
 }
 
 var (
-	publicID  = regexp.MustCompile(`\b(?:prj|fld|bd|nd|bo|cn|var|ct|atr|cmp|cmt|snp|ast|pst|ann|usr)_[0-9A-Z]{26}\b`)
+	publicID  = regexp.MustCompile(`\b(?:prj|fld|bd|nd|bo|cn|var|ct|atr|cmp|cmt|snp|ast|pst|ann|qst|tsk|usr)_[0-9A-Z]{26}\b`)
 	timestamp = regexp.MustCompile(`"(?:createdAt|exportedAt|publishedAt|builtAt|editedAt|resolvedAt)": "[^"]*"`)
 )
 

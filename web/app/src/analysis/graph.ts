@@ -288,7 +288,8 @@ function isText(s: Site): boolean {
   return (
     s.type === "node_text" ||
     s.type === "connection_label" ||
-    s.type === "component_description"
+    s.type === "component_description" ||
+    s.type === "quest_description"
   );
 }
 

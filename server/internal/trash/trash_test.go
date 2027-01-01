@@ -496,12 +496,12 @@ func TestRestorePurged(t *testing.T) {
 // workspace's board is in the trash with it, so it is deleted before it, and
 // a connection, a branch output, and a comment of the node are in the trash
 // with the node, so they are deleted before the node, and so is an annotation of
-// the board, before the board.
+// the board, before the board, and a task of the quest, before the quest.
 var trashTables = []struct{ name, kind string }{{"comment", ""}, {"folder", ""}, {"connection", ""},
 	{"branch_output", ""}, {"annotation", ""},
 	{"node", "node"},
 	{"board", "board"}, {"variable", "variable"}, {"attribute_def", ""}, {"component_type", ""},
-	{"component", "component"}, {"play_state", ""}}
+	{"component", "component"}, {"play_state", ""}, {"quest_task", ""}, {"quest", "quest"}}
 
 // TestTrashTables checks that every table of a project's content with a
 // deleted_at is registered with the trash, and holds each to what that
@@ -764,12 +764,34 @@ func TestTrashIsolation(t *testing.T) {
 			}
 			return out, err
 		}},
+		{Name: "a project's live quests", Run: func(ctx context.Context, tx pgx.Tx, target *isolationtest.Workspace) (
+			[]ids.UUID, error) {
+			rows, err := queries.New(tx).Quests(ctx, queries.QuestsParams{WorkspaceID: uuid(target.ID),
+				ProjectID: uuid(target.Rows["project"]), MaxRows: 10})
+			var out []ids.UUID
+			for _, r := range rows {
+				out = append(out, r.ID.Bytes)
+			}
+			return out, err
+		}},
+		{Name: "a quest's live tasks", Run: func(ctx context.Context, tx pgx.Tx, target *isolationtest.Workspace) (
+			[]ids.UUID, error) {
+			rows, err := queries.New(tx).QuestTasks(ctx, queries.QuestTasksParams{
+				WorkspaceID: uuid(target.ID), ProjectID: uuid(target.Rows["project"]),
+				QuestIds: []pgtype.UUID{uuid(target.Rows["quest"])}})
+			var out []ids.UUID
+			for _, r := range rows {
+				out = append(out, r.QuestTask.ID.Bytes)
+			}
+			return out, err
+		}},
 	} {
 		f.Check(t, op)
 	}
 	for _, w := range []*isolationtest.Workspace{f.A, f.B} {
 		for _, table := range []string{"board", "node", "branch_output", "connection", "folder", "variable",
-			"component_type", "attribute_def", "component", "play_state", "annotation", "comment"} {
+			"component_type", "attribute_def", "component", "play_state", "annotation", "comment",
+			"quest_task", "quest"} {
 			if _, err := f.Admin().Exec(ctx, "UPDATE "+table+" SET deleted_at = now() - interval '31 days' "+
 				"WHERE id = $1", w.Rows[table]); err != nil {
 				t.Fatal(err)
@@ -846,6 +868,14 @@ func TestTrashIsolation(t *testing.T) {
 				return nil, err
 			}
 			if _, err := q.PurgeComments(ctx, queries.PurgeCommentsParams{WorkspaceID: uuid(target.ID),
+				ProjectID: uuid(target.Rows["project"]), Retention: keep, MaxRows: 10}); err != nil {
+				return nil, err
+			}
+			if _, err := q.PurgeQuestTasks(ctx, queries.PurgeQuestTasksParams{WorkspaceID: uuid(target.ID),
+				ProjectID: uuid(target.Rows["project"]), Retention: keep, MaxRows: 10}); err != nil {
+				return nil, err
+			}
+			if _, err := q.PurgeQuests(ctx, queries.PurgeQuestsParams{WorkspaceID: uuid(target.ID),
 				ProjectID: uuid(target.Rows["project"]), Retention: keep, MaxRows: 10}); err != nil {
 				return nil, err
 			}

@@ -24,8 +24,8 @@ type model struct {
 	// of the model.
 	expressions []expression
 	variables   []variable
-	// texts are what the texts of the nodes, the connections, and the
-	// components that are not in the trash refer to.
+	// texts are what the texts of the nodes, the connections, the
+	// components, and the quests that are not in the trash refer to.
 	texts []textRef
 	// components are the components that are not in the trash, each with
 	// its component type, and attributes the attribute definitions that are
@@ -85,8 +85,9 @@ type connection struct {
 }
 
 // The fields that a finding may name (finding.field): an expression's, a
-// node's text and speaker, a connection's label, a component's description,
-// a board's entry node, the project's entry, and a jumper's target.
+// node's text and speaker, a connection's label, a component's or a quest's
+// description, a board's entry node, the project's entry, and a jumper's
+// target.
 const (
 	fieldOnEnter     = "on_enter"
 	fieldOnExit      = "on_exit"
@@ -124,7 +125,7 @@ type variable struct {
 
 // textRef is what a text refers to: a value reference's variable or
 // attribute, or a mention's component (dependency.Use), with the text's
-// owner, a node, a connection, or a component.
+// owner, a node, a connection, a component, or a quest.
 type textRef struct {
 	owner ref
 	use   dependency.Use

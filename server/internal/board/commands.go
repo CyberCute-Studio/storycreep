@@ -546,8 +546,8 @@ func LiveFolder(ctx context.Context, q *queries.Queries, ws, project pgtype.UUID
 
 // Child is a child of a folder, or of the top, that moves: its ID, its
 // parent, null for the top, its key, and the kind of entity that it is: a
-// folder, or what a folder of its kind holds, a board, a variable, or a
-// component.
+// folder, or what a folder of its kind holds, a board, a variable, a
+// component, or a quest.
 type Child struct {
 	ID, Parent pgtype.UUID
 	Key        string
@@ -584,6 +584,8 @@ func SortKey(ctx context.Context, q *queries.Queries, ws, project pgtype.UUID, k
 			params.MovedVariable = moving.ID
 		case ids.Component:
 			params.MovedComponent = moving.ID
+		case ids.Quest:
+			params.MovedQuest = moving.ID
 		default:
 			return "", fmt.Errorf("board: a %s is no child of a folder", moving.Kind)
 		}

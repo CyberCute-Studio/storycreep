@@ -361,9 +361,9 @@ func registerCommands(m *api.Mux, pipeline *commands.Pipeline) {
 			"take, as the ID of a folder that the project does not have, or that is deleted, or with the code that " +
 			"the field's description names, as 422 slug_invalid for a slug that is not one, 409 slug_taken for a " +
 			"slug that another board has, 409 folder_not_empty for a folder to delete that holds folders, boards, " +
-			"variables, or components, 422 key_invalid for a key of a variable, a component type, an attribute " +
-			"definition, or a component that is not an identifier, 409 key_taken for a key that another entity of " +
-			"its scope has, 409 component_type_in_use for a component type to delete of which a component that " +
+			"variables, components, or quests, 422 key_invalid for a key of a variable, a component type, an " +
+			"attribute definition, a component, a quest, or a quest's task that is not an identifier, 409 key_taken " +
+			"for a key that another entity of its scope has, 409 component_type_in_use for a component type to delete of which a component that " +
 			"is not in the trash is, 409 board_referenced for a board to delete whose nodes jumpers on other " +
 			"boards target, which the command does not confirm, whose details list them, or 409 " +
 			"branch_output_connected for a branch output to delete that connections leave, which the command " +
@@ -608,37 +608,37 @@ func pipelineError(err error) error {
 // 409 slug_taken for a slug that another board has, 409 folder_not_empty for
 // a folder to delete that holds something, 422 key_invalid, with the rule
 // that the key breaks as details.reason, for a key of a variable, a component
-// type, an attribute definition, or a component that is not an identifier,
-// 409 key_taken for a key that another entity of its scope has
-// (ident.ErrTaken), 409 component_type_in_use for a component type to delete
-// of which a component that is not in the trash is, 409 board_referenced, with
-// the jumpers that target the board as details.jumpers and how many there are
-// as details.jumper_count, for a board to delete whose nodes jumpers on other
-// boards target, which the command does not confirm, 409
-// branch_output_connected, with the connections that leave the output as
+// type, an attribute definition, a component, a quest, or a quest's task that
+// is not an identifier, 409 key_taken for a key that another entity of its
+// scope has (ident.ErrTaken), 409 component_type_in_use for a component type
+// to delete of which a component that is not in the trash is, 409
+// board_referenced, with the jumpers that target the board as details.jumpers
+// and how many there are as details.jumper_count, for a board to delete whose
+// nodes jumpers on other boards target, which the command does not confirm,
+// 409 branch_output_connected, with the connections that leave the output as
 // details.connections and how many there are as details.connection_count, for
 // a branch output to delete that connections leave, which the command does
-// not confirm, 409 variable_in_use and component_in_use, with how many
-// usages there are as details.usage_count, how many of each use as
-// details.counts, and the first of them as details.usages, for a variable or
-// a component to delete that sites use, which the command does not force,
-// 403 insufficient_role for a deletion that forces it, which the actor's
-// role may not, 403 author_required for a change of another user's comment
-// that only its author may make, or of a playtest's feedback that the actor's
-// role may not, 422 mention_no_access for a mention of a
-// user who cannot read the project, 409 draft_changed for a restoration of a
-// draft that has changed since the diff that was confirmed, 409
-// snapshot_not_ready, with the snapshot's status as details.status, and 409
-// schema_unrepresentable, with the version and what it cannot express as
-// details.schema and details.constructs, for a snapshot to restore the draft
-// from that has no files, or that the server's version of the published
-// format cannot express, and 422 validation_failed for any other value that
-// the project's state does not take, as an ID of a board that the project
-// does not have, each with the field's problem in details.errors, and with
-// undo_too_large as details.reason for a command whose inverse would take the
-// batch's undo past the pipeline's bounds (commands.ErrUndoTooLarge), so that
-// a client tells an undo that it sends in smaller batches from one that would
-// be refused however it is sent.
+// not confirm, 409 variable_in_use and component_in_use, with how many usages
+// there are as details.usage_count, how many of each use as details.counts,
+// and the first of them as details.usages, for a variable or a component to
+// delete that sites use, which the command does not force, 403
+// insufficient_role for a deletion that forces it, which the actor's role may
+// not, 403 author_required for a change of another user's comment that only
+// its author may make, or of a playtest's feedback that the actor's role may
+// not, 422 mention_no_access for a mention of a user who cannot read the
+// project, 409 draft_changed for a restoration of a draft that has changed
+// since the diff that was confirmed, 409 snapshot_not_ready, with the
+// snapshot's status as details.status, and 409 schema_unrepresentable, with
+// the version and what it cannot express as details.schema and
+// details.constructs, for a snapshot to restore the draft from that has no
+// files, or that the server's version of the published format cannot express,
+// and 422 validation_failed for any other value that the project's state does
+// not take, as an ID of a board that the project does not have, each with the
+// field's problem in details.errors, and with undo_too_large as
+// details.reason for a command whose inverse would take the batch's undo past
+// the pipeline's bounds (commands.ErrUndoTooLarge), so that a client tells an
+// undo that it sends in smaller batches from one that would be refused
+// however it is sent.
 func refusalError(r *commands.RefusedError, loc string) *api.Error {
 	problems := []api.Problem{{Location: loc, Message: r.Message}}
 	var invalid *slug.Error

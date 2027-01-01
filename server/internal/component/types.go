@@ -14,6 +14,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/input"
+	"github.com/CyberCute-Studio/storycreep/server/internal/keys"
 	"github.com/CyberCute-Studio/storycreep/server/internal/scope"
 )
 
@@ -128,7 +129,7 @@ func registerTypes(r *commands.Registry) {
 				return err
 			}
 			q := queries.New(tx)
-			if err := checkKey(ctx, typeKeyOwner(q, t.WorkspaceID, t.ProjectID), "key", p.Key, t.ID,
+			if err := keys.Check(ctx, typeKeyOwner(q, t.WorkspaceID, t.ProjectID), "key", p.Key, t.ID,
 				"component type"); err != nil {
 				return err
 			}
@@ -230,13 +231,13 @@ func applyCreateType(ctx context.Context, tx *commands.Tx, p CreateTypePayload) 
 	key := p.Key
 	if key == "" {
 		var err error
-		if key, err = deriveKey(ctx, func(ctx context.Context, stem string) ([]string, error) {
+		if key, err = keys.Derive(ctx, func(ctx context.Context, stem string) ([]string, error) {
 			return q.ComponentTypeKeysFrom(ctx, queries.ComponentTypeKeysFromParams{WorkspaceID: ws, ProjectID: project,
 				Stem: stem})
 		}, p.Name, "type"); err != nil {
 			return fmt.Errorf("component: derive the type's key: %w", err)
 		}
-	} else if err := checkKey(ctx, owner, "key", key, pgtype.UUID{}, "component type"); err != nil {
+	} else if err := keys.Check(ctx, owner, "key", key, pgtype.UUID{}, "component type"); err != nil {
 		return err
 	}
 	icon := p.Icon
@@ -264,7 +265,7 @@ func restoreType(ctx context.Context, tx *commands.Tx, t queries.ComponentType, 
 	q := queries.New(tx)
 	// The type in the trash, which nothing but its restore changes, keeps its
 	// key, so the type that has taken it is the one to change.
-	if err := keyFree(ctx, typeKeyOwner(q, t.WorkspaceID, t.ProjectID), at, t.Key, t.ID,
+	if err := keys.Free(ctx, typeKeyOwner(q, t.WorkspaceID, t.ProjectID), at, t.Key, t.ID,
 		"is of a component type whose key another type, which is not in the trash, has taken since it was "+
 			"deleted: change that type's key, or delete it, first"); err != nil {
 		return err
@@ -274,7 +275,7 @@ func restoreType(ctx context.Context, tx *commands.Tx, t queries.ComponentType, 
 }
 
 // typeKeyOwner returns the owner of a key among the project's types.
-func typeKeyOwner(q *queries.Queries, ws, project pgtype.UUID) keyOwner {
+func typeKeyOwner(q *queries.Queries, ws, project pgtype.UUID) keys.Owner {
 	return func(ctx context.Context, key string) (pgtype.UUID, error) {
 		return q.ComponentTypeWithKey(ctx, queries.ComponentTypeWithKeyParams{WorkspaceID: ws, ProjectID: project,
 			Key: key})

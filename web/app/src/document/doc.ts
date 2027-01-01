@@ -225,7 +225,7 @@ export function placeOf(id: string): Place | undefined {
     : undefined;
 }
 
-/** Returns the part that holds an entity of kind, as it is. */
+/** Returns the part that holds an entity of kind, as it is, or undefined for a folder of quests, which the document holds none of, as it holds no quests. */
 export function partOf<K extends Kind>(
   kind: K,
   entity: Entities[K],
@@ -233,11 +233,15 @@ export function partOf<K extends Kind>(
   switch (kind) {
     case "folders": {
       const folder = entity as Folder;
-      return folder.kind === "board"
-        ? "tree"
-        : folder.kind === "variable"
-          ? "variables"
-          : "components";
+      switch (folder.kind) {
+        case "board":
+          return "tree";
+        case "variable":
+          return "variables";
+        case "component":
+          return "components";
+      }
+      return undefined;
     }
     case "boards":
       return "tree";

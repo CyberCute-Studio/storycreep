@@ -74,7 +74,7 @@ const (
 	// changing their slugs (P, "Create/rename/archive boards", FR-PROJ-02).
 	ManageBoards Operation = "project.boards"
 	// ManageFolders is creating, renaming, moving, deleting, and restoring a
-	// project's folders, of boards, variables, and components alike (P,
+	// project's folders, of boards, variables, components, and quests alike (P,
 	// "Create, rename, move, and delete folders", FR-PROJ-02).
 	ManageFolders Operation = "project.folders"
 	// EditContent is creating, changing, moving, duplicating, deleting, and

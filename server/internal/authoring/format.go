@@ -195,7 +195,7 @@ type Parameter struct {
 	Type string `json:"type" enum:"bool,int,float,string" doc:"The type of its value."`
 }
 
-// Folder is a folder of boards, variables, or components.
+// Folder is a folder of boards, variables, components, or quests.
 type Folder struct {
 	ID       string `json:"id" doc:"The folder's ID."`
 	Kind     string `json:"kind" doc:"What the folder holds."`
@@ -262,6 +262,27 @@ type Component struct {
 	Description     Text             `json:"description,omitempty" doc:"Its description, for its authors, which the published format leaves out."`
 	ImageAssetID    string           `json:"imageAssetId,omitempty" doc:"Its image, an asset."`
 	Values          map[string]Value `json:"values" nullable:"false" doc:"Its value of each attribute, by the definition's ID."`
+}
+
+// Quest is a quest, with its tasks.
+type Quest struct {
+	ID              string      `json:"id" doc:"The quest's ID."`
+	FolderID        string      `json:"folderId,omitempty" doc:"Its folder, if any."`
+	Order           string      `json:"order" doc:"Its order among its folder's children."`
+	Key             string      `json:"key" doc:"Its key."`
+	Name            string      `json:"name" doc:"Its name."`
+	Description     Text        `json:"description,omitempty" doc:"Its description, which a player reads."`
+	CompletesItself bool        `json:"completesItself" doc:"Whether it completes once its tasks that are not optional are done."`
+	Tasks           []QuestTask `json:"tasks" nullable:"false" doc:"Its tasks, in their order."`
+}
+
+// QuestTask is a task of a quest.
+type QuestTask struct {
+	ID       string `json:"id" doc:"The task's ID."`
+	Order    string `json:"order" doc:"Its order among its quest's."`
+	Key      string `json:"key" doc:"Its key."`
+	Name     string `json:"name" doc:"Its name."`
+	Optional bool   `json:"optional" doc:"Whether its quest completes without it."`
 }
 
 // Node is a node of a board.

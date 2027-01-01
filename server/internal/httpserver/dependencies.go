@@ -111,8 +111,8 @@ type usageKey struct {
 // they are listed and found.
 const usagesDoc = " Each usage names its site and the site's board and node, by which a client opens it: a node's " +
 	"script, text, or speaker is of the node, a connection's condition, script, or label of the node that the " +
-	"connection leaves, an output's condition of its branch, and a component's description of no board and no " +
-	"node. The usages are those of the sites that are not in the project's trash, in the order of their boards, " +
+	"connection leaves, an output's condition of its branch, and a component's or a quest's description of no " +
+	"board and no node. The usages are those of the sites that are not in the project's trash, in the order of their boards, " +
 	"their nodes, and the sites themselves. An expression that does not compile uses nothing, since it names " +
 	"what it names by keys that resolve to nothing, and a text uses what its value references show, and the " +
 	"components that it mentions, by their IDs, whatever becomes of their keys and names."

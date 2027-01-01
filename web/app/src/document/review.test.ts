@@ -2754,7 +2754,12 @@ describe("the replay of the device's queue", () => {
       ],
       "body.content.attrs": ["comment.create", "comment.edit"],
       clipboard: ["clipboard.paste"],
-      "description.content.attrs": ["component.create", "component.describe"],
+      "description.content.attrs": [
+        "component.create",
+        "component.describe",
+        "quest.create",
+        "quest.describe",
+      ],
       "entry.board_id": ["project.update_settings"],
       "label.content.attrs": ["connection.create", "connection.update"],
       speaker_component_id: ["node.create", "node.update"],
@@ -2781,6 +2786,8 @@ describe("the replay of the device's queue", () => {
         "board.move",
         "component.create",
         "component.move",
+        "quest.create",
+        "quest.move",
         "variable.create",
         "variable.move",
       ],
@@ -2790,6 +2797,7 @@ describe("the replay of the device's queue", () => {
       node_id: ["board.set_entry_node", "branch_output.create"],
       "nodes.id": ["annotation.move", "node.move"],
       parent_id: ["comment.create", "folder.create", "folder.move"],
+      quest_id: ["quest_task.create"],
       snapshot_id: ["draft.restore"],
       source_id: ["node.duplicate"],
       "sources.owner": [
@@ -2865,6 +2873,15 @@ describe("the replay of the device's queue", () => {
       { type: "board.restore", payload: { id: "bd_x" } },
     ]);
     expect(restoring.has(projectWide)).toBe(true);
+    // A restore from the trash, of an entity that the document holds or of
+    // one that it does not, as a quest.
+    for (const id of ["cmp_x", "qst_x", "tsk_x"]) {
+      const type = restoreTypeOf(id) as string;
+      expect(type).toMatch(/\.restore$/);
+      expect(entitySetOf([{ type, payload: { id } }]).has(projectWide)).toBe(
+        true,
+      );
+    }
     expect(
       entitySetOf([{ type: "project.archive", payload: {} }]).has(projectWide),
     ).toBe(true);

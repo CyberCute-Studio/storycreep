@@ -1037,13 +1037,13 @@ describe("a batch of the page's own that no answer came to, over a document that
         name: "Elara",
       }),
     };
-    // A play state and a comment are no part of the document.
+    // A play state, a comment, and a quest are no part of the document.
     expect(Object.keys(creations).sort()).toEqual(
       Object.keys(appliers)
         .filter(
           (type) =>
             (type.endsWith(".create") &&
-              !/^(play_state|comment)\./.test(type)) ||
+              !/^(play_state|comment|quest|quest_task)\./.test(type)) ||
             type === "node.duplicate",
         )
         .sort(),
@@ -1278,6 +1278,33 @@ describe("an entity merged as a read of it answered (reconcile.ts)", () => {
     expect(
       mergeEntity(doc, nodeId, read, 7).nodes.get(nodeId)?.outputs,
     ).toEqual([output(1, 1, { kind: "if" })]);
+  });
+});
+
+describe("the appliers of the quests, which the document holds none of", () => {
+  it("leave the document as it is, and keep a folder of quests out of its folders, as another session's", () => {
+    const doc = docOf({ folders: [folder(1, "component")] });
+    const result = apply(
+      doc,
+      command("folder.create", {
+        id: id("folder", 2),
+        kind: "quest",
+        name: "Act one",
+      }),
+      command("quest.create", {
+        id: id("quest", 1),
+        name: "The ferryman's debt",
+        folder_id: id("folder", 2),
+      }),
+      command("quest_task.create", {
+        id: id("quest_task", 1),
+        quest_id: id("quest", 1),
+        name: "Talk to the ferryman",
+      }),
+      command("quest.delete", { id: id("quest", 1) }),
+    );
+    expect([...result.doc.folders.keys()]).toEqual([id("folder", 1)]);
+    expect(result.draft.changes.size).toBe(0);
   });
 });
 

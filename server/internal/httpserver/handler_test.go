@@ -231,6 +231,8 @@ func TestRoutesDeclareCapabilities(t *testing.T) {
 			"GET /api/v1/projects/{project_id}/play-states",
 			"GET /api/v1/projects/{project_id}/play-states/{play_state_id}",
 			"GET /api/v1/projects/{project_id}/playtest-links",
+			"GET /api/v1/projects/{project_id}/quests",
+			"GET /api/v1/projects/{project_id}/quests/{quest_id}",
 			"GET /api/v1/projects/{project_id}/search",
 			"GET /api/v1/projects/{project_id}/snapshots",
 			"GET /api/v1/projects/{project_id}/snapshots/next-version",

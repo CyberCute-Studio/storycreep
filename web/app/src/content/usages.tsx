@@ -223,24 +223,29 @@ export function boardNameOf(t: TFunction, usage: Usage): string {
   return usage.board_name ?? t("boards.unknown_board");
 }
 
-/** Returns what a site of usage is, of its node, or, of a component's description, of the component, by its name, where component gives it. */
+/** Returns what a site of usage is, of its node, or, of a component's description, of the component, by its name, where component gives it, or, of a quest's, that it is one. */
 export function siteText(
   t: TFunction,
   usage: Usage,
   component: string | undefined,
 ): string {
-  return usage.site === "component_description"
-    ? t("usage.component_description", {
+  switch (usage.site) {
+    case "component_description":
+      return t("usage.component_description", {
         component: component ?? t("usage.a_component"),
-      })
-    : t("usage.site", { site: usage.site, node: nodeTitleOf(t, usage) });
+      });
+    case "quest_description":
+      return t("usage.quest_description");
+    default:
+      return t("usage.site", { site: usage.site, node: nodeTitleOf(t, usage) });
+  }
 }
 
 /**
  * A site that uses a variable or a component: what it is, of its node, a
  * link that opens the node on its board's canvas, and the board that it is
  * on, or, of a component's description, the component, by its name, whose
- * panel it links to.
+ * panel it links to. A quest's description has no page to link to yet.
  */
 export function UsageItem({
   projectId,

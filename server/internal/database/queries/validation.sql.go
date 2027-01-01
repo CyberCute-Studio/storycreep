@@ -681,19 +681,56 @@ func (q *Queries) ValidationProject(ctx context.Context, arg ValidationProjectPa
 	return i, err
 }
 
+const validationQuests = `-- name: ValidationQuests :many
+SELECT id FROM live_quest WHERE workspace_id = $1 AND project_id = $2
+`
+
+type ValidationQuestsParams struct {
+	WorkspaceID pgtype.UUID
+	ProjectID   pgtype.UUID
+}
+
+// ValidationQuests returns the IDs of the project's quests that are not in
+// its trash, whose descriptions the rules read.
+func (q *Queries) ValidationQuests(ctx context.Context, arg ValidationQuestsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, validationQuests, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const validationTextReferences = `-- name: ValidationTextReferences :many
-SELECT n.id AS node_id, NULL::uuid AS connection_id, NULL::uuid AS component_id, r.inline::jsonb AS inline
+SELECT n.id AS node_id, NULL::uuid AS connection_id, NULL::uuid AS component_id, NULL::uuid AS quest_id,
+    r.inline::jsonb AS inline
 FROM node n, jsonb_path_query(n.text, 'strict $.**?(@.type == "valueRef" || @.type == "mention")') AS r (inline)
 WHERE n.workspace_id = $1 AND n.project_id = $2 AND n.text IS NOT NULL
 UNION ALL
-SELECT NULL, c.id, NULL, r.inline
+SELECT NULL, c.id, NULL, NULL, r.inline
 FROM connection c, jsonb_path_query(c.label, 'strict $.**?(@.type == "valueRef" || @.type == "mention")') AS r (inline)
 WHERE c.workspace_id = $1 AND c.project_id = $2
 UNION ALL
-SELECT NULL, NULL, m.id, r.inline
+SELECT NULL, NULL, m.id, NULL, r.inline
 FROM component m,
     jsonb_path_query(m.description, 'strict $.**?(@.type == "valueRef" || @.type == "mention")') AS r (inline)
 WHERE m.workspace_id = $1 AND m.project_id = $2
+UNION ALL
+SELECT NULL, NULL, NULL, u.id, r.inline
+FROM quest u,
+    jsonb_path_query(u.description, 'strict $.**?(@.type == "valueRef" || @.type == "mention")') AS r (inline)
+WHERE u.workspace_id = $1 AND u.project_id = $2
 `
 
 type ValidationTextReferencesParams struct {
@@ -705,12 +742,13 @@ type ValidationTextReferencesRow struct {
 	NodeID       pgtype.UUID
 	ConnectionID pgtype.UUID
 	ComponentID  pgtype.UUID
+	QuestID      pgtype.UUID
 	Inline       []byte
 }
 
 // ValidationTextReferences returns the value references and the mentions of
-// the texts of the project's nodes, connections, and components, in the
-// trash or not, read from the texts themselves, as TextReferences reads
+// the texts of the project's nodes, connections, components, and quests, in
+// the trash or not, read from the texts themselves, as TextReferences reads
 // them, each inline node's JSON with the text's owner: what a text refers
 // to, whether or not the index holds it.
 func (q *Queries) ValidationTextReferences(ctx context.Context, arg ValidationTextReferencesParams) ([]ValidationTextReferencesRow, error) {
@@ -726,6 +764,7 @@ func (q *Queries) ValidationTextReferences(ctx context.Context, arg ValidationTe
 			&i.NodeID,
 			&i.ConnectionID,
 			&i.ComponentID,
+			&i.QuestID,
 			&i.Inline,
 		); err != nil {
 			return nil, err

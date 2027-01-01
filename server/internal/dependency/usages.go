@@ -24,7 +24,7 @@ var ErrNotFound = errors.New("dependency: no such variable, component, or board"
 // The sites of a usage (Usage.Site): a node's on-enter and on-exit scripts,
 // its text, and its speaker; a connection's condition, its on-traverse
 // script, and its label; a branch output's condition; and a component's
-// description.
+// and a quest's description.
 const (
 	SiteNodeOnEnter           = "node_on_enter"
 	SiteNodeOnExit            = "node_on_exit"
@@ -35,6 +35,7 @@ const (
 	SiteConnectionLabel       = "connection_label"
 	SiteBranchOutputCondition = "branch_output_condition"
 	SiteComponentDescription  = "component_description"
+	SiteQuestDescription      = "quest_description"
 )
 
 // ComponentUse is a use of a component that its usages list (FR-COMP-04):
@@ -54,18 +55,19 @@ const (
 // with its board and its node, by which a client opens it (FR-DEP-01 AC2,
 // FR-COMP-04).
 type Usage struct {
-	Site string `json:"site" enum:"node_on_enter,node_on_exit,node_text,node_speaker,connection_condition,connection_on_traverse,connection_label,branch_output_condition,component_description" doc:"What the site is: a node's on-enter or on-exit script, its text, or its speaker; a connection's condition, its on-traverse script, or its label; a branch output's condition; or a component's description"`
-	// BoardID and BoardName are those of every site but a component's
-	// description, which belongs to no board.
-	BoardID   string  `json:"board_id,omitempty" doc:"The ID of the site's board. A component's description has none."`
+	Site string `json:"site" enum:"node_on_enter,node_on_exit,node_text,node_speaker,connection_condition,connection_on_traverse,connection_label,branch_output_condition,component_description,quest_description" doc:"What the site is: a node's on-enter or on-exit script, its text, or its speaker; a connection's condition, its on-traverse script, or its label; a branch output's condition; or a component's or a quest's description"`
+	// BoardID and BoardName are those of every site but a component's or a
+	// quest's description, which belongs to no board.
+	BoardID   string  `json:"board_id,omitempty" doc:"The ID of the site's board. A component's or a quest's description has none."`
 	BoardName *string `json:"board_name,omitempty" doc:"The name of the site's board, which a site has exactly when it has board_id"`
 	// NodeID and NodeTitle are the node of the site: a node's own, the node
 	// that a connection leaves, or an output's branch.
-	NodeID         string  `json:"node_id,omitempty" doc:"The ID of the site's node: the node of its script, text, or speaker, the node that its connection leaves, or its output's branch. A component's description has none."`
+	NodeID         string  `json:"node_id,omitempty" doc:"The ID of the site's node: the node of its script, text, or speaker, the node that its connection leaves, or its output's branch. A component's or a quest's description has none."`
 	NodeTitle      *string `json:"node_title,omitempty" doc:"The title of the site's node, which may be empty, and which a site has exactly when it has node_id"`
 	ConnectionID   string  `json:"connection_id,omitempty" doc:"The ID of the connection of a connection's condition, on-traverse script, or label"`
 	BranchOutputID string  `json:"branch_output_id,omitempty" doc:"The ID of the output of a branch output's condition"`
 	ComponentID    string  `json:"component_id,omitempty" doc:"The ID of the component of a component's description"`
+	QuestID        string  `json:"quest_id,omitempty" doc:"The ID of the quest of a quest's description"`
 	AttributeID    string  `json:"attribute_id,omitempty" doc:"The ID of the attribute definition of the component's attribute that the site reads or writes, in a list of a component's reads or writes, of which a site may read or write several, each listed once"`
 	key            Key
 }
@@ -73,9 +75,9 @@ type Usage struct {
 // Key is where a usage is in its list (Usage.Key), by which a page of the
 // list says where the next one starts: its board, its node, the site itself,
 // an expression's UUID, or that of a text's or a speaker's node, connection,
-// or component, and its type (Usage.Site), since two sites of one node may
-// share a UUID, as a node's text and the label of a connection that leaves
-// it whose UUID a client chose to be the node's do, and the attribute
+// component, or quest, and its type (Usage.Site), since two sites of one node
+// may share a UUID, as a node's text and the label of a connection that
+// leaves it whose UUID a client chose to be the node's do, and the attribute
 // definition that it reads or writes, each zero where it has none.
 type Key struct {
 	Board, Node, Site ids.UUID
@@ -85,7 +87,7 @@ type Key struct {
 
 // usageSites are the types of the sites of a usage (Usage.Site).
 var usageSites = []string{SiteNodeOnEnter, SiteNodeOnExit, SiteNodeText, SiteNodeSpeaker, SiteConnectionCondition,
-	SiteConnectionOnTraverse, SiteConnectionLabel, SiteBranchOutputCondition, SiteComponentDescription}
+	SiteConnectionOnTraverse, SiteConnectionLabel, SiteBranchOutputCondition, SiteComponentDescription, SiteQuestDescription}
 
 // IsUsageSite reports whether s is the type of a usage's site (Usage.Site),
 // as a cursor of a list of usages holds its key's.
@@ -216,7 +218,8 @@ func (s *Service) usages(ctx context.Context, actor commands.Actor, projectID id
 func usageOf(r queries.UsagesRow) Usage {
 	u := Usage{Site: r.Site, BoardID: encode(ids.Board, r.BoardID), NodeID: encode(ids.Node, r.NodeID),
 		ConnectionID: encode(ids.Connection, r.ConnectionID), BranchOutputID: encode(ids.BranchOutput, r.BranchOutputID),
-		ComponentID: encode(ids.Component, r.ComponentID), AttributeID: encode(ids.AttributeDef, r.AttributeDefID),
+		ComponentID: encode(ids.Component, r.ComponentID), QuestID: encode(ids.Quest, r.QuestID),
+		AttributeID: encode(ids.AttributeDef, r.AttributeDefID),
 		key: Key{Board: r.BoardID.Bytes, Node: r.NodeID.Bytes, Site: r.SiteID.Bytes, SiteType: r.Site,
 			Attribute: r.AttributeDefID.Bytes}}
 	if r.BoardID.Valid {

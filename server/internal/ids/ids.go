@@ -47,6 +47,8 @@ const (
 	Notification
 	Annotation
 	PlaytestLink
+	Quest
+	QuestTask
 )
 
 var kinds = [...]struct{ name, prefix string }{
@@ -75,6 +77,8 @@ var kinds = [...]struct{ name, prefix string }{
 	Notification:  {"notification", "ntf"},
 	Annotation:    {"annotation", "ann"},
 	PlaytestLink:  {"playtest_link", "ptl"},
+	Quest:         {"quest", "qst"},
+	QuestTask:     {"quest_task", "tsk"},
 }
 
 // Kinds returns every entity type, in declaration order.

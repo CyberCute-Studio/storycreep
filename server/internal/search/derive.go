@@ -21,35 +21,37 @@ const Name = "search_entries"
 
 // Register registers in r the derivation that writes, once every command of
 // a batch has applied, the documents of the entities that the batch may have
-// changed the document of: each node, connection, variable, component, and
-// comment that a command of the batch changed, and each component of a type
-// that a definition that a command changed is of, as deleting a definition,
-// which changes neither its type nor the components, takes their values of
-// it out of their documents; but for the changes that commands of neutral
-// types alone made, or, of a node or a connection, those of neutral and
-// rewriting types alone. It changes no entity's revision, as the index is no
-// part of what the API shows of one. Register it after expression.Register,
-// whose derivation's changes of the owners of expressions it passes over.
+// changed the document of: each node, connection, variable, component,
+// comment, and quest that a command of the batch changed, each component of a
+// type that a definition that a command changed is of, as deleting a
+// definition, which changes neither its type nor the components, takes their
+// values of it out of their documents, and each quest that a task that a
+// command changed is of, whose document holds the task's name and key; but
+// for the changes that commands of neutral types alone made, or, of a node or
+// a connection, those of neutral and rewriting types alone. It changes no
+// entity's revision, as the index is no part of what the API shows of one.
+// Register it after expression.Register, whose derivation's changes of the
+// owners of expressions it passes over.
 func Register(r *commands.Registry) {
 	commands.RegisterDerivation(r, commands.Derivation{Name: Name, Derive: derive})
 }
 
 // neutral are the types of command that change a node, a connection, a
-// variable, a component, a comment, or an attribute definition, but nothing
-// that a document holds (NewDocument): a move, a deletion to the trash or a
-// restoration, which the search reads of the entities themselves, a change
-// of a field that no document holds, as a variable's default, a definition's
-// key, or a thread's resolution, and the mutes of the validation's findings,
-// with the name of the derivation that compiles expressions
-// (expression.Name, which this package does not import), which changes
-// their owners' revisions alone. A definition's move is neutral, since a
-// component's document holds its values in the order of their definitions'
-// IDs, not of their places.
-// derive passes over a change that these alone made, so that moving a
+// variable, a component, a comment, an attribute definition, a quest, or a
+// quest's task, but nothing that a document holds (NewDocument): a move, a
+// deletion to the trash or a restoration, which the search reads of the
+// entities themselves, a change of a field that no document holds, as a
+// variable's default, a definition's key, or a thread's resolution, and the
+// mutes of the validation's findings, with the name of the derivation that
+// compiles expressions (expression.Name, which this package does not import),
+// which changes their owners' revisions alone. A definition's move is
+// neutral, since a component's document holds its values in the order of
+// their definitions' IDs, not of their places, and so does a quest's hold its
+// tasks. derive passes over a change that these alone made, so that moving a
 // selection of 2,000 nodes reads none of them. A type that is not here is
-// taken to change documents, so that a new type of command indexes too
-// much, never too little, until it is added here. TestNeutral checks that
-// each is a registered type, or the derivation's name.
+// taken to change documents, so that a new type of command indexes too much,
+// never too little, until it is added here. TestNeutral checks that each is a
+// registered type, or the derivation's name.
 var neutral = []commands.Type{
 	"expression",
 	"node.move", "node.delete", "node.restore", "node.delete_many", "node.restore_many", "board.set_entry_node",
@@ -62,6 +64,8 @@ var neutral = []commands.Type{
 	"attribute.rename", "attribute.set_key", "attribute.set_default", "attribute.set_runtime", "attribute.move",
 	"validation.mute", "validation.unmute",
 	"comment.delete", "comment.restore", "comment.resolve", "comment.unresolve",
+	"quest.set_completes_itself", "quest.move", "quest.delete", "quest.restore",
+	"quest_task.set_optional", "quest_task.move",
 }
 
 // neutralTypes holds the types of neutral, which derive looks the type of
@@ -120,14 +124,16 @@ func IndexComments(ctx context.Context, q *queries.Queries, workspaceID, project
 }
 
 // selection is the entities whose documents index writes: the nodes, the
-// connections, the variables, the components, and the comments, and the
-// components of the types that the definitions are of.
+// connections, the variables, the components, the comments, and the quests,
+// and the components of the types that the definitions are of, and the quests
+// that the tasks are of.
 type selection struct {
-	nodes, connections, variables, components, attributes, comments []pgtype.UUID
+	nodes, connections, variables, components, attributes, comments, quests, tasks []pgtype.UUID
 }
 
 // add adds the entity id of the kind k to s, if it is of a kind that has a
-// document, or is a definition, whose type's components have.
+// document, or is a definition, whose type's components have, or a task,
+// whose quest has.
 func (s *selection) add(k ids.Kind, id ids.UUID) {
 	u := pgtype.UUID{Bytes: id, Valid: true}
 	switch k {
@@ -143,13 +149,17 @@ func (s *selection) add(k ids.Kind, id ids.UUID) {
 		s.attributes = append(s.attributes, u)
 	case ids.Comment:
 		s.comments = append(s.comments, u)
+	case ids.Quest:
+		s.quests = append(s.quests, u)
+	case ids.QuestTask:
+		s.tasks = append(s.tasks, u)
 	}
 }
 
 // empty reports whether s holds no entity.
 func (s *selection) empty() bool {
 	return len(s.nodes) == 0 && len(s.connections) == 0 && len(s.variables) == 0 && len(s.components) == 0 &&
-		len(s.attributes) == 0 && len(s.comments) == 0
+		len(s.attributes) == 0 && len(s.comments) == 0 && len(s.quests) == 0 && len(s.tasks) == 0
 }
 
 // index writes the document of each entity of sel of the project projectID
@@ -254,6 +264,19 @@ func index(ctx context.Context, q *queries.Queries, workspaceID, projectID ids.U
 		for _, r := range rows {
 			if err := add(Source{Kind: Comment, ID: r.ID.Bytes, Doc: r.Doc}, r.EntryTitle, r.EntryBodySha256,
 				r.EntryVersion); err != nil {
+				return 0, err
+			}
+		}
+	}
+	if len(sel.quests) > 0 || len(sel.tasks) > 0 {
+		rows, err := q.QuestSearchSources(ctx, queries.QuestSearchSourcesParams{WorkspaceID: ws,
+			ProjectID: project, Ids: list(sel.quests), TaskIds: list(sel.tasks)})
+		if err := read(Quest, err); err != nil {
+			return 0, err
+		}
+		for _, r := range rows {
+			if err := add(Source{Kind: Quest, ID: r.ID.Bytes, Title: r.Name, Key: r.Key, Doc: r.Doc,
+				Values: r.Tasks}, r.EntryTitle, r.EntryBodySha256, r.EntryVersion); err != nil {
 				return 0, err
 			}
 		}

@@ -37,6 +37,7 @@ type archived struct {
 	variables   []Variable
 	types       []ComponentType
 	components  []Component
+	quests      []Quest
 	nodes       []Node
 	outputs     []BranchOutput
 	connections []Connection
@@ -434,7 +435,7 @@ func sectionNamed(name string) (Section, bool) {
 // the spellings that a stored reference may have, as the IDs of a rich text's
 // or an expression's references, which keep the case that they were written
 // in. A person's ID is not one, as people are mapped apart (mapPeople).
-var idToken = regexp.MustCompile(`(?i)\b(?:prj|fld|bd|nd|bo|cn|var|ct|atr|cmp|cmt|snp|ast|pst|ann)_[0-9a-z]{26}\b`)
+var idToken = regexp.MustCompile(`(?i)\b(?:prj|fld|bd|nd|bo|cn|var|ct|atr|cmp|cmt|snp|ast|pst|ann|qst|tsk)_[0-9a-z]{26}\b`)
 
 // plainIDs returns the JSON document data with each escape of a character that
 // an ID is written in, a letter, a digit, or an underscore of ASCII, as that
@@ -784,6 +785,12 @@ func (c *archived) entityIDs() ([]ids.UUID, error) {
 	}
 	for _, x := range c.components {
 		add("components", ids.Component, x.ID)
+	}
+	for _, x := range c.quests {
+		add("quests", ids.Quest, x.ID)
+		for _, t := range x.Tasks {
+			add("quests", ids.QuestTask, t.ID)
+		}
 	}
 	for _, x := range c.nodes {
 		add("nodes", ids.Node, x.ID)

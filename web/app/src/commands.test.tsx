@@ -766,6 +766,14 @@ describe("the project's search", () => {
                 id: "cmp_elara",
                 title: [{ text: "Elara", match: true }],
               }),
+              result({
+                type: "quest",
+                id: "qst_debt",
+                title: [
+                  { text: "Elara", match: true },
+                  { text: "'s debt", match: false },
+                ],
+              }),
             ],
             next_cursor: null,
           }
@@ -774,8 +782,8 @@ describe("the project's search", () => {
     renderApp(`/projects/${testProject.id}/search?q=ela`, {
       session: testSession,
     });
-    expect(await screen.findByText("4 results.")).toBeDefined();
-    const [node, connection, variable, component] = within(
+    expect(await screen.findByText("5 results.")).toBeDefined();
+    const [node, connection, variable, component, quest] = within(
       screen.getByRole("region", { name: "Results" }),
     ).getAllByRole("listitem");
     const nodeLink = within(node).getByRole("link", {
@@ -805,6 +813,9 @@ describe("the project's search", () => {
         .getByRole("link", { name: "Elara" })
         .getAttribute("href"),
     ).toBe(`/app/projects/${testProject.id}/components?component=cmp_elara`);
+    // A quest, which no page shows yet, has no link.
+    expect(within(quest).queryByRole("link")).toBeNull();
+    expect(quest.textContent).toBe("Elara's debtQuest");
   });
 
   it("searches for what is typed, of the kind that the filter says, and shows more as asked", async () => {
@@ -828,7 +839,7 @@ describe("the project's search", () => {
     renderApp(`/projects/${testProject.id}/search`, { session: testSession });
     expect(
       await screen.findByText(
-        "Search the project's nodes, connections, variables, components, and comments.",
+        "Search the project's nodes, connections, variables, components, quests, and comments.",
       ),
     ).toBeDefined();
     const field = screen.getByRole("searchbox", { name: "Search for" });
