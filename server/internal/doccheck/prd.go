@@ -9,7 +9,15 @@ import (
 
 // phases lists the PRD's phases in delivery order, by the codes its Phase
 // fields use (PRD §4.0).
-var phases = []string{"MVP", "v1", "Collab", "SaaS", "Later"}
+var phases = []string{"MVP", "v1", "v1.1", "Collab", "SaaS", "Later"}
+
+// plannedPhases lists the phases that the plan covers, each of whose
+// requirements has a row in its coverage matrix (rule 3).
+var plannedPhases = []string{"MVP", "v1", "v1.1"}
+
+// plannedPhasesText names them in a problem: "MVP, v1, or v1.1".
+var plannedPhasesText = strings.Join(plannedPhases[:len(plannedPhases)-1], ", ") + ", or " +
+	plannedPhases[len(plannedPhases)-1]
 
 func phaseRank(phase string) int {
 	return slices.Index(phases, phase)
@@ -19,6 +27,7 @@ func phaseRank(phase string) int {
 var appendixPhases = map[string]string{
 	"MVP":           "MVP",
 	"v1":            "v1",
+	"v1.1":          "v1.1",
 	"Collaboration": "Collab",
 	"Hosted SaaS":   "SaaS",
 	"Later":         "Later",

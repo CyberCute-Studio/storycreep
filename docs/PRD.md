@@ -2,8 +2,8 @@
 
 | Field | Value |
 | --- | --- |
-| Document version | 2.17 |
-| Date | 2026-12-24 |
+| Document version | 2.18 |
+| Date | 2027-01-01 |
 | Status | Approved for implementation |
 | Product | Storycreep — branching narrative design tool for games |
 | License | AGPL-3.0-only (see ADR-011) |
@@ -57,7 +57,7 @@ Storycreep ships as an open-source, self-hostable application (one container ima
 | --- | --- | --- |
 | One codebase, two deployment modes | FR-ADMIN-01…06, FR-ENT-01…03, FR-PUB-04 | ADR-019, ADR-010 |
 | Public presentation + the tool | FR-PUB-01…09, FR-OFF-01 | ADR-012 |
-| Narrative model with logic | FR-EDIT-*, FR-COMP-*, FR-VAR-*, FR-EXPR-* | ADR-014, ADR-020 |
+| Narrative model with logic | FR-EDIT-*, FR-COMP-*, FR-VAR-*, FR-EXPR-*, FR-QUEST-* | ADR-014, ADR-020 |
 | Dependency visibility | FR-DEP-01…06 | ADR-004 |
 | Play mode / simulator | FR-PLAY-01…07 | ADR-014 |
 | Godot integration | FR-GODOT-01…11 | ADR-022 |
@@ -173,6 +173,15 @@ Each journey lists the requirements it exercises; a journey is "done" for a phas
 3. They type in the same node's text at the same time; the text merges character-by-character with no conflict dialog. Structural edits (moving nodes, rewiring connections) remain serialised through the command pipeline. (FR-RT-04)
 4. The activity feed records every change with author and time; the audit log is exportable. (FR-TEN-08, FR-TEN-09)
 
+### J9 — Writing a quest that a conversation opens (v1.1)
+
+1. Hana opens **Quests** and creates *Bring the oil*, with the tasks *Buy clean oil* and *Take it to Elara*. She leaves **Completes itself** on. (FR-QUEST-01, FR-QUEST-06)
+2. As its **Available when**, she enters `visited(node("…"))`, and chooses the node of **Elara — First Meeting** where Elara says that the lamp is dark. (FR-QUEST-02)
+3. On board **Harbourmaster**, she gives the choice "Any work for me?" the condition `quest.bring_the_oil.available`. The node that it leads to sets `quest.bring_the_oil.status = "active"` on enter, and two later nodes each set a task done. (FR-QUEST-04)
+4. In play mode, the choice is hidden until she has walked Elara's conversation, and the panel says why. After the second task, the quest is `completed`, which opens Elara's thanks. (FR-QUEST-05, FR-QUEST-07)
+5. The dependency view draws **Harbourmaster** as depending on **Elara — First Meeting** through the quest, and the validation has no warning of it. (FR-QUEST-08)
+6. She publishes. Tomáš pulls the release, reviews the new quest in the diff, and his game's quest log lists it with `get_quests("active")`. (FR-QUEST-03, FR-QUEST-09)
+
 ---
 
 ## 4. Functional requirements
@@ -181,7 +190,7 @@ Each journey lists the requirements it exercises; a journey is "done" for a phas
 
 **Priority (MoSCoW):** `Must` — the target phase is not shippable without it. `Should` — important, may slip one phase. `Could` — included if cheap. `Won't (now)` — explicitly out of the named phase, recorded so it is not re-litigated.
 
-**Phase:** `MVP` · `v1` · `Collab` (collaboration phase) · `SaaS` (hosted service phase) · `Later` (no committed phase). Full phase scope is in §12.
+**Phase:** `MVP` · `v1` · `v1.1` (quests) · `Collab` (collaboration phase) · `SaaS` (hosted service phase) · `Later` (no committed phase). Full phase scope is in §12.
 
 **Dependencies:** requirement IDs that must be implemented first. `—` means none. Dependencies define the implementation order; a topological sort of this graph is a valid work plan. The graph must stay acyclic. A documentation check extracts every "Depends on" field and fails on a cycle or on a reference to an unknown ID. When two requirements describe the same flow from different angles, the one that owns the mechanism comes first, and the other depends on it.
 
@@ -1618,6 +1627,190 @@ Each journey lists the requirements it exercises; a journey is "done" for a phas
 - **Priority:** Must · **Phase:** SaaS · **Depends on:** FR-ADMIN-01
 - **Requirement:** Hosted data (database, object storage, backups, logs) resides in the EU; sub-processors are EU-based or covered by an adequacy decision/SCCs. The region is stated on the pricing and privacy pages.
 - **Acceptance criteria:** AC1 — Infrastructure configuration pins EU regions and is checked in CI against a policy file. AC2 — No log or backup destination outside the EU exists in the deployment configuration.
+
+---
+
+### 4.26 Quests (FR-QUEST)
+
+The requirements of this section are v1.1's (§12.7). The rest of this document describes the product without quests: where a requirement below adds to another section, as to the entities of §5.3, the roles of §5.6, the language of §5.8, the published format of §6, or the addon's API of §8, the pull request that delivers it amends that section in the same change.
+
+Before v1.1, a quest is a variable, or a component with runtime attributes, that its author gives a meaning by hand. That keeps its state, but nothing ties a task to its quest, says what makes a quest available, completes one, or lists the quests to a game. A quest as an entity of its own does.
+
+#### FR-QUEST-01 — Quests and their tasks
+- **Priority:** Must · **Phase:** v1.1 · **Depends on:** FR-COMP-02, FR-VAR-01, FR-TEXT-02, FR-TEXT-03, FR-PROJ-03, FR-PROJ-06, FR-EDIT-08, FR-DATA-01
+- **Requirement:** A project has quests, each with tasks, which its members create, edit, order, delete, and restore, and keep in folders, as they keep components.
+
+  **A quest** has a name of 1 to 100 characters, a key, a description, whether it completes itself (FR-QUEST-05), which a new quest does, its tasks, in order, and a condition that says when it is available (FR-QUEST-02), or none. Its key is an identifier of the expression language (§5.8.1), unique among the project's quests that are not in the trash, and is derived from the name where the quest is created without one, as a component's is (FR-COMP-02). The quests' keys are apart from every other kind's: a quest may have the key of a variable or of a component, since an expression names a quest after `quest.` (FR-QUEST-04). The description is rich text for the player, as a game's quest log shows it. It may show a global variable's and a runtime attribute's value (FR-TEXT-02) and mention a component (FR-TEXT-03), but not show a board's variable, since a quest belongs to no board.
+
+  **A task** belongs to one quest, which is fixed once it is created. It has a name of 1 to 100 characters, a key, unique among its quest's tasks that are not in the trash and derived as a quest's is, and whether it is optional, which a new task is not. The tasks' order is how the editor and a game list them: nothing holds the player to it.
+
+  **Limits.** A project has at most 500 quests, and a quest at most 50 tasks, that are not in the trash.
+
+  Quests are content as variables and components are. The roles that manage those manage them (§5.6); every change is a command, with its undo (FR-EDIT-08); deleting a quest takes its tasks to the trash with it, and restoring it brings them back (FR-PROJ-06); the project's search finds a quest by its name, its key, its description, and its tasks' names and keys (FR-PROJ-03); and an authoring export, an import, and a duplicate of the project hold them (FR-DATA-01, FR-PROJ-01).
+- **Acceptance criteria:**
+  - AC1 — A quest with the key of another quest that is not in the trash is refused with 409 `key_taken`, and so is a task with the key of another of its quest's. A quest with a component's or a variable's key is accepted, and so are tasks of one key in two quests.
+  - AC2 — Creating, changing, moving, and deleting a quest or a task are each one command that an undo takes back exactly, the tasks' order among what it restores.
+  - AC3 — Deleting a quest takes its tasks to the trash as one change, and restoring it brings back those that it took, in their order, and no task that was deleted before it.
+  - AC4 — An authoring export imported into an empty instance gives the same quests, tasks, folders, and order, with their IDs, and a duplicate of the project gives them with IDs of its own.
+  - AC5 — The 501st quest of a project and the 51st task of a quest are refused with an error that names the limit, and so is a restoration from the trash that would make one.
+
+#### FR-QUEST-02 — When a quest is available
+- **Priority:** Must · **Phase:** v1.1 · **Depends on:** FR-QUEST-01, FR-EXPR-02, FR-EXPR-03, FR-EXPR-05, FR-DEP-01, FR-VAR-03, FR-VAR-04
+- **Requirement:** A quest may have a condition, its *Available when*, such as that a conversation happened: `visited(node("nd_…"))`. A quest **is available** while its status is `inactive` (FR-QUEST-04) and its condition holds, or it has none. That is worked out each time that it is asked for, and never stored, so that it is never out of date.
+
+  The condition is an expression as a connection's is: of type `bool`, without effect, stored with its AST, checked as it is written and as what it names changes, and a release is not built while it does not compile. It differs in two ways:
+
+  - **It belongs to no board.** It names global variables, components' runtime attributes, nodes of any board, for `visited` and `visits`, the game's pure functions, and the quests' state (FR-QUEST-04). A board's variable is unknown to it, as it is to another board, and `board.` is an error that says why.
+  - **It reads no quest's `available`**, its own or another's, so that no quest's condition can lead back to itself. It may read a quest's status and whether a task is done, as a quest that follows another does: `quest.bring_the_oil.status == "completed"`.
+
+  A usage list (FR-DEP-01, FR-COMP-04) names the condition by its quest, with no board and no node, a rename rewrites it (FR-VAR-03), and what it names is deleted only as what a connection's condition names is (FR-VAR-04).
+- **Acceptance criteria:**
+  - AC1 — A condition that names a board's variable, by its key or after `board.`, is refused by the editor and the server with an error at that name, and one that names a global variable of the same key compiles to the global one.
+  - AC2 — The usages of a global variable that a quest's condition reads list the quest as a read, without a board or a node. Renaming the variable rewrites the condition, and deleting it is refused with 409 and that usage.
+  - AC3 — A project with a quest whose condition does not compile has the error `expr_invalid`, which names the quest, and does not publish.
+  - AC4 — A condition that reads `quest.<key>.available`, of any quest, does not compile, with an error that says so.
+
+#### FR-QUEST-03 — Quests in releases
+- **Priority:** Must · **Phase:** v1.1 · **Depends on:** FR-QUEST-02, FR-SNAP-03, FR-SNAP-04, FR-SNAP-05, FR-SYNC-02, FR-GODOT-03, FR-GODOT-04, FR-GODOT-05, FR-TEXT-05, FR-TEXT-06
+- **Requirement:** A release holds the project's quests, sorted by ID, each with its key, its name, its description, as a node's text is held, whether it completes itself, its condition, with its source and its AST, and its tasks in their order, each with its ID, its key, its name, and whether it is optional. It holds no folder of them, as it holds none of the components.
+
+  They are an optional field, `quests`, of `project/settings.json`, which the host functions of FR-EXPR-05 joined in the same way, and not a file of their own: the manifest's schema and the addon's check of a pulled file's path each name the files that a release may have, so that an addon of before v1.1 would refuse a release with another file, whether or not its story uses a quest. `schemaVersion` therefore stays 1 (§6.4). A project without quests leaves the field out, so that its files, and its content hash, are what they were.
+
+  A release's `astVersion` counts the quests' conditions among its expressions. A runtime of before v1.1 loads a release whose expressions name no quest, and ignores its quests; it refuses one whose expressions do (FR-QUEST-04).
+
+  A diff reports a quest and a task that was added, removed, or changed, with what of it changed, in the web app and in the addon (FR-SNAP-04, FR-SYNC-02, FR-GODOT-03), and a restoration of the draft gives the project the release's (FR-SNAP-05). The addon's `Validate` checks what a quest refers to (FR-GODOT-04). The text export and the writing statistics count a quest's name and description and its tasks' names, which the player reads, in the project's totals, and in no board's (FR-TEXT-05, FR-TEXT-06).
+- **Acceptance criteria:**
+  - AC1 — A project without quests builds files that are byte-identical to those that it built before v1.1.
+  - AC2 — A release that declares quests, and whose expressions name none, loads in a runtime that supports `ast_version` 2, and plays as it did without them.
+  - AC3 — The server's and the addon's diffs of two releases between which a quest was added, one removed, one renamed, and the order of one's tasks changed report the same four changes.
+  - AC4 — Restoring the draft from a release gives each of its quests and tasks back with its ID, its order, and its condition, takes those that it lacks to the trash, and one undo takes all of it back.
+
+#### FR-QUEST-04 — Quest state in expressions
+- **Priority:** Must · **Phase:** v1.1 · **Depends on:** FR-QUEST-03, FR-EXPR-04, FR-VAR-03, FR-VAR-04, FR-PLAY-06, FR-GODOT-06, FR-GODOT-07
+- **Requirement:** An expression reads a quest's state, and a script changes it, by names that start with `quest.`:
+
+  | Name | Type | A script may set it | What it is |
+  | --- | --- | --- | --- |
+  | `quest.<quest>.status` | `string` | yes, with `=` | `inactive`, `active`, `completed`, or `failed` |
+  | `quest.<quest>.available` | `bool` | no | whether the quest is available (FR-QUEST-02) |
+  | `quest.<quest>.<task>.done` | `bool` | yes, with `=` | whether the task is done |
+
+  ```
+  quest.bring_the_oil.available
+  quest.bring_the_oil.status = "active"
+  quest.bring_the_oil.buy_oil.done = true
+  ```
+
+  Every quest starts `inactive`, and every task not done. A script may set a quest to any status from any other, as a quest that failed is taken up again, and setting a status changes no task. A status that is set to, or compared with, a string literal that is none of the four is an error that lists them, so that a misspelt status is found as it is written.
+
+  **Names.** A name of three parts that starts with anything but `cmp`, and every name of four, is an error of the language without quests (§5.8.1), so that no expression that compiles changes its meaning. `quest` is no reserved word: `quest.mood` is the attribute `mood` of a component whose key is `quest`, as it was. Changing a quest's or a task's key rewrites every expression that names it, as a variable's rename does (FR-VAR-03), and deleting a quest or a task that an expression names is refused with its usages, unless it is forced (FR-VAR-04).
+
+  **Version.** An AST holds a quest's `status` or `available`, and a task's `done`, by the entity's ID. Both are of `ast_version` 3, so that a runtime of before v1.1 refuses a release whose expressions name a quest at pull and at load, and never in the middle of an evaluation (FR-EXPR-04).
+
+  **Evaluation.** `available` evaluates the quest's condition when it is read, with the state as it is then, and with a step budget of its own (§5.8.6). A runtime error in it is reported as any is, and names the quest in place of a node (§5.8.7). A change of a status or of a task emits an event, `quest_changed` or `task_changed`, as a variable's change does, and only where the value changes. `reset()` gives every quest and every task its first state.
+
+  **Saves.** A save state holds the status of each quest and whether each task is done, by their IDs (§8.5), in fields that a state of before v1.1 does not have, and `stateVersion` stays 1. Loading reads them by the rules of variables: what no longer exists is dropped, and what the state does not hold, as every quest of a state of before, has its first state, and each is reported.
+- **Acceptance criteria:**
+  - AC1 — The conformance suite has scenarios of a quest's status, its tasks, and its availability, read and changed by scripts and by the game, through `reset()`, a save, and a load, and they pass in Go, in TypeScript, and in GDScript under each supported version of Godot.
+  - AC2 — A release whose expressions name a quest declares `astVersion` 3, and a runtime that supports 2 refuses it with `ast_unsupported` and loads nothing.
+  - AC3 — Setting `available`, setting or comparing a status with `"activ"`, and naming a quest or a task that the project does not have are each an error at that place, and the last lists near matches.
+  - AC4 — A state saved against a release before a quest was added loads with the quest `inactive`, and reports it as defaulted. One that holds a quest that was deleted since reports it as dropped.
+  - AC5 — In a project with a component whose key is `quest`, each expression that compiled before v1.1 compiles to the same AST.
+  - AC6 — Changing the key of a quest, and that of a task, rewrites each expression that names it, in one command that an undo takes back. Deleting one that an expression names is refused with 409 and its usages.
+
+#### FR-QUEST-05 — Quests that complete themselves
+- **Priority:** Must · **Phase:** v1.1 · **Depends on:** FR-QUEST-04
+- **Requirement:** A quest that completes itself becomes `completed` once it is `active` and each of its tasks that is not optional is done. The runtime looks at a quest after each write of its status or of one of its tasks, by a script or by the game, and completes it there, before the script's next statement, so that what follows reads `completed`. Nothing else completes a quest: no condition is watched, and a load sets the state as it was saved and completes nothing.
+
+  A quest that has no task, or optional ones alone, does not complete itself, as it would as soon as it started. Tasks may be done before the quest starts, as where the player finds the oil first, and the quest then completes as it becomes `active`. A task that is set back to not done leaves a completed quest completed. A completed quest that is set to `active` again with its tasks still done completes at once, so a script that starts a quest over sets its tasks back first. A quest that does not complete itself stays `active` until a script or the game says otherwise, as one that ends with a conversation does.
+
+  Each criterion below is a scenario of the conformance suite (§8.6), which the three runtimes pass.
+- **Acceptance criteria:**
+  - AC1 — A script that does the last required task of an active quest, and then reads the quest's status in its next statement, reads `completed`. `task_changed` comes before `quest_changed`.
+  - AC2 — An optional task that is not done does not keep the quest from completing, and a quest whose tasks are all optional does not complete itself.
+  - AC3 — A quest whose required tasks are all done while it is `inactive` stays so, and completes as it is set to `active`.
+  - AC4 — A quest that does not complete itself stays `active` with every task done. One that does, and is set from `completed` to `active`, is `completed` again where its tasks are still done, and stays `active` where a script set a required one back first.
+  - AC5 — Loading a state in which an active quest's required tasks are all done leaves it `active` until the next write of it.
+
+#### FR-QUEST-06 — Quests in the editor
+- **Priority:** Must · **Phase:** v1.1 · **Depends on:** FR-QUEST-02, FR-QUEST-04, FR-EXPR-01, FR-OFF-02, FR-OFF-03, FR-OFF-04, FR-PUB-03
+- **Requirement:** A project has a page, **Quests**, beside its variables and its components: its quests in their folders, with a filter, and the panel of the one chosen, with its name, its key, its description, **Completes itself**, **Available when**, its tasks, which are added, renamed, ordered, made optional, and deleted there, and where the quest and each of its tasks are used. The page works by keyboard and by touch, and offline on a pinned project, with its changes queued, replayed, and reviewed as a variable's are (FR-OFF-03, FR-OFF-04), and in the demo (FR-PUB-03).
+
+  The expression editor knows the names of FR-QUEST-04 wherever it knows a variable's: it offers them as they are typed, with what each is, the guided picker tests a status by the four there are, and `available` and `done` as true or false, the plain-language reading says them, as "*Bring the oil* is available", and the names that an expression refers to list each quest and task with its usages.
+- **Acceptance criteria:**
+  - AC1 — A quest with two tasks and a condition is made, its tasks are put in another order, and one is made optional, with the keyboard alone, and by touch on the tablet's layout.
+  - AC2 — A quest that was created and changed offline is on the server after the reconnection, and a change of a field that another member changed meanwhile is held for review, with both values.
+  - AC3 — The guided picker builds `quest.bring_the_oil.status == "completed"` and `quest.bring_the_oil.available` without a letter of the expression being typed.
+  - AC4 — In *Available when*, the editor offers no variable of a board and no quest's `available`.
+
+#### FR-QUEST-07 — Quests in play mode
+- **Priority:** Must · **Phase:** v1.1 · **Depends on:** FR-QUEST-05, FR-QUEST-06, FR-PLAY-02, FR-PLAY-03, FR-PLAY-04, FR-PLAY-05, FR-PLAY-07
+- **Requirement:** Play mode lists the project's quests among its values, each with its status, whether it is available, and its tasks. The author sets a status and a task there, which completes a quest as a game's own change does (FR-QUEST-05), filters them by name, and sees which the last step changed. A quest log beside them shows the quests that are `active`, `completed`, or `failed` as a player's would, with their descriptions and tasks.
+
+  Where a hidden choice's condition reads a quest's `available`, its explanation says which it is: that the quest is not `inactive`, or which part of its *Available when* is false. History, step back, reset, and saved play states hold the quests' state as they hold a variable's. A playtest's page plays a release with quests, and shows the tester no value of them.
+- **Acceptance criteria:**
+  - AC1 — Setting the last required task of an active quest in the inspector completes the quest, and a choice that `completed` gates is offered at once.
+  - AC2 — For a choice hidden by `quest.bring_the_oil.available`, the explanation names the part of the quest's condition that is false, and once the quest is `active`, its status.
+  - AC3 — Stepping back over a quest's completion gives back its status and its tasks, and a saved play state brings both back.
+
+#### FR-QUEST-08 — Dependencies, validation, and gating of quests
+- **Priority:** Must · **Phase:** v1.1 · **Depends on:** FR-QUEST-04, FR-QUEST-06, FR-DEP-02, FR-DEP-03, FR-DEP-05, FR-OFF-05
+- **Requirement:** **The dependency view** (FR-DEP-02) has edges of a kind `quest`. An edge leads from board A to board B where a script of A sets a quest's status or a task, and an expression of B reads it. It also leads there where an expression of B reads a quest's `available`, and A does what the quest's condition depends on: writes a variable, an attribute, a status, or a task that the condition reads, or has a node that it asks about. Selecting the edge lists each such pair of sites, with the quest that is between them, since B's own expression names nothing of A.
+
+  **The validation** (FR-DEP-03) has three warnings more, each with a mute, as a game may set a quest's state itself (FR-QUEST-09):
+
+  | Code | Rule |
+  | --- | --- |
+  | `quest_never_started` | No script sets the quest to `active` |
+  | `quest_never_ends` | No script sets the quest to `completed` or `failed`, and it does not complete itself, or has no required task to complete it |
+  | `task_never_done` | No script sets the task done |
+
+  **Why is this gated?** (FR-DEP-05) takes a quest's status and a task as it takes an attribute, with the scripts that set them, and a quest that completes itself as one that the scripts of its required tasks complete. It reads `available` as the two conditions that it is, with the quest's own in plain words, and says which can never hold.
+- **Acceptance criteria:**
+  - AC1 — Fixture: a choice on board Harbourmaster is gated on `quest.bring_the_oil.available`, the quest's condition is `visited(node("<Elara entry node>"))`, and nothing else connects the two boards. The view shows an Elara→Harbourmaster edge of kind `quest`, which names the quest, and both board badges count it.
+  - AC2 — Each of the three rules has a fixture that it reports and one that it does not, and a mute keeps its finding out of the count.
+  - AC3 — For the choice of AC1, the explanation gives the quest's condition in plain words. Where no path leads to the node that it asks about, the explanation says that the condition can never hold.
+  - AC4 — The server's graph and report and those that a pinned project works out offline are equal on a project with quests.
+
+#### FR-QUEST-09 — Quests in the Godot addon
+- **Priority:** Must · **Phase:** v1.1 · **Depends on:** FR-QUEST-03, FR-QUEST-05, FR-GODOT-06, FR-GODOT-08, FR-GODOT-09
+- **Requirement:** A game lists the quests, reads and changes their state, and is told when it changes:
+
+  ```gdscript
+  # StorycreepProject
+  func list_quests() -> Array[Dictionary]                       # the declarations, as the release holds them
+
+  # StorycreepRuntime: a quest is named by its ID or its key, and a task by its ID or its key within the quest
+  func get_quests(status: String = "") -> Array[StorycreepQuest]   # those of the status, or all of them
+  func get_quest(quest: String) -> StorycreepQuest
+  func set_quest_status(quest: String, status: String) -> void
+  func set_task_done(quest: String, task: String, done: bool) -> void
+  signal quest_changed(quest_id: String, key: String, old_status: String, new_status: String)
+  signal task_changed(task_id: String, quest_id: String, key: String, done: bool)
+
+  # StorycreepQuest (RefCounted): the quest as it is when the game asks for it
+  var id: String
+  var key: String
+  var name: String
+  var status: String
+  var available: bool
+  var tasks: Array[Dictionary]                                  # { id, key, name, optional, done }, in order
+  func text() -> String                                         # the description, with values resolved
+  func bbcode() -> String
+  ```
+
+  `get_quests` lists them in the release's order, for the game to sort as its quest log does.
+
+  A quest or a task that the release does not have is `runtime_error(unknown_quest)` or `runtime_error(unknown_task)`, and a status that is none of the four `runtime_error(type_mismatch)`. Each changes nothing, and halts the flow in strict mode, as `unknown_variable` does.
+
+  No signal tells that a quest became available, since that may change with any variable, visit, or answer of a game's function: a game asks for it where it shows it, as it draws a mark over a character.
+
+  The example project has a quest log, which lists the sample's quests and follows the signals.
+- **Acceptance criteria:**
+  - AC1 — `get_quests("active")` lists the quests that a script started, with each task's state, and `text()` has the values of the variables that the description shows.
+  - AC2 — `set_task_done` of the last required task of an active quest emits `task_changed` and then `quest_changed`, and a write that changes nothing emits neither.
+  - AC3 — Each error above is reported with its code and changes nothing.
+  - AC4 — The example's quest log shows a quest as it starts, as each of its tasks is done, and as it completes, in a headless run of its scene.
 
 ---
 
@@ -3475,6 +3668,25 @@ Dependency-ordered work packages for agent-driven implementation. Packages withi
 | P16 | Platform services | Blob abstraction and drivers, upload pipeline, job queue integration, entitlements and metering, GDPR export/deletion flows, backup/restore CLI, admin screens | P2 |
 | P17 | Presentation | Astro site, docs pipeline, generated schema/expression/API references, SEO artefacts, self-hosted toggle, sample project | P1, P11 |
 
+### 12.7 Phase 1.1 — v1.1 (quests)
+
+This phase comes between Phase 1 (§12.2) and Phase 2 (§12.3). It is numbered last so that no other section's number changes.
+
+**Goal.** A writer keeps a quest as a quest, with its tasks and what makes it available, and the game lists the quests without knowing one of them by name.
+
+**In scope.** FR-QUEST-01…09.
+
+**Explicitly not in v1.1.** A task that counts, as 3 of 5 herbs, which a number variable counts, with a script that sets the task done. Rewards. Tasks that must be done in order: a quest of several stages is several quests, each available once the one before it is completed. A quest that starts over by itself. A signal that a quest became available (FR-QUEST-09). A text that shows a quest's state. The conversion of quests that a project keeps as variables or components, which go on working as they are.
+
+**Dependencies.** v1's language, published format, save state, and addon, each of which it extends without a new version of the format. Nothing of it is in a release before v1.1.
+
+**Exit criteria.**
+1. Journey J9 passes end to end on desktop and on the reference tablet, into a running Godot scene.
+2. The conformance suite's scenarios of quests pass in Go, TypeScript, and GDScript for every Godot minor in the supported range.
+3. A project without quests publishes the files that it published before, byte for byte, and the addon of v1 loads a release whose expressions name no quest.
+4. The Czech UI stays at ≥98% coverage (FR-I18N-03 AC1).
+5. All v1.1 requirements' acceptance criteria have passing automated tests; the traceability report shows no gaps (NFR-Q-02).
+
 ---
 
 ## 13. Risks, open questions, and assumptions
@@ -3606,6 +3818,8 @@ No metric below depends on telemetry from running instances (ADR-026); every one
 | **Component** | A character, item, location, or other entity, with typed attributes. |
 | **Runtime attribute** | A component attribute that is part of game state and usable in expressions. |
 | **Variable** | A named, typed piece of narrative state, global or board-scoped. |
+| **Quest** | A goal of the player's, with tasks, a status, and a condition that makes it available (v1.1). |
+| **Task** | A step of a quest, done or not done, in the order that the quest lists it (v1.1). |
 | **Expression** | A condition or script, stored as source plus a compiled AST. |
 | **Draft** | The live, mutable project content. |
 | **Snapshot / release** | An immutable, versioned publication of the draft. |
@@ -3621,6 +3835,8 @@ No metric below depends on telemetry from running instances (ADR-026); every one
 **MVP.** FR-PUB-01, 02, 04, 05, 06 · FR-AUTH-01…05 · FR-TEN-01…05, 07 · FR-PROJ-01…06 · FR-EDIT-01…11 · FR-TEXT-01…06 · FR-COMP-01…04 · FR-VAR-01…04 · FR-EXPR-01…04 · FR-DEP-01…04 · FR-PLAY-01…06 · FR-COMMENT-01, 02 · FR-SNAP-01…04 · FR-SYNC-01…08 · FR-GODOT-01…10 · FR-API-01…04 · FR-RT-01, 02 · FR-OFF-01…06 · FR-ASSET-01, 02 · FR-JOBS-01, 02 · FR-DATA-01…05 · FR-ADMIN-01…07 · FR-ENT-01…03 · FR-I18N-01, 02 · FR-GDPR-01…03
 
 **v1.** FR-PUB-03, 08, 09 · FR-AUTH-06 · FR-TEN-06, 08 · FR-EDIT-12, 13 · FR-VAR-05 · FR-EXPR-05 · FR-DEP-05 · FR-PLAY-07 · FR-SNAP-05 · FR-GODOT-11 · FR-API-05 · FR-I18N-03
+
+**v1.1.** FR-QUEST-01…09
 
 **Collaboration.** FR-RT-03, 04 · FR-TEN-09
 
@@ -3750,3 +3966,4 @@ No metric below depends on telemetry from running instances (ADR-026); every one
 | 2.15 | 2026-12-24 | **Headless pull** (plan note N153, item 136): FR-GODOT-11 asked for a headless entry point for CI builds, with non-zero exit codes and no prompts, but not which codes, what holds the version to the policy pin, what a pull does with a file that was changed by hand, where nobody is there to confirm it, whether it uses the snapshot cache, or what becomes of a token that an argument holds. FR-GODOT-11 now says so: 0 for files that are the release's and pass `Validate`, 1 for a pull that failed or was refused, and 2 for a wrong command; a version that the pin does not name is refused before the instance is asked anything; a file that the pull would lose is named, and nothing is written; the download is the run's own, outside the cache; and a command that holds what is shaped as a token is refused. §8.7's export filter leaves the pull out of a game too, and §6.3 lists the folder of its downloads. |
 | 2.16 | 2026-12-24 | **The demo sandbox** (plan note N154, item 137): FR-PUB-03 asked for the real editor on the sample project in the browser's local store, with nothing persisted beyond the browser session, but not what a browser session is where a store outlives its tab, what a second tab has, which actions need a server, how a page without a server has addresses, or where an instance serves it. FR-PUB-03 now says so: the demo is the app as it is offline, a tab's own, kept until its visitor clears it or the tab closes, whose database the browser's next page of Storycreep a day or more later deletes; what needs a connection offline needs a server there, a rename of a key rewrites no expression, and the demo itself refuses and completes the changes that would leave a project that play mode cannot run; its pages are in the address's fragment; and it is served with the public site alone, at `/demo`, for no search engine. FR-PUB-03 depends on FR-OFF-05 too, whose client-side validation and dependency view it shows; FR-PUB-04 names the demo among what the toggle turns off, and FR-OFF-01 among what the service worker does not keep. |
 | 2.17 | 2026-12-24 | **v1's exit review** (plan note N156, item 139): §12.2 gave v1's exit criteria in one sentence, without numbers for a review to go by, asked for a demo that is live and a tutorial that is published without saying where, as nobody runs a public instance before the hosted service, and left out that v1's acceptance criteria have tests, which §12.1 asks of the MVP's. §12.2 now numbers them, says that the release's image serves both, as the maintainer chose, adds the traceability report's as the fourth, and names the review, `docs/exit-review-v1.md`, which holds 1.0.0 and every later release. |
+| 2.18 | 2027-01-01 | **Quests** (plan note N157, item 140): §1.1 and G1 name quests among what an author designs, but the model had none: a quest was a variable, or a component with runtime attributes, whose meaning its author kept by hand, so that nothing tied a task to its quest, said what makes one available, completed one, or listed them to a game. §4.26 has them as an entity of their own, in FR-QUEST-01 to 09: quests and their tasks; *Available when*, the first expression that belongs to no board; quests in a release, as an optional field of `project/settings.json`, so that `schemaVersion` stays 1; `quest.<quest>.status`, `.available`, and `.<task>.done` in expressions, of `ast_version` 3; a quest that completes itself; the editor, play mode, the dependency view, the validation, and the addon. They are a phase of their own, v1.1 (§4.0, §12.7), between v1 and the collaboration phase, with exit criteria and journey J9 (§3), so that v1's review (§12.2) stays closed. §5, §6, and §8 are unchanged: the pull request that delivers each requirement amends them. The maintainer chose an entity of its own over a page on top of components, and approved the rest as the plan proposed it. |

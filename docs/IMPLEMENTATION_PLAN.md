@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Plan version | 2.47 |
-| Date | 2026-12-24 |
-| Source | [`PRD.md`](PRD.md) version 2.17 (2026-12-24) |
-| Scope | Phase 0 — MVP (§12.1), then Phase 1 — v1 (§12.2) |
+| Plan version | 2.48 |
+| Date | 2027-01-01 |
+| Source | [`PRD.md`](PRD.md) version 2.18 (2027-01-01) |
+| Scope | Phase 0 — MVP (§12.1), then Phase 1 — v1 (§12.2), then Phase 1.1 — v1.1 (§12.7) |
 | Status | Living document |
 
 This is the ordered list of pull requests that implements the PRD. Each numbered item is one PR, and the list order is the implementation order. An item depends only on items with smaller numbers.
@@ -42,7 +42,7 @@ Any change to this document (adding, removing, splitting, merging, or reordering
 
 1. **Ordering.** Every number in `Depends on` is smaller than the item's own number. A suffixed number (rule 6) sorts directly after its base number: 45 < 45a < 45b < 46.
 2. **PRD dependencies.** For every FR slice an item implements, the PRD's `Depends on` FRs are delivered, at least in the parts used, by items in its dependency closure. Re-check this whenever scope moves between items.
-3. **Coverage.** Every FR in Appendix B of the PRD for MVP and v1, and every non-FR item in §12.2, appears in the coverage matrix with at least one item. Every performance target in the §12.1 exit criteria (NFR-PERF-01…15) appears in the performance table with the item that builds its measurement. Both tables are updated in the same edit.
+3. **Coverage.** Every FR in Appendix B of the PRD for MVP, v1, and v1.1, and every non-FR item in §12.2, appears in the coverage matrix with at least one item. Every performance target in the §12.1 exit criteria (NFR-PERF-01…15) appears in the performance table with the item that builds its measurement. Both tables are updated in the same edit.
 4. **Phase scope.** MVP scope is fixed by PRD §12.1. Moving an MVP requirement to a later phase needs a PRD amendment first. Pulling a v1 item into the MVP is allowed and is recorded in the change log.
 5. **PRD first.** If implementation shows that a requirement is wrong or unbuildable, amend the PRD (with a document-history row) before changing this plan. Do not quietly diverge here.
 6. **Numbering.** Item numbers are stable. A new item takes the number of the item it follows plus a letter suffix (45a, then 45b), so no existing number or reference changes. A removed item stays in place with status `dropped` and a one-line reason, and nothing may depend on it. A full renumbering is allowed only as an edit of its own that changes nothing else. Item 1's plan check fails on any reference (in `Depends on`, in the text, or in the matrices) to a number that does not exist or to a dropped item.
@@ -78,7 +78,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 - Biome for both bundles, `.editorconfig`, `.gitattributes` forcing LF.
 - GitHub Actions on `ubuntu-latest`, `windows-11-arm`, and `macos-latest`. No x86-only or WSL-only tools.
 - Licences: AGPL-3.0-only at the root, MIT under `/godot/addons/storycreep`. `CONTRIBUTING.md` with the CLA explanation and CLA bot configuration. `SECURITY.md` with a 90-day disclosure policy.
-- Docs check in CI: every PRD "Depends on" field references a known ID and the graph is acyclic (§4.0). Plan check: every `Depends on` here is smaller than its item number (rule 1), every MVP and v1 FR in PRD Appendix B appears in the coverage matrix, the matrix equals the one derived from the items' **PRD:** lines, every NFR-PERF-01…15 target has an owning item in the performance table, and every item reference resolves to an existing, non-dropped item (rule 6).
+- Docs check in CI: every PRD "Depends on" field references a known ID and the graph is acyclic (§4.0). Plan check: every `Depends on` here is smaller than its item number (rule 1), every MVP, v1, and v1.1 FR in PRD Appendix B appears in the coverage matrix, the matrix equals the one derived from the items' **PRD:** lines, every NFR-PERF-01…15 target has an owning item in the performance table, and every item reference resolves to an existing, non-dropped item (rule 6).
 - `pnpm audit` and `govulncheck` in CI (NFR-SEC-16). Scanning is completed in item 117.
 
 **Done when:** CI is green on all three OSes. The docs and plan checks fail on a fixture with a cycle, an unknown ID, a forward dependency, a missing FR, a missing performance target, a matrix row that disagrees with the item lines, or a reference to a missing or dropped item.
@@ -1558,6 +1558,116 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 
 ---
 
+## Phase 1.1 — v1.1
+
+Each Phase 1.1 item depends on 139 (the v1 exit review) as a phase gate, plus any listed technical prerequisites. Each amends the sections of the PRD that its **PRD:** line names, which describe the product without quests until then (PRD §4.26), and gives its strings in English and Czech. Nothing of quests is in a release before the one that item 150 reviews, so that a story with quests is published only where everything that reads it is in place.
+
+### 140. Requirements and plan of quests
+**Status:** done ([#193](https://github.com/CyberCute-Studio/storycreep/pull/193)) · **Depends on:** 139
+**PRD:** §3 J9, §4.0, §4.26, §12.7, appendices A to C
+- The requirements FR-QUEST-01…09, the phase v1.1 with its exit criteria, and journey J9 in the PRD, and items 140 to 150 here (N157). No feature code.
+- The docs check (`server/internal/doccheck`) knows the phase: the PRD's `v1.1`, a heading of this plan for a phase between two others, `## Phase 1.1 — …`, and a row of the coverage matrix for each requirement of it, as for the MVP's and v1's. The traceability report's gate stays on v1 (item 150).
+- Tests: `server/internal/doccheck` (`TestCheckFails`, `TestParsePRD`, and the fixtures, which have a phase between two) and `server/internal/traceability` (`TestPhaseScope`).
+
+**Done when:** `pnpm docs:check` passes with every requirement of v1.1 in the coverage matrix, and fails on one without a row.
+
+### 141. Quests and tasks on the server
+**Status:** todo · **Depends on:** 139, 140
+**PRD:** FR-QUEST-01, FR-PROJ-03 (quests), FR-PROJ-06 (quests), FR-DATA-01 (quests in an archive), §5.2 prefixes `qst_` and `tsk_`, §5.3 `quest` and `quest_task`, §5.6
+- Tables with row-level security, commands with their inverses, and REST reads for quests and tasks, with folders and order, keys derived from names, and the two limits. §5.6's row for variables and components covers quests.
+- A quest's description as rich text that shows no board's variable, and its references in the usage lists.
+- The trash, the project's search, the activity feed, a project's hard deletion, the authoring export and import, and the duplication of a project hold quests. A server that does not know the archive's new section refuses the archive and names the section (N4).
+- No condition yet: `available_when` comes with item 142.
+
+**Done when:** FR-QUEST-01 AC1–AC5 pass, and quests are in the tenant-isolation test and the undo property test.
+
+### 142. Conditions that belong to no board
+**Status:** todo · **Depends on:** 139, 141
+**PRD:** FR-QUEST-02 (server), FR-EXPR-02 (an expression of no board), FR-VAR-03 (a quest's condition), FR-DEP-01 (a usage of no board), §5.3 `expression`, §5.8.3
+- `expression.board_id` and `expression_name.board_id` may be null, for a quest's condition alone, and an expression has a fourth owner, a quest. Every query that joins an expression to its board is read again: the clipboard's, the dependency graph's, the search's, the serializer's, the statistics', the restoration's, and the validation's, each with a test of a quest's condition.
+- A scope without a board for the compiler, in Go and in TypeScript: global variables, attributes, nodes of any board, and pure functions. `board.` and a board's variable are errors that say why. The expression corpus has cases of it.
+- The rename of a variable or a component rewrites the conditions, the guarded deletions count them, the usage lists name the quest, and `expr_invalid` names it too, which the publish gate holds.
+- The names `quest.…` stay errors until item 144.
+
+**Done when:** FR-QUEST-02 AC2–AC3 pass, and AC1 for the server.
+
+### 143. Quests in releases, diffs, and restorations
+**Status:** todo · **Depends on:** 139, 142
+**PRD:** FR-QUEST-03, FR-SNAP-04 (quests), FR-SNAP-05 (quests), FR-GODOT-03 (quests), FR-GODOT-04 (quests), FR-TEXT-05 (quests), FR-TEXT-06 (quests), §6.3 `settings.json`, §6.4
+- The optional field `quests` of `project/settings.json`, in the schema, its generated types, the serializer, and the three loaders, Go's, TypeScript's, and the addon's. A project without quests builds the bytes that it built before, which a fixture of before this item holds.
+- The entity diff of the server, of the web app's release page, and of the addon's changes view, with cases in the shared diff corpus; `Validate`; and the restoration of the draft, with its undo.
+- The text export's rows and the writing statistics' counts of a project's quests, which no board has.
+
+**Done when:** FR-QUEST-03 AC1–AC4 pass, with AC3 on the shared diff corpus and AC2 on the runtime as v1 has it.
+
+### 144. Quest state in the language and the three runtimes
+**Status:** todo · **Depends on:** 139, 143
+**PRD:** FR-QUEST-02 (AC4), FR-QUEST-04, FR-QUEST-05, FR-QUEST-09 (the runtime's API and signals), FR-EXPR-04 (`ast_version` 3), FR-VAR-03 (a quest's and a task's key), FR-VAR-04 (quests and tasks), FR-GODOT-06 (quests), FR-GODOT-07 (quests), §5.8, §8.4, §8.5, §8.6
+- The names `quest.<quest>.status`, `.available`, and `.<task>.done` in the grammar, the parsers, and the type checkers of Go and TypeScript, as AST kinds of `ast_version` 3, with the status literals checked as they compile. The expression corpus holds both parsers to them, and to each name that compiled before.
+- The state of quests in the Go reference runtime, the TypeScript one, and GDScript's: reading and setting it, `available` with its own step budget, the completion by the last required task, `reset()`, the events, and the save state's fields, held together by a new suite of conformance scenarios, `quests`.
+- The change of a quest's or a task's key as a refactor, and their guarded deletion, by item 47's commands.
+- The addon's `get_quests`, `get_quest`, `set_quest_status`, `set_task_done`, `StorycreepQuest`, the two signals, and the two runtime errors, which the conformance suite needs to drive it.
+- The largest item of the phase, and of the size of item 134, which touched the same three runtimes. It stays one pull request, as a runtime that lacks what the others have fails the conformance suite.
+
+**Done when:** FR-QUEST-02 AC4, FR-QUEST-04 AC1–AC6, and FR-QUEST-05 AC1–AC5 pass in the three runtimes, on each supported version of Godot.
+
+### 145. Quests page, offline and in the demo
+**Status:** todo · **Depends on:** 139, 142
+**PRD:** FR-QUEST-02 (editor), FR-QUEST-06 (the page), FR-OFF-03 (quests), FR-OFF-04 (quests), FR-PUB-03 (quests)
+- The page **Quests** beside the variables and the components: the list in its folders, the panel with its fields, the tasks with their order, and the usages, by keyboard and by touch, and what a viewer sees of it.
+- *Available when* with the expression editor of item 67 in the scope without a board, which offers no variable of a board.
+- Quests in the local store of a pinned project, the offline queue, the replay, the conflict review, the offline usage lists, and the demo, whose archive holds them.
+- Before the review, an exhaustive small model of two sessions that change one quest, its fields, its tasks, and their order, for the conflict rules.
+
+**Done when:** FR-QUEST-06 AC1–AC2 pass, and FR-QUEST-02 AC1 for the editor.
+
+### 146. Quests in the expression editor
+**Status:** todo · **Depends on:** 139, 144, 145
+**PRD:** FR-QUEST-06 (the expression editor), FR-EXPR-01 (quests)
+- Completion, hover, and the near matches of an unknown name for `quest.…`, the guided picker's rows for a status, `available`, and `done`, and the plain-language reading in English and Czech.
+- The names that an expression refers to list its quests and tasks with their usages, and the Quests page links to each place that uses one.
+- In *Available when*, no quest's `available` is offered.
+
+**Done when:** FR-QUEST-06 AC3–AC4 pass.
+
+### 147. Quests in play mode
+**Status:** todo · **Depends on:** 139, 144, 145
+**PRD:** FR-QUEST-07, FR-PLAY-02 (quests), FR-PLAY-03 (quests), FR-PLAY-05 (quests)
+- The inspector's quests, with their status, whether each is available, and their tasks, which the author sets; the quest log as a player would see it; and what the last step changed.
+- The explanation of a hidden choice goes into the quest's own condition.
+- History, step back, reset, saved play states, and a playtest's page hold the quests' state, online and offline.
+
+**Done when:** FR-QUEST-07 AC1–AC3 pass.
+
+### 148. Dependencies, validation, and gating of quests
+**Status:** todo · **Depends on:** 139, 144, 145
+**PRD:** FR-QUEST-08, FR-DEP-02 (edges of the kind `quest`), FR-DEP-03 (its three rules), FR-DEP-05 (quests)
+- The edges of the kind `quest` on the server and in the client's analysis engine, those that go through a quest's condition among them, and their panel, which names the quest between the two sites.
+- The rules `quest_never_started`, `quest_never_ends`, and `task_never_done`, with their mutes, in both engines, held equal by item 89's cross-check.
+- *Why is this gated?* of a status, a task, and `available`.
+
+**Done when:** FR-QUEST-08 AC1–AC4 pass.
+
+### 149. Quest log in the Godot example
+**Status:** todo · **Depends on:** 139, 144
+**PRD:** FR-QUEST-09, FR-GODOT-08 (its two errors), FR-GODOT-09 (the quest log)
+- `StorycreepProject.list_quests()`, and the runtime errors in strict mode and in the diagnostics.
+- The example project's quest log, a scene that lists the quests and follows the signals, and the addon's documentation of it.
+- GUT tests of each of the API's calls and errors, on each supported version of Godot.
+
+**Done when:** FR-QUEST-09 AC1–AC4 pass.
+
+### 150. Quests in the sample project, documentation, and v1.1 exit review
+**Status:** todo · **Depends on:** 139, 140–149
+**PRD:** FR-PROJ-05 (its quest), §12.7 exit criteria, NFR-Q-02 (gate)
+- *The Lighthouse Keeper*'s quest as a quest, in place of the component that stands for one, in its archive, in Czech too, in the demo, and in the example project.
+- A documentation page of quests, in English and Czech, with how a quest that a project keeps as a variable or a component becomes one; the references of the expressions, the schema, the API, and the addon; and journey J9 as an end-to-end test, with its steps in Godot.
+- The review of §12.7's exit criteria, `docs/exit-review-v1.1.md`. The traceability report's gate moves to v1.1 (`server/cmd/traceability`), and the release checks hold 1.1.0 and every later release to this review beside the earlier two (`server/internal/release`).
+
+**Done when:** every §12.7 exit criterion is checked off with evidence.
+
+---
+
 ## Coverage matrix
 
 The PRs that implement each requirement are listed in order. The last one completes the requirement. Items in parentheses are later extensions that do not block completion.
@@ -1566,7 +1676,7 @@ The PRs that implement each requirement are listed in order. The last one comple
 | --- | --- | --- |
 | FR-PUB-01 | 9, 108 | 108 |
 | FR-PUB-02 | 6, 108, 109 | 109 |
-| FR-PUB-03 | 137 | 137 |
+| FR-PUB-03 | 137 (145) | 137 |
 | FR-PUB-04 | 9, 108 (137) | 108 |
 | FR-PUB-05 | 60 | 60 |
 | FR-PUB-06 | 109, 116 | 116 |
@@ -1588,10 +1698,10 @@ The PRs that implement each requirement are listed in order. The last one comple
 | FR-TEN-08 | 125 | 125 |
 | FR-PROJ-01 | 24, 55, 85 | 85 |
 | FR-PROJ-02 | 30, 35, 48, 55, 116a | 116a |
-| FR-PROJ-03 | 50, 65, 74 | 74 |
+| FR-PROJ-03 | 50, 65, 74 (141) | 74 |
 | FR-PROJ-04 | 60 | 60 |
-| FR-PROJ-05 | 85 | 85 |
-| FR-PROJ-06 | 30, 31, 33, 34, 35, 36, 55 | 55 |
+| FR-PROJ-05 | 85 (150) | 85 |
+| FR-PROJ-06 | 30, 31, 33, 34, 35, 36, 55 (141) | 55 |
 | FR-EDIT-01 | 59 | 59 |
 | FR-EDIT-02 | 35, 36, 61 | 61 |
 | FR-EDIT-03 | 36, 43, 48, 62, 71, 76, 78 | 78 |
@@ -1609,32 +1719,32 @@ The PRs that implement each requirement are listed in order. The last one comple
 | FR-TEXT-02 | 46, 47, 48, 66, 71, 103 | 103 |
 | FR-TEXT-03 | 46, 66, 76 | 76 |
 | FR-TEXT-04 | 68 | 68 |
-| FR-TEXT-05 | 82 | 82 |
-| FR-TEXT-06 | 69 | 69 |
+| FR-TEXT-05 | 82 (143) | 82 |
+| FR-TEXT-06 | 69 (143) | 69 |
 | FR-COMP-01 | 34, 47a, 58 | 58 |
 | FR-COMP-02 | 34, 47, 58 | 58 |
 | FR-COMP-03 | 40, 43, 71, 103, 105 | 105 |
 | FR-COMP-04 | 46, 47, 58, 61 | 61 |
 | FR-VAR-01 | 33, 58 | 58 |
 | FR-VAR-02 | 33, 40, 58, 67, 71, 103 | 103 |
-| FR-VAR-03 | 47, 47a, 58 | 58 |
-| FR-VAR-04 | 47, 58 | 58 |
+| FR-VAR-03 | 47, 47a, 58 (142, 144) | 58 |
+| FR-VAR-04 | 47, 58 (144) | 58 |
 | FR-VAR-05 | 126 | 126 |
-| FR-EXPR-01 | 67 | 67 |
-| FR-EXPR-02 | 39, 40, 44 | 44 |
+| FR-EXPR-01 | 67 (146) | 67 |
+| FR-EXPR-02 | 39, 40, 44 (142) | 44 |
 | FR-EXPR-03 | 39, 43, 76 | 76 |
-| FR-EXPR-04 | 40, 42, 44, 101, 102, 103 (134) | 103 |
+| FR-EXPR-04 | 40, 42, 44, 101, 102, 103 (134, 144) | 103 |
 | FR-EXPR-05 | 134 | 134 |
-| FR-DEP-01 | 46, 49, 67 | 67 |
-| FR-DEP-02 | 49, 70, 85 | 85 |
-| FR-DEP-03 | 48, 70 | 70 |
+| FR-DEP-01 | 46, 49, 67 (142) | 67 |
+| FR-DEP-02 | 49, 70, 85 (148) | 85 |
+| FR-DEP-03 | 48, 70 (148) | 70 |
 | FR-DEP-04 | 78, 81 | 81 |
-| FR-DEP-05 | 133 | 133 |
+| FR-DEP-05 | 133 (148) | 133 |
 | FR-PLAY-01 | 71 | 71 |
-| FR-PLAY-02 | 72 | 72 |
-| FR-PLAY-03 | 72 | 72 |
+| FR-PLAY-02 | 72 (147) | 72 |
+| FR-PLAY-03 | 72 (147) | 72 |
 | FR-PLAY-04 | 72 | 72 |
-| FR-PLAY-05 | 73 (134) | 73 |
+| FR-PLAY-05 | 73 (134, 147) | 73 |
 | FR-PLAY-06 | 42, 44, 71, 103 | 103 |
 | FR-PLAY-07 | 135 | 135 |
 | FR-COMMENT-01 | 74 (135) | 74 |
@@ -1642,8 +1752,8 @@ The PRs that implement each requirement are listed in order. The last one comple
 | FR-SNAP-01 | 24, 78, 81 | 81 |
 | FR-SNAP-02 | 79, 81, 99 | 99 |
 | FR-SNAP-03 | 76, 85 | 85 |
-| FR-SNAP-04 | 80, 81, 98 (134) | 98 |
-| FR-SNAP-05 | 132 | 132 |
+| FR-SNAP-04 | 80, 81, 98 (134, 143) | 98 |
+| FR-SNAP-05 | 132 (143) | 132 |
 | FR-SYNC-01 | 79 | 79 |
 | FR-SYNC-02 | 80 (132) | 80 |
 | FR-SYNC-03 | 96, 99 | 99 |
@@ -1654,13 +1764,13 @@ The PRs that implement each requirement are listed in order. The last one comple
 | FR-SYNC-08 | 97 | 97 |
 | FR-GODOT-01 | 95 | 95 |
 | FR-GODOT-02 | 96 | 96 |
-| FR-GODOT-03 | 97, 98, 99 | 99 |
-| FR-GODOT-04 | 100 | 100 |
+| FR-GODOT-03 | 97, 98, 99 (143) | 99 |
+| FR-GODOT-04 | 100 (143) | 100 |
 | FR-GODOT-05 | 102 | 102 |
-| FR-GODOT-06 | 103 | 103 |
-| FR-GODOT-07 | 105 | 105 |
-| FR-GODOT-08 | 104 | 104 |
-| FR-GODOT-09 | 106 | 106 |
+| FR-GODOT-06 | 103 (144) | 103 |
+| FR-GODOT-07 | 105 (144) | 105 |
+| FR-GODOT-08 | 104 (149) | 104 |
+| FR-GODOT-09 | 106 (149) | 106 |
 | FR-GODOT-10 | 94, 107 | 107 |
 | FR-GODOT-11 | 136 | 136 |
 | FR-API-01 | 6, 7, 27, 119 (131) | 119 |
@@ -1672,15 +1782,15 @@ The PRs that implement each requirement are listed in order. The last one comple
 | FR-RT-02 | 52, 56 | 56 |
 | FR-OFF-01 | 88 (137) | 88 |
 | FR-OFF-02 | 90 | 90 |
-| FR-OFF-03 | 56, 91 | 91 |
-| FR-OFF-04 | 92, 115 | 115 |
+| FR-OFF-03 | 56, 91 (145) | 91 |
+| FR-OFF-04 | 92, 115 (145) | 115 |
 | FR-OFF-05 | 89, 93, 93a | 93a |
 | FR-OFF-06 | 91 | 91 |
 | FR-ASSET-01 | 29, 110 | 110 |
 | FR-ASSET-02 | 29 | 29 |
 | FR-JOBS-01 | 8 | 8 |
 | FR-JOBS-02 | 114 | 114 |
-| FR-DATA-01 | 83, 84 (127, 134, 135) | 84 |
+| FR-DATA-01 | 83, 84 (127, 134, 135, 141) | 84 |
 | FR-DATA-02 | 86 | 86 |
 | FR-DATA-03 | 77 | 77 |
 | FR-DATA-04 | 41, 78, 80, 83 | 83 |
@@ -1701,11 +1811,20 @@ The PRs that implement each requirement are listed in order. The last one comple
 | FR-GDPR-01 | 87 (123) | 87 |
 | FR-GDPR-02 | 111 | 111 |
 | FR-GDPR-03 | 112 (132) | 112 |
+| FR-QUEST-01 | 141 | 141 |
+| FR-QUEST-02 | 142, 144, 145 | 145 |
+| FR-QUEST-03 | 143 | 143 |
+| FR-QUEST-04 | 144 | 144 |
+| FR-QUEST-05 | 144 | 144 |
+| FR-QUEST-06 | 145, 146 | 146 |
+| FR-QUEST-07 | 147 | 147 |
+| FR-QUEST-08 | 148 | 148 |
+| FR-QUEST-09 | 144, 149 | 149 |
 | §12.2 email notifications for mentions | 130 | 130 |
 | §12.2 keyboard remapping | 129 | 129 |
 | §12.2 docs expansion and tutorials | 138 | 138 |
 
-Requirements outside MVP and v1 (FR-RT-03/04, FR-TEN-09, FR-PUB-07, FR-AUTH-07, FR-SNAP-06, FR-ENT-04, FR-GDPR-04/05, FR-DEP-06, FR-TEXT-07, FR-SYNC-09) are not planned here.
+Requirements outside MVP, v1, and v1.1 (FR-RT-03/04, FR-TEN-09, FR-PUB-07, FR-AUTH-07, FR-SNAP-06, FR-ENT-04, FR-GDPR-04/05, FR-DEP-06, FR-TEXT-07, FR-SYNC-09) are not planned here.
 
 ### Performance targets
 
@@ -1893,6 +2012,7 @@ These record where the PRD left a choice open, or where this plan reads the PRD 
 | N154 | FR-PUB-03, FR-PUB-04, FR-OFF-01, Q4, and item 137 asked for the real editor on the sample project at `/demo`, in the browser's local store, with a no-op sync transport, a reload that resumes, a clearing that removes everything, and server-only actions disabled with reasons, but not how the app runs without a server, whose the store is, what "nothing persisted beyond the browser session" means for a database that outlives its tab, how a page that no server answers has addresses, what a visitor may still do that offline cannot, or where the demo is served. | Decided, with PRD 2.16. **How:** the demo is the app as it is offline, not a mode of its own: the sample's archive, which the script holds, is read as the document that a server would answer (`readSample`, which the end-to-end tests hold to a server's answers), written as a pinned copy, and opened as a page that starts offline opens one. `online()` is false for good, and the API's client leaves every call unsent, so that a page that forgot to ask rejects as one whose server did not answer, and never reaches the network. So what works offline works in the demo, and a later feature that works offline does too, without a word of the demo's; and the no-op transport is no transport: the queue keeps the changes, and sends none. It has no keeper of copies, no real-time channel, and no service worker. **Words:** the messages of a lost connection promise one that comes back, so the demo's catalogs replace each with its own (`demoWords`), rather than each page ask which it is. **Whose:** a demo is a tab's, by an ID in the tab's session storage, which is the browser's own idea of a session: two tabs never edit one demo, so its queue needs no lock between tabs, and works over plain HTTP. A duplicated tab copies the session storage, so a tab takes a Web Lock of its demo's ID, or, over plain HTTP, asks the others over a `BroadcastChannel`, and starts another if one has it. **Clearing:** the database is deleted, not emptied, and neither it nor the storage takes what the page writes after. IndexedDB has no lifetime of a session, and no event tells that a tab closes, so the next page of the demo's or of the tool's deletes the databases that no tab has and that none has had open for a day, as each page notes every hour that its demo is open: a tab that went on to the site or to signing up, or that the browser put to sleep, holds no lock, and comes back to its demo. An in-memory store would leave nothing, but a reload could not resume. **Addresses:** in the fragment, as `/demo#/projects/…`, since a host of static files answers one path with one file. **Limits:** a rename of a key does not rewrite the expressions that name it, and copy, paste, and duplicate are off, as offline, since the server does them; the dialog and the canvas say so. **Checks:** the document's appliers predict what the server is still to check and to complete, and offline a refused change waits for the review, but the demo's never would, so two boards named alike, or a value of its attribute's old type, stopped play for good. So the demo's documents pass each batch through rules of its own first (`demoRules`, `DocumentOptions.rules`), which FR-PUB-03 lists, and which throw the refusal that the server would answer, so that every form and dialog shows it as it shows the server's; the app's documents have none. **Where:** with the public site alone (FR-PUB-04), as a private instance has no visitors to show it to; not indexed, as it has no text to find; and neither the service worker's nor in its list, as it is outside `/app/`. | 137 |
 | N155 | §12.2, N114, N125, N134, and item 138 asked for docs expansion and tutorials, a tutorial from zero to a running Godot scene, verified end to end in CI or by a recorded walkthrough, and docs for every v1 feature, but not what the tutorial builds or how CI follows it into Godot's editor, which pages describe what v1 adds, which of them are key docs, in Czech, or what shows that no feature lacks its docs. | Decided, which pages and their Czech, by the maintainer. **The tutorial:** *Make your first game* starts where *Getting started* has an instance run, and does not lean on the sample project: the reader writes a story whose every part the page gives, four lines and four choices, two of them gated by a variable that one of the lines changes, publishes it, pulls it into an empty Godot project, builds a scene of six nodes and one script, and changes the story, which the game follows without a change of its own. **How CI follows it:** as N125's walkthrough follows *Getting started*, by the names that the page gives in bold, its tables, and its code, each of which it must follow, on both platforms of the image job. In Godot, a plugin takes the reader's steps in the headless editor. It finds what the page names, the entry of the menu, the column of the plugins' table, the button of the scene's dock, the preset, and the property as the Inspector writes it. It presses the buttons of the scene's dock, of the dialogs that they open to add a node and to attach a script, and of the preset, and does through the editor's scripting interface what the page has the reader do with a row of a tree, a key, or a box: enabling the plugin, selecting and renaming a node, ticking a property, saving the scene, and making it the main scene. What it cannot follow, it has in place: the empty project, the repository's addon for the release's download, and the run of the project for F5. **The pages:** *The narrative model* had come to hold what each item of v1 added, whatever it was about. It keeps the model, and three new pages take the rest: *Workspaces and members*, *Writing tools*, and *Releases and playtests*. The text moved as it was. **Czech:** the tutorial and the three pages are key docs, beside N134's two; the documents that the site shows of the repository stay in English. **Every v1 feature:** the PRD's own list is the measure, §12.2's "In scope", each entry of which the site's tests find in the documentation, at a page and a section that a map names, so that what the list comes to name needs its docs too. **The Asset Library:** Godot 4.7 has the Asset Store in place of the **AssetLib** tab, and the two are separate catalogues; the docs send the reader to the release's zip, which every version takes, until the addon is in the store too. No PRD change. | 138 |
 | N156 | §12.2, §12.4, NFR-Q-02, N127, and item 139 asked for a v1 release and its exit review, with a demo that is live, a tutorial that is published, and a traceability report without v1 gaps, but not where the demo is live while nobody runs a public instance, whether the traceability report's gate is on v1's criteria before its release, which releases the review of v1 holds, or which release goes first, as every item of v1 landed before `v0.1.0` was tagged. | Decided, with PRD 2.17; the maintainer chose what live and published mean, and that `v0.1.0` still goes before `v1.0.0`, as N127 has it; the rest are the implementer's. **Live and published:** the release's image serves the demo and the tutorial to the visitors of each instance that has its public site on, which CI checks of the image that it builds. That nobody outside the project can pull the image yet is open in the MVP's review, whose criterion 5 holds every release, and is not a row of v1's too. **The review:** a file of its own, `docs/exit-review-v1.md`, with a table of §12.2's criteria, which are numbered for it, and one of what the release waits for beside them, both in the form of the MVP's. That second table has a row, the addon's first release: the tutorial has its reader download the addon's zip from GitHub, where there is none yet, which CI's walkthrough does not see, as it has the repository's addon in place of it (N155). It is no part of the third criterion, as the image that nobody can pull yet is not, since both are published by the maintainer's hand and not by a change of the repository, but it holds 1.0.0 up as an open criterion does. **Which releases:** 1.0.0 and every later one need both reviews closed, and an earlier one the MVP's alone, so that a criterion of v1 that opens again does not hold `v0.1.0` up. **The report's gate:** the current phase of `cmd/traceability` is v1 from now on, for CI and for each release, `v0.1.0` too, as the main branch that it is tagged on holds all of v1, whose criteria all have a test. The phases after it stay out of scope. **Tests:** as item 139 lists them. | 139 |
+| N157 | §1.1 and G1 name quests among what an author designs, and FR-PROJ-05 has the sample project hold one, but the model had no quest: one was a variable, or a component with runtime attributes. Item 140 adds them, which the PRD asked for nowhere. | Decided, with PRD 2.18; the maintainer chose an entity of its own across the server, the editor, and the addon over a page on top of components, and approved the plan with its defaults; the rest are the implementer's. **A phase of its own,** v1.1, between v1 and the collaboration phase: in v1, quests would reopen item 139's review and hold up `v1.0.0`. §12.7 and §4.26 come last in their sections, so that no number that the tests and the other documents cite changes. **Sections:** §5, §6, and §8 describe the product as it is, so the item that delivers a requirement amends them, as N150's did. **In a release,** quests are a field of `project/settings.json`, since v1's manifest and the addon's `path_rules.gd` name the files that a release may have, and the field is left out where there are none, so that no content hash changes. `ast_version` 3 makes an older addon refuse a story whose expressions name a quest, and only such a one. **Names** have three or four parts after `quest`, which no expression could have, so that `quest` needs no reservation and a component of that key keeps its names. **Available** is worked out as it is read, never stored, and no quest's condition reads it, so that there is no cycle to find and no order of evaluation to define; a quest that follows another reads its status. No signal tells of it, as it may change with any variable, visit, or answer of the game. **Completion** happens in the write that does the last required task, and nothing watches for it, so that the three runtimes agree on when. **Left out,** and named in §12.7: counted tasks, rewards, an enforced order, a quest that starts over, and a conversion of the quests that projects keep as components. `done` is spelled out so that a task may have other parts later. **Releases:** the items land on the main branch one by one, so a release that is cut before item 150 would hold a part of them: `v0.1.0` and `v1.0.0` are to be cut before item 141 lands, or the maintainer decides otherwise then. | 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150 |
 
 ---
 
@@ -2048,3 +2168,4 @@ These record where the PRD left a choice open, or where this plan reads the PRD 
 | 2.45 | 2026-12-24 | Item 137 pulled forward, as the maintainer asked for it: the phase gate on item 119, which every Phase 1 item carries, becomes its true prerequisites, items 85, 90, 91, 93, 108, 120, and 121, the sample project, the offline store, its queue, the client-side analysis, the public site, and the Czech catalog and routes, so that it may land before `v0.1.0` is tagged, as rule 4 allows. Decisions from implementing item 137, with PRD 2.16: alignment note N154 records how the demo runs without a server, whose its store is and how long it lasts, how its pages are addressed, what it cannot do, and where it is served. Item 137 describes its files and tests. |
 | 2.46 | 2026-12-24 | Decisions from implementing item 138, with no change of the PRD: alignment note N155 records what the tutorial builds, how CI follows it into Godot's editor and what it has in place of what a headless one cannot do, which pages take from *The narrative model* what v1 added to it, which of the documentation is in Czech beside N134's two pages, what holds the documentation to every entry of §12.2's scope, and why the docs install the addon from its release's zip. Item 138 names its true prerequisites, items 107, 118, and 135 beside those that it had, the addon's release, the walkthrough and the journeys in Godot, and the playtest links, and describes its files and tests. |
 | 2.47 | 2026-12-24 | Decisions from implementing item 139, with PRD 2.17: alignment note N156 records where the demo is live and the tutorial published, which releases the review of v1's exit criteria holds, that 1.0.0 waits for the addon's first release, and that the traceability report's gate is on v1's criteria too. Item 139 describes its files, its tests, and what it leaves for the release of `v1.0.0`, and names item 119 among its prerequisites, whose release checks it extends, and which have landed, though that item stays in progress until `v0.1.0` is tagged. |
+| 2.48 | 2027-01-01 | Quests, as the maintainer asked for them, with PRD 2.18: a new phase, 1.1, with items 140 to 150, which implement FR-QUEST-01…09 (§4.26, §12.7), and their rows of the coverage matrix, with the MVP's and v1's requirements that they extend. Rule 3, item 1's plan check, and the sentence on what is not planned here name v1.1 beside the MVP and v1. Alignment note N157 records why quests are a phase of their own, where a release holds them, why no name of today's changes its meaning, what is left out, and that the releases that the earlier phases wait for are to be cut before item 141 lands. |
