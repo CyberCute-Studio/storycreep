@@ -157,7 +157,7 @@ func TestPhaseScope(t *testing.T) {
 	}{
 		{"MVP", []string{"FR-A-01/AC1", "FR-A-01/AC2", "FR-A-02/AC1", "FR-A-02/AC2", "FR-A-03/AC1"}, "MVP"},
 		{"v1", []string{"FR-A-01/AC1", "FR-A-01/AC2", "FR-A-02/AC1", "FR-A-02/AC2", "FR-A-03/AC1", "FR-B-01/AC1", "FR-B-01/AC2"}, "MVP and v1"},
-		{"SaaS", []string{"FR-A-01/AC1", "FR-A-01/AC2", "FR-A-02/AC1", "FR-A-02/AC2", "FR-A-03/AC1", "FR-B-01/AC1", "FR-B-01/AC2", "FR-C-01/AC1"}, "MVP, v1, Collab, and SaaS"},
+		{"SaaS", []string{"FR-A-01/AC1", "FR-A-01/AC2", "FR-A-02/AC1", "FR-A-02/AC2", "FR-A-03/AC1", "FR-B-01/AC1", "FR-B-01/AC2", "FR-C-01/AC1"}, "MVP, v1, v1.1, Collab, and SaaS"},
 	}
 	for _, tt := range tests {
 		r, _ := Build(prd, nil, tt.phase)

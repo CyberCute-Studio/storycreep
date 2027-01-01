@@ -57,6 +57,12 @@ Each Phase 1 item depends on 4 (the last MVP item) as a phase gate.
 **Status:** todo · **Depends on:** 1–4
 **PRD:** FR-B-01, FR-A-03 (extension), §12.2 "keyboard remapping"
 
+## Phase 1.1 — v1.1
+
+### 5a. Between two phases
+**Status:** todo · **Depends on:** 5
+**PRD:** FR-E-01
+
 ---
 
 ## Coverage matrix
@@ -67,6 +73,7 @@ Each Phase 1 item depends on 4 (the last MVP item) as a phase gate.
 | FR-A-02 | 2, 2a | 2a |
 | FR-A-03 | 4 (5) | 4 |
 | FR-B-01 | 5 | 5 |
+| FR-E-01 | 5a | 5a |
 | §12.2 keyboard remapping | 5 | 5 |
 
 ### Performance targets

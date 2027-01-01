@@ -41,6 +41,10 @@ A fenced example is never read as a requirement:
 - **Acceptance criteria:**
   - AC1 — It is hosted.
 
+#### FR-E-01 — A phase between two
+- **Priority:** Must · **Phase:** v1.1 · **Depends on:** FR-B-01
+- **Acceptance criteria:** AC1 — It comes after v1.
+
 ## 9. Non-functional requirements
 
 ### 9.1 Performance
@@ -80,5 +84,7 @@ A fenced example is never read as a requirement:
 **MVP.** FR-A-01…03
 
 **v1.** FR-B-01
+
+**v1.1.** FR-E-01
 
 **Hosted SaaS.** FR-B-02

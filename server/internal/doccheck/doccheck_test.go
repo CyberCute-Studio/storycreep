@@ -386,6 +386,12 @@ func TestCheckFails(t *testing.T) {
 			want: "FR-B-01 (v1) has no row in the coverage matrix (rule 3)",
 		},
 		{
+			name: "FR of the phase between two missing from the coverage matrix",
+			plan: []edit{{"| FR-E-01 | 5a | 5a |\n", ""}},
+			file: "PLAN.md",
+			want: "FR-E-01 (v1.1) has no row in the coverage matrix (rule 3); items naming it: 5a",
+		},
+		{
 			name: "§12.2 item missing from the coverage matrix",
 			plan: []edit{
 				{`, §12.2 "keyboard remapping"`, ""},
@@ -476,6 +482,12 @@ func TestCheckFails(t *testing.T) {
 			want: `coverage matrix row FR-A-03 lists "4, 5", but the items' PRD lines give "4 (5)"`,
 		},
 		{
+			name: "extension in the phase between two not in parentheses",
+			plan: []edit{{"**PRD:** FR-E-01\n", "**PRD:** FR-E-01, FR-B-01\n"}},
+			file: "PLAN.md",
+			want: `coverage matrix row FR-B-01 lists "5", but the items' PRD lines give "5 (5a)"`,
+		},
+		{
 			name: "wrong Complete at",
 			plan: []edit{{"| FR-A-02 | 2, 2a | 2a |", "| FR-A-02 | 2, 2a | 2 |"}},
 			file: "PLAN.md",
@@ -491,16 +503,16 @@ func TestCheckFails(t *testing.T) {
 			want: "coverage matrix row FR-A-01: no item's PRD line names it",
 		},
 		{
-			name: "matrix row for a requirement outside MVP and v1",
+			name: "matrix row for a requirement outside the planned phases",
 			plan: []edit{{"| FR-B-01 | 5 | 5 |\n", "| FR-B-01 | 5 | 5 |\n| FR-B-02 | 5 | 5 |\n"}},
 			file: "PLAN.md",
-			want: "coverage matrix row FR-B-02 is not an MVP or v1 requirement of the PRD",
+			want: "coverage matrix row FR-B-02 is not a requirement that the PRD places in MVP, v1, or v1.1",
 		},
 		{
-			name: "PRD line naming a requirement outside MVP and v1",
+			name: "PRD line naming a requirement outside the planned phases",
 			plan: []edit{{"**PRD:** FR-B-01, FR-A-03", "**PRD:** FR-B-01, FR-B-02, FR-A-03"}},
 			file: "PLAN.md",
-			want: "item 5 names FR-B-02, which PRD Appendix B does not place in MVP or v1",
+			want: "item 5 names FR-B-02, which PRD Appendix B does not place in MVP, v1, or v1.1",
 		},
 		{
 			name: "PRD line naming an unknown FR",
@@ -719,6 +731,7 @@ func TestParsePRD(t *testing.T) {
 			{ID: "FR-A-03", Title: "Third", Phase: "MVP", Criteria: []string{"AC1"}},
 			{ID: "FR-B-01", Title: "Polish", Phase: "v1", Criteria: []string{"AC1", "AC2"}},
 			{ID: "FR-B-02", Title: "Hosted only", Phase: "SaaS", Criteria: []string{"AC1"}},
+			{ID: "FR-E-01", Title: "A phase between two", Phase: "v1.1", Criteria: []string{"AC1"}},
 		},
 		NFRs: []string{"NFR-PERF-01", "NFR-PERF-02", "NFR-PERF-03", "NFR-A11Y-01", "NFR-A11Y-02"},
 	}

@@ -5,7 +5,7 @@
 // dependency graph is acyclic, every requirement's acceptance criteria are
 // numbered AC1 to ACn, and Appendix B agrees with each requirement's Phase
 // field. For the plan, it checks rule 1 (dependencies point to earlier items),
-// rule 3 (the coverage matrix covers the MVP and v1 scope, agrees with the
+// rule 3 (the coverage matrix covers the MVP, v1, and v1.1, agrees with the
 // items' PRD lines, and every §12.1 performance target has a measuring item),
 // and rule 6 (every item reference resolves to a live item).
 //

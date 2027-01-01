@@ -48,7 +48,7 @@ type plan struct {
 }
 
 var (
-	phaseHeadingRE = regexp.MustCompile(`^Phase\s+\d+\s+—\s+(\S+)`)
+	phaseHeadingRE = regexp.MustCompile(`^Phase\s+\d+(?:\.\d+)?\s+—\s+(\S+)`)
 	itemHeadingRE  = regexp.MustCompile(`^(\d+[a-z]?)\.\s+\S`)
 	statusFieldRE  = regexp.MustCompile(`^\*\*Status:\*\*\s*(.*?)\s*·\s*\*\*Depends on:\*\*\s*(.*?)\s*$`)
 	statusRE       = regexp.MustCompile(`^(?:(todo|in progress)|(done|dropped)(?:\s.*)?)$`)
@@ -314,9 +314,9 @@ func (pl *plan) checkRef(ref itemRef, r *reporter) {
 }
 
 // coverageKeys returns the coverage matrix keys that an item's PRD line names:
-// MVP and v1 FR IDs, and §12.2 scope items written as §12.2 "name". It
-// reports references to requirements the PRD does not define or does not
-// place in MVP or v1.
+// the FR IDs of the phases that the plan covers, and §12.2 scope items
+// written as §12.2 "name". It reports references to requirements the PRD does
+// not define or does not place in one of those phases.
 func (pl *plan) coverageKeys(p *prd, it *item, r *reporter) []string {
 	text := stripCode(it.prd)
 	var keys []string
@@ -329,8 +329,8 @@ func (pl *plan) coverageKeys(p *prd, it *item, r *reporter) []string {
 		switch phase := p.scope[id]; {
 		case p.reqs[id] == nil:
 			r.add(pl.file, it.prdLine, "item %s names %s, which is not a requirement of the PRD", it.num, id)
-		case phase != "MVP" && phase != "v1":
-			r.add(pl.file, it.prdLine, "item %s names %s, which PRD Appendix B does not place in MVP or v1; the plan covers only those phases", it.num, id)
+		case !slices.Contains(plannedPhases, phase):
+			r.add(pl.file, it.prdLine, "item %s names %s, which PRD Appendix B does not place in %s; the plan covers only those phases", it.num, id, plannedPhasesText)
 		default:
 			keys = append(keys, id)
 		}
@@ -376,7 +376,7 @@ func (pl *plan) expandRefs(re *regexp.Regexp, text string, it *item, r *reporter
 }
 
 // keyPhase returns the phase of a coverage matrix key, or "" if the PRD does
-// not place it in MVP or v1.
+// not place it in a phase that the plan covers.
 func (p *prd) keyPhase(key string) string {
 	if extra, ok := strings.CutPrefix(key, "§12.2 "); ok {
 		if p.v1Extras[extra] {
@@ -384,17 +384,17 @@ func (p *prd) keyPhase(key string) string {
 		}
 		return ""
 	}
-	if phase := p.scope[key]; p.reqs[key] != nil && (phase == "MVP" || phase == "v1") {
+	if phase := p.scope[key]; p.reqs[key] != nil && slices.Contains(plannedPhases, phase) {
 		return phase
 	}
 	return ""
 }
 
-// checkMatrix checks rule 3: the coverage matrix has a row for every MVP and
-// v1 requirement, and each row equals the one derived from the items' PRD
-// lines. An item touches a requirement exactly when its PRD line names it; an
-// item of a later phase than the requirement is a parenthesised extension,
-// and the last other item completes it.
+// checkMatrix checks rule 3: the coverage matrix has a row for every requirement
+// of the phases that the plan covers, and each row equals the one derived from
+// the items' PRD lines. An item touches a requirement exactly when its PRD line
+// names it; an item of a later phase than the requirement is a parenthesised
+// extension, and the last other item completes it.
 func (pl *plan) checkMatrix(p *prd, r *reporter) {
 	// Deriving the matrix also checks the names on the PRD lines, so it runs
 	// even when there is no matrix to compare with.
@@ -423,7 +423,7 @@ func (pl *plan) checkMatrix(p *prd, r *reporter) {
 		its := derived[row.key]
 		switch {
 		case phase == "":
-			r.add(pl.file, row.line, "coverage matrix row %s is not an MVP or v1 requirement of the PRD", row.key)
+			r.add(pl.file, row.line, "coverage matrix row %s is not a requirement that the PRD places in %s", row.key, plannedPhasesText)
 			continue
 		case len(its) == 0:
 			r.add(pl.file, row.line, "coverage matrix row %s: no item's PRD line names it", row.key)
