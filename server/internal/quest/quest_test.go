@@ -637,6 +637,54 @@ func decodeID(t *testing.T, kind ids.Kind, id string) ids.UUID {
 	return u
 }
 
+// TestRevisionConflict checks what the answer of a batch against a stale
+// revision shows of a quest and of a task (commands.Entity.States): a quest
+// with its description and its tasks, and, once the quest is in the trash, when
+// it went there, which each task that is there with it says too, in the quest's
+// state as in its own, and without the task that was deleted before it.
+func TestRevisionConflict(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	id, tasks := f.quest(t, "The ferryman's debt", "Ask around", "Find the oar", "Pay")
+	f.must(t, cmd{quest.Describe, map[string]any{"id": id, "description": paragraph("He wants it back.")}},
+		cmd{quest.DeleteTask, map[string]any{"id": tasks[0]}})
+	// conflict reads into state what a command on the entity of the ID is
+	// answered with, which expects a revision that it never had.
+	conflict := func(typ commands.Type, kind ids.Kind, entity string, state any) {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]any{"id": entity, "name": "New"})
+		_, err := f.pipeline.Apply(context.Background(), f.actor(), f.project, []commands.Command{{ID: ids.New(),
+			Type: typ, Payload: raw, ExpectedRev: map[commands.Ref]int64{{Kind: kind,
+				ID: decodeID(t, kind, entity)}: 99}}})
+		var refused *commands.RevisionConflictError
+		if !errors.As(err, &refused) || len(refused.Conflicts) != 1 ||
+			json.Unmarshal(refused.Conflicts[0].State, state) != nil {
+			t.Fatalf("%s against a stale revision: %v", typ, err)
+		}
+	}
+	var u quest.Quest
+	var task quest.QuestTask
+	conflict(quest.Rename, ids.Quest, id, &u)
+	conflict(quest.RenameTask, ids.QuestTask, tasks[1], &task)
+	if u.DeletedAt != nil || u.Rev != 2 || plain(u) != "He wants it back." || !slices.Equal(taskIDs(u.Tasks), tasks[1:]) ||
+		u.Tasks[0].DeletedAt != nil || task.ID != tasks[1] || task.DeletedAt != nil {
+		t.Errorf("the conflicts hold %+v and %+v, want the quest with the tasks %v", u, task, tasks[1:])
+	}
+
+	f.must(t, cmd{quest.Delete, map[string]any{"id": id}})
+	u, task = quest.Quest{}, quest.QuestTask{}
+	conflict(quest.Rename, ids.Quest, id, &u)
+	conflict(quest.RenameTask, ids.QuestTask, tasks[1], &task)
+	if u.DeletedAt == nil || !slices.Equal(taskIDs(u.Tasks), tasks[1:]) {
+		t.Fatalf("the conflict of a quest in the trash holds %+v, want it there, with the tasks %v", u, tasks[1:])
+	}
+	for _, in := range append(u.Tasks, task) {
+		if in.DeletedAt == nil || !in.DeletedAt.Equal(*u.DeletedAt) {
+			t.Errorf("the task %s went to the trash at %v, want %v, as its quest did", in.ID, in.DeletedAt, u.DeletedAt)
+		}
+	}
+}
+
 // TestRefusals checks what else refuses a batch: a change of a quest or of a
 // task that the project does not have, or that is in its trash; a task of
 // such a quest; a folder that is not one of quests; an ID that another has;

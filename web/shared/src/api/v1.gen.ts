@@ -2668,7 +2668,7 @@ export interface Folder {
   kind: "board" | "variable" | "component" | "quest";
   /** The folder's name */
   name: string;
-  /** The folder's place among the folders, and for a folder of boards the boards, of its parent, or of the top: they are ordered by their order, compared by its bytes, then by their IDs without the prefix, bd_ or fld_, compared by their bytes too (package orderkey) */
+  /** The folder's place among the folders, and the boards, the variables, the components, or the quests, whichever its kind holds, of its parent, or of the top: they are ordered by their order, compared by its bytes, then by their IDs without the prefix, fld_, bd_, var_, cmp_, or qst_, compared by their bytes too (package orderkey) */
   order: string;
   /** The ID of the folder that the folder is in, of the same kind, if it is in one, or none for a folder at the top */
   parent_id?: string;
@@ -2701,7 +2701,7 @@ export interface FolderCreatePayload {
   kind: "board" | "variable" | "component" | "quest";
   /** The folder's name, of 1 to 100 characters, not all of them blank, without white space around it, and without control characters, bidirectional controls, and line separators among them */
   name: string;
-  /** The folder's place among the children of its parent, or of the top. A key of base-62 digits, 0-9, A-Z, and a-z, that does not end in 0, of at most 128 digits, which orders the children by its bytes, and those with the same key by their IDs without the prefix, bd_ or fld_, compared by their bytes too: pick one between the keys of the children that it goes between, as V where there are none, 8 between 7 and 9, or 7V between 7 and 8. Without it, the folder goes after the last child. */
+  /** The folder's place among the children of its parent, or of the top. A key of base-62 digits, 0-9, A-Z, and a-z, that does not end in 0, of at most 128 digits, which orders the children by its bytes, and those with the same key by their IDs without the prefix, fld_, bd_, var_, cmp_, or qst_, compared by their bytes too: pick one between the keys of the children that it goes between, as V where there are none, 8 between 7 and 9, or 7V between 7 and 8. Without it, the folder goes after the last child. */
   order?: string;
   /** The ID of the folder of the same kind that the folder goes into, which is not deleted. Without it, the folder goes at the top. */
   parent_id?: string;
@@ -2722,7 +2722,7 @@ export interface FolderDeleteCommand {
 
 /** The payload of a command of the type folder.delete. */
 export interface FolderDeletePayload {
-  /** The ID of the folder to delete, which holds no folder, no board, no variable, and no component that is not deleted, or the command is answered with 409 folder_not_empty. What is in the project's trash does not count, a variable of a board in the trash among it, and stays in the folder, which restoring it restores too. */
+  /** The ID of the folder to delete, which holds no folder, no board, no variable, no component, and no quest that is not deleted, or the command is answered with 409 folder_not_empty. What is in the project's trash does not count, a variable of a board in the trash among it, and stays in the folder, which restoring it restores too. */
   id: string;
 }
 
@@ -2743,7 +2743,7 @@ export interface FolderMoveCommand {
 export interface FolderMovePayload {
   /** The folder's ID */
   id: string;
-  /** The folder's place among the children of its new parent, or of the top. A key of base-62 digits, 0-9, A-Z, and a-z, that does not end in 0, of at most 128 digits, which orders the children by its bytes, and those with the same key by their IDs without the prefix, bd_ or fld_, compared by their bytes too: pick one between the keys of the children that it goes between, as V where there are none, 8 between 7 and 9, or 7V between 7 and 8. Without it, the folder goes after the last child, or stays where it is if it is the last child of its parent already that is not deleted. */
+  /** The folder's place among the children of its new parent, or of the top. A key of base-62 digits, 0-9, A-Z, and a-z, that does not end in 0, of at most 128 digits, which orders the children by its bytes, and those with the same key by their IDs without the prefix, fld_, bd_, var_, cmp_, or qst_, compared by their bytes too: pick one between the keys of the children that it goes between, as V where there are none, 8 between 7 and 9, or 7V between 7 and 8. Without it, the folder goes after the last child, or stays where it is if it is the last child of its parent already that is not deleted. */
   order?: string;
   /** The ID of the folder of the same kind that the folder goes into, which is not deleted, and neither the folder itself nor a folder inside it. Without it, the folder goes to the top. */
   parent_id?: string;
@@ -4326,7 +4326,7 @@ export interface Quest {
   project_id: string;
   /** The quest's revision, which every change of it increments, and which a change expects with expected_rev. A change of one of its tasks changes the task's revision, not the quest's. */
   rev: number;
-  /** The quest's tasks that are not in the project's trash, in their order: by their order, compared by its bytes, then by their IDs without the prefix, tsk_, compared by their bytes too (package orderkey) */
+  /** The quest's tasks that are not in the project's trash, or, of a quest that is there, those that went there with it, which restoring it brings back, in their order: by their order, compared by its bytes, then by their IDs without the prefix, tsk_, compared by their bytes too (package orderkey) */
   tasks: Array<QuestTask>;
   /** When the quest last changed */
   updated_at: string;
@@ -4529,7 +4529,7 @@ export interface QuestSummary {
   project_id: string;
   /** The quest's revision, which every change of it increments, and which a change expects with expected_rev. A change of one of its tasks changes the task's revision, not the quest's. */
   rev: number;
-  /** The quest's tasks that are not in the project's trash, in their order: by their order, compared by its bytes, then by their IDs without the prefix, tsk_, compared by their bytes too (package orderkey) */
+  /** The quest's tasks that are not in the project's trash, or, of a quest that is there, those that went there with it, which restoring it brings back, in their order: by their order, compared by its bytes, then by their IDs without the prefix, tsk_, compared by their bytes too (package orderkey) */
   tasks: Array<QuestTask>;
   /** When the quest last changed */
   updated_at: string;

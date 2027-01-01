@@ -1,8 +1,9 @@
 // Package richtext keeps the rich text of a project's content: the bodies of
-// nodes, the labels of connections, and the descriptions of components (PRD
-// FR-TEXT-01, ADR-020), and the bodies of its comments (FR-COMMENT-01), which
-// alone may mention a member of the project (Member, FR-COMMENT-02), as the
-// command pipeline holds every other text to (commands.Spec.MemberMentions).
+// nodes, the labels of connections, and the descriptions of components and
+// quests (PRD FR-TEXT-01, ADR-020), and the bodies of its comments
+// (FR-COMMENT-01), which alone may mention a member of the project (Member,
+// FR-COMMENT-02), as the command pipeline holds every other text to
+// (commands.Spec.MemberMentions).
 // A document is a ProseMirror document of a constrained schema, the one that
 // the editor's TipTap extensions use, stored as JSON.
 // Parse checks a document against the schema and its limits (NFR-SEC-07) and

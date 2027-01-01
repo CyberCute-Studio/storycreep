@@ -149,7 +149,7 @@ type Folder struct {
 	Kind      string `json:"kind" enum:"board,variable,component,quest" doc:"What the folder holds: boards, variables, components, or quests, each in a tree of folders of its own"`
 	ParentID  string `json:"parent_id,omitempty" doc:"The ID of the folder that the folder is in, of the same kind, if it is in one, or none for a folder at the top"`
 	Name      string `json:"name" doc:"The folder's name"`
-	Order     string `json:"order" doc:"The folder's place among the folders, and for a folder of boards the boards, of its parent, or of the top: they are ordered by their order, compared by its bytes, then by their IDs without the prefix, bd_ or fld_, compared by their bytes too (package orderkey)"`
+	Order     string `json:"order" doc:"The folder's place among the folders, and the boards, the variables, the components, or the quests, whichever its kind holds, of its parent, or of the top: they are ordered by their order, compared by its bytes, then by their IDs without the prefix, fld_, bd_, var_, cmp_, or qst_, compared by their bytes too (package orderkey)"`
 	Rev       int64  `json:"rev" doc:"The folder's revision, which every change of it increments, and which a change expects with expected_rev"`
 	// DeletedAt is set for a deleted folder.
 	DeletedAt *time.Time `json:"deleted_at,omitempty" doc:"When the folder was deleted, if it is"`

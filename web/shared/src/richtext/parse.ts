@@ -1,6 +1,6 @@
 // The rich text of a project's content, the bodies of nodes, the labels of
-// connections, and the descriptions of components (PRD FR-TEXT-01, ADR-020),
-// and of its comments' bodies, which alone may mention a member
+// connections, and the descriptions of components and quests (PRD FR-TEXT-01,
+// ADR-020), and of its comments' bodies, which alone may mention a member
 // (memberMention, FR-COMMENT-02), as the server checks of every other text:
 // a ProseMirror document of a constrained schema, stored as JSON.
 // parseRichText checks a document against the schema and its limits

@@ -66,7 +66,7 @@ type QuestSummary struct {
 	Key             string      `json:"key" doc:"The quest's key: an identifier of the expression language (PRD §5.8.1), unique among the project's quests that are not in its trash, and apart from the keys of its variables and its components. A change of the quest's name leaves it as it is."`
 	Name            string      `json:"name" doc:"The quest's name, which a player reads, as The ferryman's debt"`
 	CompletesItself bool        `json:"completes_itself" doc:"Whether the quest completes once all of its tasks that are not optional are done (PRD FR-QUEST-05), rather than only when a script completes it"`
-	Tasks           []QuestTask `json:"tasks" nullable:"false" doc:"The quest's tasks that are not in the project's trash, in their order: by their order, compared by its bytes, then by their IDs without the prefix, tsk_, compared by their bytes too (package orderkey)"`
+	Tasks           []QuestTask `json:"tasks" nullable:"false" doc:"The quest's tasks that are not in the project's trash, or, of a quest that is there, those that went there with it, which restoring it brings back, in their order: by their order, compared by its bytes, then by their IDs without the prefix, tsk_, compared by their bytes too (package orderkey)"`
 	Rev             int64       `json:"rev" doc:"The quest's revision, which every change of it increments, and which a change expects with expected_rev. A change of one of its tasks changes the task's revision, not the quest's."`
 	// DeletedAt is set while the quest is in the project's trash, which only
 	// an answer of revision_conflict shows.
@@ -121,7 +121,7 @@ func summaryOf(u queries.Quest, tasks []QuestTask) QuestSummary {
 // questsOf returns the quests rows as the API shows them, with their
 // descriptions and their tasks that are not deleted themselves, which it
 // reads in q's transaction, in the order of rows: for a quest in the trash,
-// the tasks that come back with it.
+// the tasks that are there with it, and come back with it.
 func questsOf(ctx context.Context, q *queries.Queries, rows []queries.Quest) ([]Quest, error) {
 	if len(rows) == 0 {
 		return nil, nil
@@ -142,6 +142,13 @@ func questsOf(ctx context.Context, q *queries.Queries, rows []queries.Quest) ([]
 				err)
 		}
 		out[i] = Quest{QuestSummary: summaryOf(u, tasks[u.ID.Bytes]), Description: *doc}
+		// The tasks of a quest in the trash are there with it, which each says,
+		// as the state of a task of its own does (Register).
+		if at := out[i].DeletedAt; at != nil {
+			for j := range out[i].Tasks {
+				out[i].Tasks[j].DeletedAt = at
+			}
+		}
 	}
 	return out, nil
 }
