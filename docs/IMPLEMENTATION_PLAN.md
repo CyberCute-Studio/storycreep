@@ -1563,7 +1563,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 Each Phase 1.1 item depends on 139 (the v1 exit review) as a phase gate, plus any listed technical prerequisites. Each amends the sections of the PRD that its **PRD:** line names, which describe the product without quests until then (PRD §4.26), and gives its strings in English and Czech. Nothing of quests is in a release before the one that item 150 reviews, so that a story with quests is published only where everything that reads it is in place.
 
 ### 140. Requirements and plan of quests
-**Status:** in progress · **Depends on:** 139
+**Status:** done ([#193](https://github.com/CyberCute-Studio/storycreep/pull/193)) · **Depends on:** 139
 **PRD:** §3 J9, §4.0, §4.26, §12.7, appendices A to C
 - The requirements FR-QUEST-01…09, the phase v1.1 with its exit criteria, and journey J9 in the PRD, and items 140 to 150 here (N157). No feature code.
 - The docs check (`server/internal/doccheck`) knows the phase: the PRD's `v1.1`, a heading of this plan for a phase between two others, `## Phase 1.1 — …`, and a row of the coverage matrix for each requirement of it, as for the MVP's and v1's. The traceability report's gate stays on v1 (item 150).
