@@ -85,10 +85,10 @@ const (
 	// ManageVariablesAndComponents is creating a project's variables, and
 	// renaming, describing, retyping, rescoping, moving, deleting, and
 	// restoring them, and changing their defaults (P, "Manage variables,
-	// components, component types, host functions", FR-VAR-01), which the
-	// components and their types (plan item 34) join, and declaring the
-	// project's host functions, changing them, and declaring them no more
-	// (FR-EXPR-05).
+	// components, component types, quests, host functions", FR-VAR-01), which
+	// the components and their types (plan item 34) and the quests and their
+	// tasks (plan item 141) join, and declaring the project's host functions,
+	// changing them, and declaring them no more (FR-EXPR-05).
 	ManageVariablesAndComponents Operation = "project.variables"
 	// Comment is starting a project's threads of comments, replying to
 	// them, and resolving and unresolving them, and editing, deleting, and

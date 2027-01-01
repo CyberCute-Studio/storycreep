@@ -89,20 +89,19 @@ SELECT (
 -- it is not null, which moves there: its folders, and, for a folder of
 -- boards, its boards, for a folder of variables, its variables, for a folder
 -- of components, its components, and for a folder of quests, its quests,
--- deleted ones included, so that one restored
--- later keeps its place, as last, or an empty string if there is none, and
--- the last of those that are not deleted, in the order of the children, by
--- their orders and then their IDs, as last_live, with its ID as last_live_id,
--- or an empty string and null if there is none. A variable that is not in
--- live_variable counts as a deleted one, one of a board in the trash among
--- them, since it is in the trash with its board, which no client sees, and
--- from which it comes back where it is, as a deleted board does. The child
--- moved is left out of its own table alone, so that a child of another table
--- with the same UUID, which a client may give it, still counts. Each table is
--- read by a branch for the children of a folder and one for those at the
--- top, so that the index of the children's parent finds them in a plan made
--- for any parent_id, which a condition that takes either kind of parent keeps
--- it from.
+-- deleted ones included, so that one restored later keeps its place, as last,
+-- or an empty string if there is none, and the last of those that are not
+-- deleted, in the order of the children, by their orders and then their IDs,
+-- as last_live, with its ID as last_live_id, or an empty string and null if
+-- there is none. A variable that is not in live_variable counts as a deleted
+-- one, one of a board in the trash among them, since it is in the trash with
+-- its board, which no client sees, and from which it comes back where it is,
+-- as a deleted board does. The child moved is left out of its own table alone,
+-- so that a child of another table with the same UUID, which a client may give
+-- it, still counts. Each table is read by a branch for the children of a
+-- folder and one for those at the top, so that the index of the children's
+-- parent finds them in a plan made for any parent_id, which a condition that
+-- takes either kind of parent keeps it from.
 WITH c (id, sort_key, deleted) AS (
     SELECT f.id, f."order", f.deleted_at IS NOT NULL FROM folder f
     WHERE f.workspace_id = @workspace_id AND f.project_id = @project_id AND f.kind = @kind

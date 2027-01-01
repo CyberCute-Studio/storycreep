@@ -289,9 +289,9 @@ func projectImportBody(i authoring.Import) ProjectImportBody {
 	}
 	if r := i.Report; r != nil {
 		body.Report = &ProjectImportReport{Policy: r.Policy, ProjectID: r.ProjectID, ProjectName: r.ProjectName,
-			Boards: r.Boards, Nodes: r.Nodes, Variables: r.Variables, Components: r.Components, Quests: r.Quests, Comments: r.Comments,
-			PlayStates: r.PlayStates, Annotations: r.Annotations, Releases: r.Releases, Assets: r.Assets,
-			ImportedUsers: r.ImportedUsers, MissingAssets: r.MissingAssets}
+			Boards: r.Boards, Nodes: r.Nodes, Variables: r.Variables, Components: r.Components, Quests: r.Quests,
+			Comments: r.Comments, PlayStates: r.PlayStates, Annotations: r.Annotations, Releases: r.Releases,
+			Assets: r.Assets, ImportedUsers: r.ImportedUsers, MissingAssets: r.MissingAssets}
 	}
 	if f := i.Failure; f != nil {
 		body.Failure = &ProjectImportFailure{Code: f.Code, Section: f.Section, Version: f.Version, Check: f.Check,

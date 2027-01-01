@@ -363,11 +363,11 @@ func registerCommands(m *api.Mux, pipeline *commands.Pipeline) {
 			"slug that another board has, 409 folder_not_empty for a folder to delete that holds folders, boards, " +
 			"variables, components, or quests, 422 key_invalid for a key of a variable, a component type, an " +
 			"attribute definition, a component, a quest, or a quest's task that is not an identifier, 409 key_taken " +
-			"for a key that another entity of its scope has, 409 component_type_in_use for a component type to delete of which a component that " +
-			"is not in the trash is, 409 board_referenced for a board to delete whose nodes jumpers on other " +
-			"boards target, which the command does not confirm, whose details list them, or 409 " +
-			"branch_output_connected for a branch output to delete that connections leave, which the command " +
-			"does not confirm, whose details list them." +
+			"for a key that another entity of its scope has, 409 component_type_in_use for a component type to " +
+			"delete of which a component that is not in the trash is, 409 board_referenced for a board to delete " +
+			"whose nodes jumpers on other boards target, which the command does not confirm, whose details list " +
+			"them, or 409 branch_output_connected for a branch output to delete that connections leave, which the " +
+			"command does not confirm, whose details list them." +
 			fmt.Sprintf(" A batch whose undo, the inverses of its commands as the operation log keeps them, "+
 				"each number without an exponent, would take more than %d MiB, with the revisions that they "+
 				"expect, or would have more than %d commands, so that the batch that undoes it would not fit in a "+

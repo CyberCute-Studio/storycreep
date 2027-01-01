@@ -18,8 +18,9 @@ import (
 // pipeline, whose revisions a command expects as it does any entity's, and
 // their commands, each of which changes the project's draft, so that an API
 // token needs project:write for it (FR-AUTH-04), and its role "Manage
-// variables, components, component types" (§5.6). The quests' commands refer
-// to their folders, so r has the folder registered already (board.Register).
+// variables, components, component types, quests, host functions" (§5.6). The
+// quests' commands refer to their folders, so r has the folder registered
+// already (board.Register).
 func Register(r *commands.Registry) {
 	commands.RegisterEntity(r, commands.Entity{
 		Kind: ids.Quest,

@@ -4,17 +4,17 @@
 -- variables', its components', and its quests'; its folders', its component
 -- types', its attribute definitions', its branch outputs', its connections',
 -- its play states', its annotations', its comments', and its quests' tasks'
--- rows go to the trash too, but are not listed.
--- Each such table has a branch here, in the list and in the purge, which
--- package trash's tests hold it to. A row that belongs to a board, as a
--- board's node, variable, or annotation, is in the trash with its board too,
--- which lists the board alone, and is purged with it, by the cascade of its
--- foreign key to the board, even one deleted on its own, before its board,
--- which the list holds, and whose own time in the trash ends first. A branch
--- output is in the trash with its node alike, and a connection with either of
--- its nodes, and with the output that it leaves, and each is purged with it,
--- and a quest's task with its quest, and a comment's thread with its target,
--- as the live view of the comments reads it. A comment's root is purged only once none of its replies is
+-- rows go to the trash too, but are not listed. Each such table has a branch
+-- here, in the list and in the purge, which package trash's tests hold it to.
+-- A row that belongs to a board, as a board's node, variable, or annotation,
+-- is in the trash with its board too, which lists the board alone, and is
+-- purged with it, by the cascade of its foreign key to the board, even one
+-- deleted on its own, before its board, which the list holds, and whose own
+-- time in the trash ends first. A branch output is in the trash with its node
+-- alike, and a connection with either of its nodes, and with the output that
+-- it leaves, and each is purged with it, and a quest's task with its quest,
+-- and a comment's thread with its target, as the live view of the comments
+-- reads it. A comment's root is purged only once none of its replies is
 -- outside the trash, or has been in it for less than its time, and its purge
 -- deletes its replies, by the cascade of their foreign key to it.
 
@@ -317,11 +317,11 @@ WHERE d.workspace_id = @workspace_id AND d.project_id = @project_id AND d.id IN 
 -- PurgeFolders deletes at most max_rows of the project's folders that have
 -- been deleted for retention and hold nothing, neither a folder, nor a
 -- board, nor a variable, nor a component, nor a quest, in the trash or not,
--- those deleted longest ago first, and returns how many it deleted. A folder deleted later
--- than what it holds holds it no longer once the purge has deleted that,
--- which the folder's own purge then waits for: a later statement deletes it.
--- A later table whose rows go into a folder adds its rows here, as it does to
--- FolderHolds, which TestFolderChildren holds it to.
+-- those deleted longest ago first, and returns how many it deleted. A folder
+-- deleted later than what it holds holds it no longer once the purge has
+-- deleted that, which the folder's own purge then waits for: a later statement
+-- deletes it. A later table whose rows go into a folder adds its rows here, as
+-- it does to FolderHolds, which TestFolderChildren holds it to.
 DELETE FROM folder d
 WHERE d.workspace_id = @workspace_id AND d.project_id = @project_id AND d.id IN (
     SELECT f.id FROM folder f

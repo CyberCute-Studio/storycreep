@@ -518,9 +518,9 @@ export function restoreTypeOf(id: string): CommandBody["type"] | undefined {
  * annotation's, or a board variable's board, a connection's nodes and the
  * output that it leaves, a branch output's branch, an attribute
  * definition's or a component's type, and a task's quest. A folder is no such
- * holder, as a restore
- * brings back the folders above what it restores itself. A branch output's
- * state names no board, which holds its branch, and which holdersOf is given.
+ * holder, as a restore brings back the folders above what it restores
+ * itself. A branch output's state names no board, which holds its branch, and
+ * which holdersOf is given.
  */
 const holderFields = [
   "board_id",

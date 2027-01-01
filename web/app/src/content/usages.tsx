@@ -42,7 +42,8 @@ export function usageKey(usage: Usage): string {
     usage.connection_id ??
       usage.branch_output_id ??
       usage.node_id ??
-      usage.component_id,
+      usage.component_id ??
+      usage.quest_id,
     usage.attribute_id,
   ].join(":");
 }

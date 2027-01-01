@@ -1,7 +1,7 @@
 // Package board keeps a project's boards and its folders (PRD FR-PROJ-02,
 // §5.3): the named canvases of the project, organised in a tree of folders,
-// and the folders of its variables and components, each tree of its own
-// kind. Register registers the board and the folder as entities of the
+// and the folders of its variables, components, and quests, each tree of its
+// own kind. Register registers the board and the folder as entities of the
 // pipeline's registry (package commands), whose revisions a client expects as
 // it does any entity's (§5.7, ADR-006), with their commands, the one way that
 // they change; Service reads them.

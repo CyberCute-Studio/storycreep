@@ -42,21 +42,20 @@ func registerSearch(m *api.Mux, searches *search.Service) {
 		Method:      http.MethodGet,
 		Path:        "/api/v1/projects/{project_id}/search",
 		Summary:     "Search a project",
-		Description: "Lists the project's nodes, connections, variables, components, comments, and quests that are not " +
-			"in its trash whose titles or bodies hold a word that starts with each word of the query, compared without " +
-			"regard to case or diacritics (PRD FR-PROJ-03): a node's title and text, a connection's label, a " +
+		Description: "Lists the project's nodes, connections, variables, components, comments, and quests that are " +
+			"not in its trash whose titles or bodies hold a word that starts with each word of the query, compared " +
+			"without regard to case or diacritics (PRD FR-PROJ-03): a node's title and text, a connection's label, a " +
 			"variable's key and description, a component's name, key, description, and values of text, of the " +
 			"types string, text, and enum, a comment's body, of a comment that is not deleted, of a thread " +
 			"whose target is not in the trash (FR-COMMENT-01), and a quest's name, key, and description, and the " +
-			"names and keys of its tasks that are not in the trash (FR-QUEST-01). A text is searched as its author wrote it, without " +
-			"what its value references show or its mentions name, which the usage lists find (GET " +
-			"/api/v1/projects/{project_id}/variables/{variable_id}/usages and its twin for components), and a " +
-			"body as far as its first 100,000 characters. Each result names its kind, its board and its node, and a " +
-			"comment its thread's target, by which a client opens it, and its title and a snippet of its body's " +
-			"first 10,000 characters, each in parts, with the words that match a word of the query marked (AC2). " +
-			"The results are in the order of " +
-			"how well each word of the query matches them, a match in a title above one in a body, then of their " +
-			"kinds and IDs." +
+			"names and keys of its tasks that are not in the trash (FR-QUEST-01). A text is searched as its " +
+			"author wrote it, without what its value references show or its mentions name, which the usage lists " +
+			"find (GET /api/v1/projects/{project_id}/variables/{variable_id}/usages and its twin for components), " +
+			"and a body as far as its first 100,000 characters. Each result names its kind, its board and its node, " +
+			"and a comment its thread's target, by which a client opens it, and its title and a snippet of its " +
+			"body's first 10,000 characters, each in parts, with the words that match a word of the query marked " +
+			"(AC2). The results are in the order of how well each word of the query matches them, a match in a title " +
+			"above one in a body, then of their kinds and IDs." +
 			projectNotFoundDoc + tokenNotFoundDoc + " A query that holds a control character is answered with 422 " +
 			"validation_failed at query.q, once the project is found." + tokenAuthDoc(scope.ProjectRead),
 		Tags: []string{"Search"},

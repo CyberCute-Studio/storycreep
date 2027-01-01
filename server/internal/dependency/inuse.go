@@ -104,22 +104,21 @@ var textOwnerKinds = map[string]ids.Kind{ids.Node.String(): ids.Node, ids.Connec
 
 // TextsUsing returns the texts of the batch's project, of its nodes, its
 // connections, its components, and its quests outside its trash, that use the
-// variable,
-// or the component, of the kind, ids.Variable or ids.Component, whose UUID is
-// target, as the batch's commands before the one that calls it leave them:
-// those whose rows of the index name it, and those whose texts the batch may
-// have changed so far (ChangedTexts, commands.Tx.Changes), which the index
-// holds as they were before the batch until its derivation indexes them
+// variable, or the component, of the kind, ids.Variable or ids.Component,
+// whose UUID is target, as the batch's commands before the one that calls it
+// leave them: those whose rows of the index name it, and those whose texts the
+// batch may have changed so far (ChangedTexts, commands.Tx.Changes), which the
+// index holds as they were before the batch until its derivation indexes them
 // again, each read anew, but once at each of its owner's revisions: what a
-// text that the batch has changed names is kept for the batch's later
-// commands (commands.Tx.Keep), so that 300 creations of variables after 2,000
-// of nodes read each node's text once, not 300 times. A text reads the
-// variable or the component's attributes that its value references show,
-// each once, and a component that it mentions is a use of its own. A
-// component's own description is no use of it: it goes to the trash with the
-// component, and leaves nothing broken that names it, so that a component
-// whose description mentions it, or shows one of its attributes, is deleted
-// as one whose description does not, by the undo of its creation too.
+// text that the batch has changed names is kept for the batch's later commands
+// (commands.Tx.Keep), so that 300 creations of variables after 2,000 of nodes
+// read each node's text once, not 300 times. A text reads the variable or the
+// component's attributes that its value references show, each once, and a
+// component that it mentions is a use of its own. A component's own
+// description is no use of it: it goes to the trash with the component, and
+// leaves nothing broken that names it, so that a component whose description
+// mentions it, or shows one of its attributes, is deleted as one whose
+// description does not, by the undo of its creation too.
 func TextsUsing(ctx context.Context, tx *commands.Tx, kind ids.Kind, target ids.UUID) ([]Found, error) {
 	q := queries.New(tx)
 	ws, project := nullUUID(tx.WorkspaceID()), nullUUID(tx.ProjectID())

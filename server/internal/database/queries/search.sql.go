@@ -275,9 +275,9 @@ type NodeSearchSourcesRow struct {
 
 // Project search (package search, PRD FR-PROJ-03, plan note N57): a document
 // of each node, connection, variable, component, comment, and quest of a
-// project, in the trash or not, which a search reads of the entities that are not. A
-// batch's transaction writes the documents of the entities that it changed,
-// once every command of the batch has applied, under the lock of the
+// project, in the trash or not, which a search reads of the entities that are
+// not. A batch's transaction writes the documents of the entities that it
+// changed, once every command of the batch has applied, under the lock of the
 // project's row (NodeSearchSources and the other kinds', which read each
 // entity's document with it, its title, the SHA-256 of its body, as
 // lowercase hexadecimal of the body's UTF-8, rather than the body itself,

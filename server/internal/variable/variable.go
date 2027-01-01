@@ -32,9 +32,9 @@
 //
 // Every command needs project:write of an API token (FR-AUTH-04), and the
 // actor's role on the project "Manage variables, components, component
-// types" (§5.6): owner, admin, or editor. An archived project takes none of
-// them (FR-PROJ-01 AC2). Reading the variables is reading the project's
-// content.
+// types, quests, host functions" (§5.6): owner, admin, or editor. An archived
+// project takes none of them (FR-PROJ-01 AC2). Reading the variables is
+// reading the project's content.
 package variable
 
 import (

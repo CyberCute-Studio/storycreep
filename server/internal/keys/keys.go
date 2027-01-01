@@ -51,12 +51,12 @@ func Base(name, fallback string) string {
 type From func(ctx context.Context, stem string) ([]string, error)
 
 // Derive returns the key that an entity named name is given in a scope of
-// keys (Base), with fallback for a name without letters or digits:
-// that key, unless an entity of the scope that is not in the trash has it,
-// or it is a reserved word, and otherwise the first of that with _2, _3, and
-// so on, cut to leave room for the number, that is neither. It reads only
-// the keys that start as each of those does (from), so that a batch that
-// creates many entities of different names reads few keys for each.
+// keys (Base), with fallback for a name without letters or digits: that key,
+// unless an entity of the scope that is not in the trash has it, or it is a
+// reserved word, and otherwise the first of that with _2, _3, and so on, cut
+// to leave room for the number, that is neither. It reads only the keys that
+// start as each of those does (from), so that a batch that creates many
+// entities of different names reads few keys for each.
 func Derive(ctx context.Context, from From, name, fallback string) (string, error) {
 	base := Base(name, fallback)
 	stem := strings.TrimRight(base[:min(len(base), ident.MaxLength-1-suffixDigits)], "_")

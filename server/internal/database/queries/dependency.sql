@@ -1,12 +1,12 @@
 -- The index of what a project's content reads and writes (package
 -- dependency, PRD FR-DEP-01, FR-COMP-04, §5.3, plan note N53): a row of each
 -- thing that a site names, an expression or the rich text of a node, a
--- connection, a component, or a quest, and how the site uses it. expression_ref is a
--- tenant table, which a transaction of its workspace reads. A batch's
--- transaction replaces a site's rows, once every command of the batch has
--- applied, under the lock of the project's row: it deletes those that the
--- site no longer names (DeleteReferences), and adds those that it did not
--- name before (InsertReferences), so that a site that names what it named,
+-- connection, a component, or a quest, and how the site uses it.
+-- expression_ref is a tenant table, which a transaction of its workspace
+-- reads. A batch's transaction replaces a site's rows, once every command of
+-- the batch has applied, under the lock of the project's row: it deletes those
+-- that the site no longer names (DeleteReferences), and adds those that it did
+-- not name before (InsertReferences), so that a site that names what it named,
 -- as a text whose edit kept its references, writes nothing.
 
 -- name: InsertReferences :exec
@@ -28,8 +28,8 @@ ON CONFLICT DO NOTHING;
 -- whose IDs are among expression_ids, node_ids, connection_ids,
 -- component_ids, and quest_ids, the expressions and the texts of the nodes,
 -- the connections, the components, and the quests, but those that rows
--- lists, as InsertReferences reads it: the rows that the sites no longer name, to
--- which InsertReferences then adds what they name now. A column that is
+-- lists, as InsertReferences reads it: the rows that the sites no longer name,
+-- to which InsertReferences then adds what they name now. A column that is
 -- null is compared as the zero UUID, which no site and no target is, so
 -- that the rows are compared by equalities that a hash join compares,
 -- however many the batch replaces.
@@ -67,10 +67,9 @@ WHERE x.workspace_id = @workspace_id AND x.project_id = @project_id
 -- among connection_ids, components among component_ids, and quests among
 -- quest_ids, in the trash or not: each inline node's JSON, as the text holds
 -- it, with the text's owner and the owner's board, or none for a component
--- and a quest. A jumper's or a branch's
--- node has no text. jsonpath's strict .** reaches each node of a text once,
--- however deeply its lists nest, and an inline node is the only node of a
--- text with one of those types.
+-- and a quest. A jumper's or a branch's node has no text. jsonpath's strict
+-- .** reaches each node of a text once, however deeply its lists nest, and an
+-- inline node is the only node of a text with one of those types.
 SELECT n.id AS node_id, NULL::uuid AS connection_id, NULL::uuid AS component_id, NULL::uuid AS quest_id,
     n.board_id::uuid AS board_id, r.inline::jsonb AS inline
 FROM node n, jsonb_path_query(n.text, 'strict $.**?(@.type == "valueRef" || @.type == "mention")') AS r (inline)
@@ -100,11 +99,10 @@ WHERE u.workspace_id = @workspace_id AND u.project_id = @project_id AND u.id = A
 -- expression's owner's board, and its node, a connection's the node that it
 -- leaves, and an output's its branch; a text's owner's, a connection's the
 -- node that it leaves too; and none for a component's or a quest's
--- description. They are
--- in the order of their boards, their nodes, the sites themselves (an
--- expression, or a text's or a speaker's owner), by their UUIDs and then
--- their types, since two sites of one node may share a UUID, as a node's
--- text and the label of a connection that leaves it whose UUID a client
+-- description. They are in the order of their boards, their nodes, the sites
+-- themselves (an expression, or a text's or a speaker's owner), by their UUIDs
+-- and then their types, since two sites of one node may share a UUID, as a
+-- node's text and the label of a connection that leaves it whose UUID a client
 -- chose to be the node's do, and the attributes that they name, of which a
 -- component's site may name several, each of which none of them holds
 -- counted as the zero UUID, after the key after_board, after_node,
@@ -178,13 +176,11 @@ ORDER BY p.board_key, p.node_key, p.site_id, p.site, p.attribute_key;
 -- Usages lists them: the sites whose rows of the index name it, an
 -- expression of a node, a connection, or a branch output, or the text of a
 -- node, a connection, a component, or a quest, each once for each access, so
--- that a
--- script that updates it, as with +=, counts as a read and as a write (PRD
--- FR-VAR-05, FR-VAR-04). The rows of the index are read of the page's
--- variables alone, by the index of their targets, and each site is matched
--- to its live entity by its ID, as Usages matches them, so that a page reads
--- what its variables' usage lists would, however many variables the project
--- has.
+-- that a script that updates it, as with +=, counts as a read and as a write
+-- (PRD FR-VAR-05, FR-VAR-04). The rows of the index are read of the page's
+-- variables alone, by the index of their targets, and each site is matched to
+-- its live entity by its ID, as Usages matches them, so that a page reads what
+-- its variables' usage lists would, however many variables the project has.
 WITH page AS MATERIALIZED (
     SELECT v.id FROM live_variable v
     WHERE v.workspace_id = @workspace_id AND v.project_id = @project_id
@@ -303,8 +299,8 @@ SELECT id, board_id FROM live_node WHERE workspace_id = @workspace_id AND projec
 -- the index of those kinds of the sites on its boards, grouped by their
 -- boards, their targets, their attributes' definitions, and their accesses. A
 -- component's or a quest's description belongs to no board, and a mention is
--- no dependency. A site is matched by its kind, since an expression, a node, and
--- a connection may share a UUID, as a client chooses a node's and a
+-- no dependency. A site is matched by its kind, since an expression, a node,
+-- and a connection may share a UUID, as a client chooses a node's and a
 -- connection's, so that a site in the trash is not live by another kind's live
 -- entity.
 --

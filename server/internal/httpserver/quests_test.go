@@ -122,8 +122,8 @@ func TestQuests(t *testing.T) {
 	} {
 		res := call(s.main, http.MethodPost, commandsPath(p), commandBatch(t, c), owner.header(true))
 		wantCode(t, c.Type+" of a key that is taken", res, http.StatusConflict, api.CodeKeyTaken)
-		if field := res.details(t)["field"]; field != nil && field != "key" {
-			t.Errorf("%s of a key that is taken is refused at %v", c.Type, field)
+		if _, locs, _ := problemsOf(t, res); !slices.Equal(locs, []string{"body.commands[0].payload.key"}) {
+			t.Errorf("%s of a key that is taken is refused at %v, want its key", c.Type, locs)
 		}
 	}
 

@@ -87,7 +87,8 @@ type Key struct {
 
 // usageSites are the types of the sites of a usage (Usage.Site).
 var usageSites = []string{SiteNodeOnEnter, SiteNodeOnExit, SiteNodeText, SiteNodeSpeaker, SiteConnectionCondition,
-	SiteConnectionOnTraverse, SiteConnectionLabel, SiteBranchOutputCondition, SiteComponentDescription, SiteQuestDescription}
+	SiteConnectionOnTraverse, SiteConnectionLabel, SiteBranchOutputCondition, SiteComponentDescription,
+	SiteQuestDescription}
 
 // IsUsageSite reports whether s is the type of a usage's site (Usage.Site),
 // as a cursor of a list of usages holds its key's.
