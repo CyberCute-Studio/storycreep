@@ -33,7 +33,7 @@ func (e *DuplicateRefusedError) Error() string {
 // plan note N92). The copy is an import of the project's content-only archive
 // with its assets, with fresh IDs (§5.2), so that it holds the project's
 // draft as an export holds it: its folders, boards, variables, component
-// types and components, nodes, connections, and muted findings, and its
+// types and components, quests, nodes, connections, and muted findings, and its
 // assets, and not its comments, play states, canvas annotations, or releases.
 // Its slug is derived from its name, as a new project's is, and its
 // duplicated_from names the project. It is all or nothing: the transaction that

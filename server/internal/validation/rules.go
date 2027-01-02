@@ -131,7 +131,7 @@ func (c *checker) add(f finding) {
 // context returns the board and the node by which a client opens the entity
 // e: a node's own and its board, the node that a connection leaves, an
 // output's branch, a board's own, a board's variable's board, and none for a
-// global variable, a component, or the project.
+// global variable, a component, a quest, or the project.
 func (c *checker) context(e ref) (board, node ids.UUID) {
 	switch e.kind {
 	case ids.Node:
@@ -175,10 +175,13 @@ func (c *checker) findExpressions() {
 // is an attribute that its component does not have (deleted); or a node's
 // text or a connection's label shows what an expression of its board does
 // not read (FR-TEXT-02, §5.8.3), a variable of another board (scope), or an
-// attribute that is not runtime (runtime).
+// attribute that is not runtime (runtime); or a quest's description shows a
+// board's variable, of any board, since a quest belongs to none (FR-QUEST-01)
+// (quest), or such an attribute.
 const (
 	danglingDeleted = "deleted"
 	danglingScope   = "scope"
+	danglingQuest   = "quest"
 	danglingRuntime = "runtime"
 )
 
@@ -187,10 +190,11 @@ const (
 // type does not define, and the value references of a node's text or a
 // connection's label that read what an expression of its board does not, a
 // variable of another board or an attribute that is not runtime, which a
-// runtime does not load (ref_dangling), once for each thing that each field
-// refers to: a text's value references and mentions, an element's speaker, a
-// board's entry node, and the project's entry, its board and its node. A
-// jumper's target is jumper_broken's.
+// runtime does not load, and those of a quest's description that read a
+// variable of any board or such an attribute (ref_dangling), once for each
+// thing that each field refers to: a text's value references and mentions, an
+// element's speaker, a board's entry node, and the project's entry, its board
+// and its node. A jumper's target is jumper_broken's.
 func (c *checker) findReferences() {
 	seen := map[danglingKey]bool{}
 	for _, t := range c.m.texts {
@@ -205,6 +209,9 @@ func (c *checker) findReferences() {
 				reason = danglingDeleted
 			case shown && of != (ids.UUID{}) && of != board:
 				reason = danglingScope
+				if t.owner.kind == ids.Quest {
+					reason = danglingQuest
+				}
 			}
 		case dependency.Attribute:
 			f.target, f.attribute = ref{ids.Component, t.use.Target}, t.use.Attribute
@@ -253,8 +260,10 @@ func (c *checker) findReferences() {
 
 // textBoard returns the board of the text of the owner o, a node's or a
 // connection's, which a runtime shows, as an expression of the board reads
-// what it shows, and true; or false for a component's description, which no
-// runtime shows, and which is of no board.
+// what it shows, and true; the zero board, and true, for a quest's
+// description, which a runtime shows too, and which is of no board, so that it
+// reads the global variables alone; or false for a component's description,
+// which no runtime shows.
 func (c *checker) textBoard(o ref) (ids.UUID, bool) {
 	switch o.kind {
 	case ids.Node:
@@ -265,6 +274,8 @@ func (c *checker) textBoard(o ref) (ids.UUID, bool) {
 		if cn := c.connections[o.id]; cn != nil {
 			return cn.board, true
 		}
+	case ids.Quest:
+		return ids.UUID{}, true
 	}
 	return ids.UUID{}, false
 }
@@ -295,12 +306,12 @@ func (c *checker) dangling(f finding, reason string, seen map[danglingKey]bool) 
 }
 
 // textField returns the field of the text of an owner of the kind: a node's
-// text, a connection's label, or a component's description.
+// text, a connection's label, or a component's or a quest's description.
 func textField(kind ids.Kind) string {
 	switch kind {
 	case ids.Connection:
 		return fieldLabel
-	case ids.Component:
+	case ids.Component, ids.Quest:
 		return fieldDescription
 	}
 	return fieldText

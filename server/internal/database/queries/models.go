@@ -404,6 +404,25 @@ type LivePlayState struct {
 	Stubs       []byte
 }
 
+type LiveQuest struct {
+	ID              pgtype.UUID
+	WorkspaceID     pgtype.UUID
+	ProjectID       pgtype.UUID
+	FolderID        pgtype.UUID
+	FolderKind      string
+	Order           string
+	Key             string
+	Name            string
+	Description     []byte
+	CompletesItself bool
+	Rev             int64
+	DeletedAt       pgtype.Timestamptz
+	CreatedBy       pgtype.UUID
+	UpdatedBy       pgtype.UUID
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+}
+
 type LiveVariable struct {
 	ID           pgtype.UUID
 	WorkspaceID  pgtype.UUID
@@ -530,6 +549,42 @@ type ProjectImport struct {
 	CreatedAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
 	ExpiresAt        pgtype.Timestamptz
+}
+
+type Quest struct {
+	ID              pgtype.UUID
+	WorkspaceID     pgtype.UUID
+	ProjectID       pgtype.UUID
+	FolderID        pgtype.UUID
+	FolderKind      string
+	Order           string
+	Key             string
+	Name            string
+	Description     []byte
+	CompletesItself bool
+	Rev             int64
+	DeletedAt       pgtype.Timestamptz
+	CreatedBy       pgtype.UUID
+	UpdatedBy       pgtype.UUID
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+}
+
+type QuestTask struct {
+	ID          pgtype.UUID
+	WorkspaceID pgtype.UUID
+	ProjectID   pgtype.UUID
+	QuestID     pgtype.UUID
+	Order       string
+	Key         string
+	Name        string
+	Optional    bool
+	Rev         int64
+	DeletedAt   pgtype.Timestamptz
+	CreatedBy   pgtype.UUID
+	UpdatedBy   pgtype.UUID
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
 }
 
 type Snapshot struct {

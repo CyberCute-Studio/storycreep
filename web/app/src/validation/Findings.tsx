@@ -56,7 +56,7 @@ export function useFindingNames(
   };
 }
 
-/** Returns where finding is, of what it is about, and of which field: a node of its board, a choice or an output of one, a board, a variable, a component's description, or the project's entry. */
+/** Returns where finding is, of what it is about, and of which field: a node of its board, a choice or an output of one, a board, a variable, a component's or a quest's description, or the project's entry. */
 export function whereText(
   t: TFunction,
   finding: Finding,
@@ -93,6 +93,8 @@ export function whereText(
       return t("validation.where.component", {
         component: names.component(finding.entity_id) ?? t("usage.a_component"),
       });
+    case "quest":
+      return t("validation.where.quest");
     case "project":
       return t("validation.where.project");
   }
@@ -104,8 +106,8 @@ export function whereText(
  * canvas, in the inspector of a board that may be changed (plan item 61); a
  * connection selected so too, in its own inspector, or its node on a board
  * that may not be changed; a board's canvas; and the panel of a variable or
- * a component. The project's entry, which no page edits yet, is named
- * without a link.
+ * a component. The project's entry and a quest, which no page edits yet, are
+ * named without a link.
  */
 function FindingWhere({
   projectId,

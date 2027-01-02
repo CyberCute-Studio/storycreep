@@ -10,18 +10,18 @@
 // A site is an expression of the project (package expression): a node's
 // on-enter or on-exit script, a connection's condition or on-traverse
 // script, or a branch output's condition; or the rich text of a node, a
-// connection, or a component (package richtext): a node's body, a
-// connection's label, or a component's description. The index holds a row
-// of each thing that a site names, with how it uses it (Use). An
+// connection, a component, or a quest (package richtext): a node's body, a
+// connection's label, or a component's or a quest's description. The index
+// holds a row of each thing that a site names, with how it uses it (Use). An
 // expression's rows are what its AST names (Uses), which package expression
 // writes as it compiles the expression (IndexExpressions), so that they are
 // always what the expression compiles to, and an expression that does not
 // compile names nothing. A text's rows are what its value references and
 // mentions name (FR-TEXT-02, FR-TEXT-03), which the derivation that Register
 // registers with the pipeline writes once every command of a batch has
-// applied, for each node, connection, and component that the batch may have
-// changed the text of. Both are written in the batch's transaction, so the
-// index is always what its sites name, which a recomputation from scratch
+// applied, for each node, connection, component, and quest that the batch may
+// have changed the text of. Both are written in the batch's transaction, so
+// the index is always what its sites name, which a recomputation from scratch
 // gives (FR-DEP-01 AC1, dependencytest.Drift).
 //
 // An attribute is named by its component and its definition together, so
@@ -243,13 +243,13 @@ func InlineUse(raw []byte) (Use, error) {
 
 // Site is a site of the index (the package's doc): an expression, of the
 // board, or the text of a node or a connection, of the board, or of a
-// component, of none, with what it names.
+// component or a quest, of none, with what it names.
 type Site struct {
-	// Expression, Node, Connection, and Component name the site: exactly
-	// one of them.
-	Expression, Node, Connection, Component ids.UUID
-	Board                                   ids.UUID
-	Uses                                    []Use
+	// Expression, Node, Connection, Component, and Quest name the site:
+	// exactly one of them.
+	Expression, Node, Connection, Component, Quest ids.UUID
+	Board                                          ids.UUID
+	Uses                                           []Use
 }
 
 // row is a row of the index, as InsertReferences and DeleteReferences read
@@ -259,6 +259,7 @@ type row struct {
 	Node       string `json:"node_id,omitempty"`
 	Connection string `json:"connection_id,omitempty"`
 	Component  string `json:"component_id,omitempty"`
+	Quest      string `json:"quest_id,omitempty"`
 	Board      string `json:"board_id,omitempty"`
 	Kind       Kind   `json:"target_kind"`
 	Target     string `json:"target_id"`
@@ -278,8 +279,8 @@ func rows(sites []Site) []row {
 	for _, s := range sites {
 		for _, u := range s.Uses {
 			out = append(out, row{Expression: text(s.Expression), Node: text(s.Node), Connection: text(s.Connection),
-				Component: text(s.Component), Board: text(s.Board), Kind: u.Kind, Target: u.Target.String(),
-				Attribute: text(u.Attribute), Access: u.Access})
+				Component: text(s.Component), Quest: text(s.Quest), Board: text(s.Board), Kind: u.Kind,
+				Target: u.Target.String(), Attribute: text(u.Attribute), Access: u.Access})
 		}
 	}
 	return out
@@ -287,12 +288,12 @@ func rows(sites []Site) []row {
 
 // replace replaces the rows of the index of the project's sites that del
 // names by their IDs, the expressions' and the texts' of the nodes, the
-// connections, and the components, with the rows of sites, theirs: it
-// deletes the rows that the sites no longer name (DeleteReferences), and
-// adds those that they did not name before (InsertReferences), so that a
-// site that names what it named, as a text whose edit kept its references,
-// or an expression whose new AST names what the old one did, writes
-// nothing.
+// connections, the components, and the quests, with the rows of sites,
+// theirs: it deletes the rows that the sites no longer name
+// (DeleteReferences), and adds those that they did not name before
+// (InsertReferences), so that a site that names what it named, as a text
+// whose edit kept its references, or an expression whose new AST names what
+// the old one did, writes nothing.
 func replace(ctx context.Context, q *queries.Queries, del queries.DeleteReferencesParams, sites []Site) error {
 	rs := rows(sites)
 	if rs == nil {
@@ -329,13 +330,13 @@ func IndexExpressions(ctx context.Context, q *queries.Queries, ws, project pgtyp
 	exprs := make([]pgtype.UUID, len(sites))
 	for i, s := range sites {
 		if s.Expression == (ids.UUID{}) || s.Node != (ids.UUID{}) || s.Connection != (ids.UUID{}) ||
-			s.Component != (ids.UUID{}) {
+			s.Component != (ids.UUID{}) || s.Quest != (ids.UUID{}) {
 			return errors.New("dependency: IndexExpressions indexes expressions alone")
 		}
 		exprs[i] = nullUUID(s.Expression)
 	}
 	return replace(ctx, q, queries.DeleteReferencesParams{WorkspaceID: ws, ProjectID: project, ExpressionIds: exprs,
-		NodeIds: list(nil), ConnectionIds: list(nil), ComponentIds: list(nil)}, sites)
+		NodeIds: list(nil), ConnectionIds: list(nil), ComponentIds: list(nil), QuestIds: list(nil)}, sites)
 }
 
 // nullUUID returns id as a uuid column, null if id is zero.

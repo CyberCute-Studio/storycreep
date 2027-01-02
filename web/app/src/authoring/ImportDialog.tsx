@@ -700,6 +700,7 @@ function ImportReport({
     [t("project_import.count.nodes"), report.nodes],
     [t("project_import.count.variables"), report.variables],
     [t("project_import.count.components"), report.components],
+    [t("project_import.count.quests"), report.quests ?? 0],
     [t("project_import.count.comments"), report.comments],
     [t("project_import.count.play_states"), report.play_states],
     [t("project_import.count.annotations"), report.annotations ?? 0],

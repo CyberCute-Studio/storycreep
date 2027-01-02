@@ -839,6 +839,103 @@ func (q *Queries) AuthoringProject(ctx context.Context, arg AuthoringProjectPara
 	return i, err
 }
 
+const authoringQuestTasks = `-- name: AuthoringQuestTasks :many
+SELECT id, quest_id, "order" AS sort_key, key, name, optional
+FROM live_quest_task WHERE workspace_id = $1 AND project_id = $2 ORDER BY quest_id, "order", id
+`
+
+type AuthoringQuestTasksParams struct {
+	WorkspaceID pgtype.UUID
+	ProjectID   pgtype.UUID
+}
+
+type AuthoringQuestTasksRow struct {
+	ID       pgtype.UUID
+	QuestID  pgtype.UUID
+	SortKey  string
+	Key      string
+	Name     string
+	Optional bool
+}
+
+// AuthoringQuestTasks returns the tasks of the project's quests that are not
+// in its trash, each quest's in their order.
+func (q *Queries) AuthoringQuestTasks(ctx context.Context, arg AuthoringQuestTasksParams) ([]AuthoringQuestTasksRow, error) {
+	rows, err := q.db.Query(ctx, authoringQuestTasks, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AuthoringQuestTasksRow
+	for rows.Next() {
+		var i AuthoringQuestTasksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.QuestID,
+			&i.SortKey,
+			&i.Key,
+			&i.Name,
+			&i.Optional,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const authoringQuests = `-- name: AuthoringQuests :many
+SELECT id, folder_id, "order" AS sort_key, key, name, description, completes_itself
+FROM live_quest WHERE workspace_id = $1 AND project_id = $2 ORDER BY id
+`
+
+type AuthoringQuestsParams struct {
+	WorkspaceID pgtype.UUID
+	ProjectID   pgtype.UUID
+}
+
+type AuthoringQuestsRow struct {
+	ID              pgtype.UUID
+	FolderID        pgtype.UUID
+	SortKey         string
+	Key             string
+	Name            string
+	Description     []byte
+	CompletesItself bool
+}
+
+// AuthoringQuests returns the project's quests that are not in its trash.
+func (q *Queries) AuthoringQuests(ctx context.Context, arg AuthoringQuestsParams) ([]AuthoringQuestsRow, error) {
+	rows, err := q.db.Query(ctx, authoringQuests, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AuthoringQuestsRow
+	for rows.Next() {
+		var i AuthoringQuestsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.FolderID,
+			&i.SortKey,
+			&i.Key,
+			&i.Name,
+			&i.Description,
+			&i.CompletesItself,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const authoringReleases = `-- name: AuthoringReleases :many
 SELECT id, version, note, acknowledged_seq, acknowledged_warnings, schema_version, content_hash, source_seq, counts,
     validation_report, published_by, published_at, built_at

@@ -2447,6 +2447,55 @@ describe("a board's page", () => {
   });
 });
 
+describe("a project's trash", () => {
+  // Verifies: FR-PROJ-06/AC1
+  it("lists a quest by its name and its kind, and restores it", async () => {
+    const user = userEvent.setup();
+    let items = [
+      {
+        kind: "quest",
+        id: "qst_debt",
+        name: "The ferryman's debt",
+        deleted_at: "2026-11-02T10:00:00Z",
+        purge_after: "2026-12-02T10:00:00Z",
+      },
+    ];
+    const calls = fakeApi((operation) => {
+      switch (operation) {
+        case "listTrash":
+          return { items, next_cursor: null };
+        case "applyCommands":
+          items = [];
+          return {
+            status: "applied",
+            seq: 2,
+            revisions: [{ id: "qst_debt", rev: 3 }],
+            not_reconnected: [],
+            undo: [],
+          };
+      }
+      return expected(projectPages(operation, []), operation);
+    });
+    renderApp(`/projects/${testProject.id}/trash`, { session: testSession });
+    const list = await screen.findByRole("list", {
+      name: "The trash of Harbour",
+    });
+    expect(list.textContent).toContain("The ferryman's debt");
+    expect(within(list).getByText("Quest")).toBeDefined();
+    await user.click(within(list).getByRole("button", { name: "Restore" }));
+    expect(
+      await screen.findByText("Restored The ferryman's debt."),
+    ).toBeDefined();
+    expect(await screen.findByText("The trash is empty.")).toBeDefined();
+    const sent = calls.mock.calls.find(
+      ([operation]) => operation === "applyCommands",
+    )?.[1] as { body: { commands: unknown[] } };
+    expect(sent.body.commands).toMatchObject([
+      { type: "quest.restore", payload: { id: "qst_debt" } },
+    ]);
+  });
+});
+
 describe("a project's settings", () => {
   it("keep what the user changes while a save is under way, unsaved, and send that alone with the next save", async () => {
     const user = userEvent.setup();

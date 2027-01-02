@@ -31,6 +31,7 @@ const argsOf: Record<Code, readonly Args[]> = {
   expr_invalid: [{ error: "unknown_name" }],
   ref_dangling: [
     { reason: "scope", target: "variable" },
+    { reason: "quest", target: "variable" },
     { reason: "runtime", target: "attribute" },
     ...["variable", "attribute", "component", "node", "board", "x"].map(
       (target) => ({ reason: "deleted", target }),

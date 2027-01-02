@@ -18,6 +18,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/node"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
+	"github.com/CyberCute-Studio/storycreep/server/internal/quest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/search"
 	"github.com/CyberCute-Studio/storycreep/server/internal/validation"
 	"github.com/CyberCute-Studio/storycreep/server/internal/variable"
@@ -69,10 +70,11 @@ func TestPrefixQuery(t *testing.T) {
 // TestNewDocument checks what the document of each kind of entity holds: a
 // node's title and the plain text of its text, without what its value
 // references show or its mentions name; a connection's label, and a
-// comment's body, without a title; a variable's key and description; and a
+// comment's body, without a title; a variable's key and description; a
 // component's name, and its key, description, and values, each on a line of
-// its own, but for those that are empty, with each control character but a
-// line feed and a tab a space, and a body cut after MaxBodyLength
+// its own, but for those that are empty; and a quest's name, and its key,
+// description, and tasks' names and keys, so too; with each control character
+// but a line feed and a tab a space, and a body cut after MaxBodyLength
 // characters.
 func TestNewDocument(t *testing.T) {
 	text := `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Ask "},` +
@@ -104,6 +106,11 @@ func TestNewDocument(t *testing.T) {
 			Values: []string{"Brass", "", "Found\x02 in\x7fthe\u202ecellar"}},
 			search.Document{Kind: search.Component, ID: id, Title: "Old Lantern",
 				Body: "old_lantern\nBrass\nFound  in the cellar"}},
+		{"quest", search.Source{Kind: search.Quest, ID: id, Title: "The ferryman's debt", Key: "ferryman_debt",
+			Doc:    []byte(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Pay him."}]}]}`),
+			Values: []string{"Find the oar", "find_oar"}},
+			search.Document{Kind: search.Quest, ID: id, Title: "The ferryman's debt",
+				Body: "ferryman_debt\nPay him.\nFind the oar\nfind_oar"}},
 		{"long", search.Source{Kind: search.Variable, ID: id, Title: "k",
 			Description: strings.Repeat("ž", search.MaxBodyLength+5)},
 			search.Document{Kind: search.Variable, ID: id, Title: "k", Body: strings.Repeat("ž", search.MaxBodyLength)}},
@@ -135,6 +142,7 @@ func TestNeutral(t *testing.T) {
 	board.Register(r)
 	variable.Register(r)
 	component.Register(r)
+	quest.Register(r)
 	node.Register(r)
 	connection.Register(r)
 	annotation.Register(r)

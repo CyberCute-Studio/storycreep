@@ -52,10 +52,10 @@ export const keysChanged = "@keys:changed";
 
 /**
  * The member of the entity set of a change that places a board, a folder, a
- * variable, or a component at the top of its tree, which reads the order of
- * the top's children, as one placed after the last does, or writes it, as
- * one given an order does, and which no ID stands for, as a folder's does
- * for its children (topPlaced): it has this member alone in common with
+ * variable, a component, or a quest at the top of its tree, which reads the
+ * order of the top's children, as one placed after the last does, or writes
+ * it, as one given an order does, and which no ID stands for, as a folder's
+ * does for its children (topPlaced): it has this member alone in common with
  * another set, so that two such changes are never reordered.
  */
 export const atTop = "@top";
@@ -91,6 +91,8 @@ const projectWideTypes: ReadonlySet<string> = new Set([
   "component_type.restore",
   "attribute.restore",
   "component.restore",
+  "quest.restore",
+  "quest_task.restore",
   "project.archive",
   "project.unarchive",
   "project.delete",
@@ -111,6 +113,8 @@ const parentFields: Readonly<Record<string, string>> = {
   "variable.move": "folder_id",
   "component.create": "folder_id",
   "component.move": "folder_id",
+  "quest.create": "folder_id",
+  "quest.move": "folder_id",
 };
 
 /**
@@ -488,6 +492,8 @@ const restoreTypes: Readonly<Record<string, CommandBody["type"]>> = {
   cmp: "component.restore",
   bo: "branch_output.restore",
   atr: "attribute.restore",
+  qst: "quest.restore",
+  tsk: "quest_task.restore",
 };
 
 /**
@@ -510,10 +516,11 @@ export function restoreTypeOf(id: string): CommandBody["type"] | undefined {
  * trash, with which it is there where it was not deleted itself, and which its
  * restore needs back first (holdersOf): a node's, a connection's, an
  * annotation's, or a board variable's board, a connection's nodes and the
- * output that it leaves, a branch output's branch, and an attribute
- * definition's or a component's type. A folder is no such holder, as a restore
- * brings back the folders above what it restores itself. A branch output's
- * state names no board, which holds its branch, and which holdersOf is given.
+ * output that it leaves, a branch output's branch, an attribute
+ * definition's or a component's type, and a task's quest. A folder is no such
+ * holder, as a restore brings back the folders above what it restores
+ * itself. A branch output's state names no board, which holds its branch, and
+ * which holdersOf is given.
  */
 const holderFields = [
   "board_id",
@@ -522,6 +529,7 @@ const holderFields = [
   "from_port",
   "node_id",
   "component_type_id",
+  "quest_id",
 ] as const;
 
 /**
@@ -557,8 +565,9 @@ export function holdersOf(
  * that their restores go in it: each before what the server restores only once
  * it is back, as a board before its nodes, variables, outputs, connections,
  * and annotations, a node before its outputs and connections, an output before
- * its connections, and a component type before its attribute definitions,
- * which it refuses otherwise ("restore the board first").
+ * its connections, a component type before its attribute definitions, and a
+ * quest before its tasks, which it refuses otherwise ("restore the board
+ * first").
  */
 const restoreOrder = [
   "fld",
@@ -571,6 +580,8 @@ const restoreOrder = [
   "cmp",
   "cn",
   "ann",
+  "qst",
+  "tsk",
 ];
 
 /**

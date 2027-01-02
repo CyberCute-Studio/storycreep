@@ -56,6 +56,10 @@ WHERE p.workspace_id = $1 AND (
         AND a.deleted_at <= now() - $2::interval)
     OR EXISTS (SELECT 1 FROM component_type t WHERE t.workspace_id = p.workspace_id AND t.project_id = p.id
         AND t.deleted_at <= now() - $2::interval)
+    OR EXISTS (SELECT 1 FROM quest q WHERE q.workspace_id = p.workspace_id AND q.project_id = p.id
+        AND q.deleted_at <= now() - $2::interval)
+    OR EXISTS (SELECT 1 FROM quest_task k WHERE k.workspace_id = p.workspace_id AND k.project_id = p.id
+        AND k.deleted_at <= now() - $2::interval)
     OR EXISTS (SELECT 1 FROM play_state s WHERE s.workspace_id = p.workspace_id AND s.project_id = p.id
         AND s.deleted_at <= now() - $2::interval)
     OR EXISTS (SELECT 1 FROM annotation a WHERE a.workspace_id = p.workspace_id AND a.project_id = p.id
@@ -417,6 +421,8 @@ WHERE d.workspace_id = $1 AND d.project_id = $2 AND d.id IN (
             AND v.project_id = $2 AND v.folder_id = f.id)
         AND NOT EXISTS (SELECT 1 FROM component c WHERE c.workspace_id = $1
             AND c.project_id = $2 AND c.folder_id = f.id)
+        AND NOT EXISTS (SELECT 1 FROM quest q WHERE q.workspace_id = $1 AND q.project_id = $2
+            AND q.folder_id = f.id)
     ORDER BY f.deleted_at, f.id
     LIMIT $4
 )
@@ -431,12 +437,12 @@ type PurgeFoldersParams struct {
 
 // PurgeFolders deletes at most max_rows of the project's folders that have
 // been deleted for retention and hold nothing, neither a folder, nor a
-// board, nor a variable, nor a component, in the trash or not, those deleted
-// longest ago first, and returns how many it deleted. A folder deleted later
-// than what it holds holds it no longer once the purge has deleted that,
-// which the folder's own purge then waits for: a later statement deletes it.
-// A later table whose rows go into a folder adds its rows here, as it does to
-// FolderHolds, which TestFolderChildren holds it to.
+// board, nor a variable, nor a component, nor a quest, in the trash or not,
+// those deleted longest ago first, and returns how many it deleted. A folder
+// deleted later than what it holds holds it no longer once the purge has
+// deleted that, which the folder's own purge then waits for: a later statement
+// deletes it. A later table whose rows go into a folder adds its rows here, as
+// it does to FolderHolds, which TestFolderChildren holds it to.
 func (q *Queries) PurgeFolders(ctx context.Context, arg PurgeFoldersParams) (int64, error) {
 	result, err := q.db.Exec(ctx, purgeFolders,
 		arg.WorkspaceID,
@@ -521,6 +527,78 @@ func (q *Queries) PurgePlayStates(ctx context.Context, arg PurgePlayStatesParams
 	return result.RowsAffected(), nil
 }
 
+const purgeQuestTasks = `-- name: PurgeQuestTasks :execrows
+DELETE FROM quest_task d
+WHERE d.workspace_id = $1 AND d.project_id = $2 AND d.id IN (
+    SELECT k.id FROM quest_task k
+    WHERE k.workspace_id = $1 AND k.project_id = $2
+        AND k.deleted_at <= now() - $3::interval
+    ORDER BY k.deleted_at, k.id
+    LIMIT $4
+)
+`
+
+type PurgeQuestTasksParams struct {
+	WorkspaceID pgtype.UUID
+	ProjectID   pgtype.UUID
+	Retention   pgtype.Interval
+	MaxRows     int32
+}
+
+// PurgeQuestTasks deletes at most max_rows of the tasks of the project's
+// quests that have been in its trash for retention, those that have been
+// there longest first, and returns how many it deleted. A task of a quest in
+// the trash, which is in the trash with it, is purged with its quest, by the
+// cascade of its foreign key; one deleted on its own, before its quest, once
+// its own time has passed.
+func (q *Queries) PurgeQuestTasks(ctx context.Context, arg PurgeQuestTasksParams) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeQuestTasks,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.Retention,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const purgeQuests = `-- name: PurgeQuests :execrows
+DELETE FROM quest d
+WHERE d.workspace_id = $1 AND d.project_id = $2 AND d.id IN (
+    SELECT q.id FROM quest q
+    WHERE q.workspace_id = $1 AND q.project_id = $2
+        AND q.deleted_at <= now() - $3::interval
+    ORDER BY q.deleted_at, q.id
+    LIMIT $4
+)
+`
+
+type PurgeQuestsParams struct {
+	WorkspaceID pgtype.UUID
+	ProjectID   pgtype.UUID
+	Retention   pgtype.Interval
+	MaxRows     int32
+}
+
+// PurgeQuests deletes at most max_rows of the project's quests that have
+// been in its trash for retention, those that have been there longest first,
+// with their tasks, by the cascade of their foreign key, and returns how many
+// it deleted.
+func (q *Queries) PurgeQuests(ctx context.Context, arg PurgeQuestsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeQuests,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.Retention,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const purgeVariables = `-- name: PurgeVariables :execrows
 DELETE FROM variable d
 WHERE d.workspace_id = $1 AND d.project_id = $2 AND d.id IN (
@@ -570,6 +648,9 @@ FROM (
     UNION ALL
     SELECT 'component' AS kind, c.id, c.name, c.deleted_at FROM component c
     WHERE c.workspace_id = $1 AND c.project_id = $2 AND c.deleted_at IS NOT NULL
+    UNION ALL
+    SELECT 'quest' AS kind, q.id, q.name, q.deleted_at FROM quest q
+    WHERE q.workspace_id = $1 AND q.project_id = $2 AND q.deleted_at IS NOT NULL
 ) t
 WHERE t.deleted_at <= coalesce($3::timestamptz, 'infinity'::timestamptz)
     AND ($3::timestamptz IS NULL
@@ -598,18 +679,18 @@ type TrashItemsRow struct {
 // A project's trash (package trash, PRD FR-PROJ-06): the rows of its content
 // with deleted_at, which the live views leave out (migration 00019). The
 // tables whose rows the trash lists are its boards', its nodes', its
-// variables', and its components'; its folders', its component types', its
-// attribute definitions', its branch outputs', its connections', its play
-// states', its annotations', and its comments' rows go to the trash too, but
-// are not listed.
-// Each such table has a branch here, in the list and in the purge, which
-// package trash's tests hold it to. A row that belongs to a board, as a
-// board's node, variable, or annotation, is in the trash with its board too,
-// which lists the board alone, and is purged with it, by the cascade of its
-// foreign key to the board, even one deleted on its own, before its board,
-// which the list holds, and whose own time in the trash ends first. A branch
-// output is in the trash with its node alike, and a connection with either of
-// its nodes, and with the output that it leaves, and each is purged with it,
+// variables', its components', and its quests'; its folders', its component
+// types', its attribute definitions', its branch outputs', its connections',
+// its play states', its annotations', its comments', and its quests' tasks'
+// rows go to the trash too, but are not listed. Each such table has a branch
+// here, in the list and in the purge, which package trash's tests hold it to.
+// A row that belongs to a board, as a board's node, variable, or annotation,
+// is in the trash with its board too, which lists the board alone, and is
+// purged with it, by the cascade of its foreign key to the board, even one
+// deleted on its own, before its board, which the list holds, and whose own
+// time in the trash ends first. A branch output is in the trash with its node
+// alike, and a connection with either of its nodes, and with the output that
+// it leaves, and each is purged with it, and a quest's task with its quest,
 // and a comment's thread with its target, as the live view of the comments
 // reads it. A comment's root is purged only once none of its replies is
 // outside the trash, or has been in it for less than its time, and its purge

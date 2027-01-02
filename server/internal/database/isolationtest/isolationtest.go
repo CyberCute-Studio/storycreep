@@ -340,18 +340,34 @@ var Tables = []Table{
 			"attribute_def_id, value) VALUES ($1, $2, $3, $4, $5, '3')", []any{id, w.ID, w.Rows["project"], component,
 			w.Rows["attribute_def"]}}, nil
 	}},
+	{Name: "quest", Insert: func(_ context.Context, _ Querier, w *Workspace) (Statement, error) {
+		// A quest's key is unique within its project, which its ID makes. It
+		// is at the top, as the workspace's component is.
+		id := ids.New()
+		return Statement{id, `INSERT INTO quest (id, workspace_id, project_id, "order", key, name) ` +
+			"VALUES ($1, $2, $3, 'V', $4, 'The ferryman''s debt')", []any{id, w.ID, w.Rows["project"],
+			key("debt", id)}}, nil
+	}},
+	{Name: "quest_task", Insert: func(_ context.Context, _ Querier, w *Workspace) (Statement, error) {
+		// A task's key is unique within its quest, which its ID makes.
+		id := ids.New()
+		return Statement{id, `INSERT INTO quest_task (id, workspace_id, project_id, quest_id, "order", key, name) ` +
+			"VALUES ($1, $2, $3, $4, 'V', $5, 'Find the oar')", []any{id, w.ID, w.Rows["project"], w.Rows["quest"],
+			key("oar", id)}}, nil
+	}},
 	{Name: "search_entry", Insert: func(ctx context.Context, admin Querier, w *Workspace) (Statement, error) {
 		// An entity has one document, so each is of the workspace's node,
-		// connection, variable, or component that has none yet, rather than of
-		// an entity of its own, which the trash's tests of the entities' views
-		// would find.
+		// connection, variable, component, or quest that has none yet, rather
+		// than of an entity of its own, which the trash's tests of the
+		// entities' views would find.
 		var kind string
 		var entity ids.UUID
 		if err := admin.QueryRow(ctx, `SELECT f.kind, f.id FROM (VALUES
-				(1, 'node', $1::uuid), (2, 'connection', $2), (3, 'variable', $3), (4, 'component', $4)) f (n, kind, id)
+				(1, 'node', $1::uuid), (2, 'connection', $2), (3, 'variable', $3), (4, 'component', $4),
+				(5, 'quest', $5)) f (n, kind, id)
 			WHERE NOT EXISTS (SELECT 1 FROM search_entry e WHERE e.kind = f.kind AND e.entity_id = f.id)
 			ORDER BY f.n LIMIT 1`, w.Rows["node"], w.Rows["connection"], w.Rows["variable"],
-			w.Rows["component"]).Scan(&kind, &entity); err != nil {
+			w.Rows["component"], w.Rows["quest"]).Scan(&kind, &entity); err != nil {
 			return Statement{}, err
 		}
 		row := ids.New()

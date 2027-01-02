@@ -399,8 +399,9 @@ func TestCompared(t *testing.T) {
 // a board's entry node, and the project's entry, and that one to what is
 // there is not; and that a node's text or a connection's label that shows a
 // variable of another board, or an attribute that is not runtime, which an
-// expression of its board does not read, is found too, while a component's
-// description, which no runtime shows, may show them.
+// expression of its board does not read, is found too, as is a quest's
+// description that shows a variable of any board, or such an attribute, while
+// a component's description, which no runtime shows, may show them.
 //
 // Verifies: FR-DEP-03/AC1, FR-TEXT-02/AC2
 func TestDanglingReferences(t *testing.T) {
@@ -444,6 +445,17 @@ func TestDanglingReferences(t *testing.T) {
 	text(ref{ids.Component, there}, dependency.Component, gone, ids.UUID{})
 	text(ref{ids.Component, there}, dependency.Variable, alien, ids.UUID{})
 	text(ref{ids.Component, there}, dependency.Attribute, there, bio)
+	// A quest's description, which a runtime shows, mentions a deleted
+	// component and one that is there, and shows a board's variable, twice,
+	// the global one, an attribute that is not runtime, and one that is.
+	errand := ref{ids.Quest, ids.New()}
+	text(errand, dependency.Component, gone, ids.UUID{})
+	text(errand, dependency.Component, there, ids.UUID{})
+	text(errand, dependency.Variable, own, ids.UUID{})
+	text(errand, dependency.Variable, own, ids.UUID{})
+	text(errand, dependency.Variable, global, ids.UUID{})
+	text(errand, dependency.Attribute, there, bio)
+	text(errand, dependency.Attribute, there, trust)
 	w.m.nodes[1].kind, w.m.nodes[1].speaker = "dialogue", gone
 	w.entry(other, gone)
 	w.element(other, func(n *node) { n.ending = true })
@@ -460,7 +472,8 @@ func TestDanglingReferences(t *testing.T) {
 		"connection.label→component+attribute deleted", "connection.label→component+attribute deleted",
 		"connection.label→component+attribute deleted", "connection.label→component+attribute runtime",
 		"node.speaker_component_id→component deleted", "node.text→variable deleted", "node.text→variable scope",
-		"project.entry→board deleted"}
+		"project.entry→board deleted", "quest.description→component deleted",
+		"quest.description→component+attribute runtime", "quest.description→variable quest"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the dangling references are %q, want %q", got, want)
 	}

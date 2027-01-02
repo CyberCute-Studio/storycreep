@@ -415,6 +415,8 @@ SELECT (
         AND v.folder_id = $3)
     OR EXISTS (SELECT 1 FROM live_component c WHERE c.workspace_id = $1 AND c.project_id = $2
         AND c.folder_id = $3)
+    OR EXISTS (SELECT 1 FROM live_quest q WHERE q.workspace_id = $1 AND q.project_id = $2
+        AND q.folder_id = $3)
 )::boolean AS holds
 `
 
@@ -425,9 +427,9 @@ type FolderHoldsParams struct {
 }
 
 // FolderHolds returns whether the folder id of the project holds a folder, a
-// board, a variable, or a component that is not in the trash, a variable of
-// a board in the trash being in the trash with it. A later table whose rows
-// go into a folder adds its rows here, and to PurgeFolders, which
+// board, a variable, a component, or a quest that is not in the trash, a
+// variable of a board in the trash being in the trash with it. A later table
+// whose rows go into a folder adds its rows here, and to PurgeFolders, which
 // TestFolderChildren holds it to.
 func (q *Queries) FolderHolds(ctx context.Context, arg FolderHoldsParams) (bool, error) {
 	row := q.db.QueryRow(ctx, folderHolds, arg.WorkspaceID, arg.ProjectID, arg.ID)
@@ -706,6 +708,15 @@ WITH c (id, sort_key, deleted) AS (
     WHERE $3::text = 'component' AND $4::uuid IS NULL AND c.workspace_id = $1
         AND c.project_id = $2 AND c.folder_id IS NULL
         AND c.id IS DISTINCT FROM $8::uuid
+    UNION ALL
+    SELECT q.id, q."order", q.deleted_at IS NOT NULL FROM quest q
+    WHERE $3::text = 'quest' AND q.workspace_id = $1 AND q.project_id = $2
+        AND q.folder_id = $4::uuid AND q.id IS DISTINCT FROM $9::uuid
+    UNION ALL
+    SELECT q.id, q."order", q.deleted_at IS NOT NULL FROM quest q
+    WHERE $3::text = 'quest' AND $4::uuid IS NULL AND q.workspace_id = $1
+        AND q.project_id = $2 AND q.folder_id IS NULL
+        AND q.id IS DISTINCT FROM $9::uuid
 ), live AS (
     SELECT c.id, c.sort_key FROM c WHERE NOT c.deleted ORDER BY c.sort_key DESC, c.id DESC LIMIT 1
 )
@@ -723,6 +734,7 @@ type LastSortKeysParams struct {
 	MovedBoard     pgtype.UUID
 	MovedVariable  pgtype.UUID
 	MovedComponent pgtype.UUID
+	MovedQuest     pgtype.UUID
 }
 
 type LastSortKeysRow struct {
@@ -734,23 +746,23 @@ type LastSortKeysRow struct {
 // LastSortKeys returns the greatest order of the project's children of the
 // folder parent_id of the kind kind, or of those at the top if parent_id is
 // null, but for the folder moved_folder, the board moved_board, the variable
-// moved_variable, or the component moved_component, if it is not null, which
-// moves there: its folders, and, for a folder of boards, its boards, for a
-// folder of variables, its variables, and for a folder of components, its
-// components, deleted ones included, so that one restored
-// later keeps its place, as last, or an empty string if there is none, and
-// the last of those that are not deleted, in the order of the children, by
-// their orders and then their IDs, as last_live, with its ID as last_live_id,
-// or an empty string and null if there is none. A variable that is not in
-// live_variable counts as a deleted one, one of a board in the trash among
-// them, since it is in the trash with its board, which no client sees, and
-// from which it comes back where it is, as a deleted board does. The child
-// moved is left out of its own table alone, so that a child of another table
-// with the same UUID, which a client may give it, still counts. Each table is
-// read by a branch for the children of a folder and one for those at the
-// top, so that the index of the children's parent finds them in a plan made
-// for any parent_id, which a condition that takes either kind of parent keeps
-// it from.
+// moved_variable, the component moved_component, or the quest moved_quest, if
+// it is not null, which moves there: its folders, and, for a folder of
+// boards, its boards, for a folder of variables, its variables, for a folder
+// of components, its components, and for a folder of quests, its quests,
+// deleted ones included, so that one restored later keeps its place, as last,
+// or an empty string if there is none, and the last of those that are not
+// deleted, in the order of the children, by their orders and then their IDs,
+// as last_live, with its ID as last_live_id, or an empty string and null if
+// there is none. A variable that is not in live_variable counts as a deleted
+// one, one of a board in the trash among them, since it is in the trash with
+// its board, which no client sees, and from which it comes back where it is,
+// as a deleted board does. The child moved is left out of its own table alone,
+// so that a child of another table with the same UUID, which a client may give
+// it, still counts. Each table is read by a branch for the children of a
+// folder and one for those at the top, so that the index of the children's
+// parent finds them in a plan made for any parent_id, which a condition that
+// takes either kind of parent keeps it from.
 func (q *Queries) LastSortKeys(ctx context.Context, arg LastSortKeysParams) (LastSortKeysRow, error) {
 	row := q.db.QueryRow(ctx, lastSortKeys,
 		arg.WorkspaceID,
@@ -761,6 +773,7 @@ func (q *Queries) LastSortKeys(ctx context.Context, arg LastSortKeysParams) (Las
 		arg.MovedBoard,
 		arg.MovedVariable,
 		arg.MovedComponent,
+		arg.MovedQuest,
 	)
 	var i LastSortKeysRow
 	err := row.Scan(&i.Last, &i.LastLive, &i.LastLiveID)

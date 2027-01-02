@@ -287,6 +287,30 @@ describe("a project's validation", () => {
     ).toBeDefined();
   });
 
+  it("names a quest's description, which no page shows yet, without a link", async () => {
+    validationPage(() =>
+      report([
+        finding({
+          code: "ref_dangling",
+          severity: "error",
+          entity_type: "quest",
+          entity_id: "qst_debt",
+          field: "description",
+          board_id: undefined,
+          board_name: undefined,
+          node_id: undefined,
+          node_title: undefined,
+        }),
+      ]),
+    );
+    renderApp(`/projects/${testProject.id}/validation`, {
+      session: testSession,
+    });
+    const where = await screen.findByText("The description of a quest");
+    expect(where.tagName).toBe("SPAN");
+    expect(section(/^Error \(1\)$/).contains(where)).toBe(true);
+  });
+
   // Verifies: FR-DEP-03/AC4
   it("mutes a warning with a reason, which it then lists apart with its mute, and unmutes it", async () => {
     const user = userEvent.setup();

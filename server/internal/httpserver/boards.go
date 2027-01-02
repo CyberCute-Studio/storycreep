@@ -33,7 +33,7 @@ type boardOutput struct {
 
 type foldersInput struct {
 	ProjectID string `path:"project_id" doc:"The project's ID"`
-	Kind      string `query:"kind" enum:"board,variable,component" doc:"What the folders hold: boards, variables, or components. Without it, folders of every kind."`
+	Kind      string `query:"kind" enum:"board,variable,component,quest" doc:"What the folders hold: boards, variables, components, or quests. Without it, folders of every kind."`
 	api.PageParams
 }
 
@@ -110,8 +110,8 @@ func registerBoards(m *api.Mux, boards *board.Service) {
 		Method:      http.MethodGet,
 		Path:        "/api/v1/projects/{project_id}/folders",
 		Summary:     "List a project's folders",
-		Description: "Lists the project's folders that are not deleted, of boards, variables, and components, or of " +
-			"the kind that kind names, in the order of their IDs, oldest first. Each names its parent and its place " +
+		Description: "Lists the project's folders that are not deleted, of boards, variables, components, and quests, or " +
+			"of the kind that kind names, in the order of their IDs, oldest first. Each names its parent and its place " +
 			"among the parent's children, from which a client builds each kind's tree." + boardChangesDoc +
 			projectNotFoundDoc + tokenNotFoundDoc + tokenAuthDoc(scope.ProjectRead),
 		Tags: []string{"Boards"},

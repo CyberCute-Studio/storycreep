@@ -37,7 +37,8 @@ var importChurn = []string{"branch_output.create", "branch_output.create", "bran
 	"folder.restore", "folder.move", "board.delete", "board.restore", "variable.delete", "variable.restore",
 	"component.delete", "component.restore", "component_type.delete", "component_type.restore", "attribute.delete",
 	"attribute.restore", "comment.delete", "comment.restore", "annotation.delete", "annotation.restore",
-	"play_state.delete", "play_state.restore"}
+	"play_state.delete", "play_state.restore", "quest.delete", "quest.restore", "quest_task.delete",
+	"quest_task.restore"}
 
 // TestImportRoundTripRandom checks that a project's export can always be
 // imported, whatever edits, deletions, undos, and redos left its draft as it
@@ -115,8 +116,8 @@ func elseFirst(t *testing.T, r randomDraft) {
 // the text rules of the commands that set them, as a newer rule leaves them
 // (commands.Spec.CheckNew), still imports from its export, each text as it is:
 // the project's, and those of its host functions, folders, boards, variables,
-// component types, attribute definitions, components, and nodes, defaults,
-// values, and an enum's options among them.
+// component types, attribute definitions, components, quests and their tasks,
+// and nodes, defaults, values, and an enum's options among them.
 //
 // Verifies: FR-DATA-01/AC1
 func TestImportKeepsStoredTexts(t *testing.T) {
@@ -125,8 +126,11 @@ func TestImportKeepsStoredTexts(t *testing.T) {
 	}
 	t.Parallel()
 	// A seed whose project has a row for each of the statements below, as the
-	// test checks.
-	r := randomProject(t, 37)
+	// test checks, but for a quest's task outside the trash, which few leave.
+	r := randomProject(t, 42)
+	errand := newQuestID()
+	sendBatch(t, r.s.main, r.owner, r.id, questCommand("quest.create", map[string]any{"id": errand, "name": "Errand"}),
+		questCommand("quest_task.create", map[string]any{"id": newQuestTaskID(), "quest_id": errand, "name": "Go"}))
 	mark := string(rune(0x202e))
 	for _, sql := range []string{
 		`UPDATE project SET name = name || $2, description = ' ' || description || $2 WHERE id = $1`,
@@ -149,6 +153,8 @@ func TestImportKeepsStoredTexts(t *testing.T) {
 		`UPDATE component SET name = name || $2 WHERE project_id = $1`,
 		`UPDATE attribute_value v SET value = to_jsonb((v.value #>> '{}') || $2) FROM attribute_def a
 			WHERE v.project_id = $1 AND a.id = v.attribute_def_id AND a.type IN ('string', 'text', 'enum')`,
+		`UPDATE quest SET name = name || $2 WHERE project_id = $1`,
+		`UPDATE quest_task SET name = name || $2 WHERE project_id = $1`,
 		`UPDATE node SET title = 'Title' || $2, tags = ARRAY['tag' || $2] WHERE project_id = $1`,
 	} {
 		tag, err := r.conn.Exec(context.Background(), sql, r.uuid, mark)
@@ -741,8 +747,9 @@ func orderedJSON(t *testing.T, v any) string {
 }
 
 // heldIDs returns the IDs of the entities that the archive holds: each item
-// of its sections, each attribute of a component type, and its project. A
-// reference inside a text is no entity, though it is written as an id too.
+// of its sections, each attribute of a component type, each task of a quest,
+// and its project. A reference inside a text is no entity, though it is
+// written as an id too.
 func heldIDs(t *testing.T, files map[string][]byte) map[string]bool {
 	t.Helper()
 	var m authoring.Manifest
@@ -758,6 +765,9 @@ func heldIDs(t *testing.T, files map[string][]byte) map[string]bool {
 			Items []struct {
 				ID         string `json:"id"`
 				Attributes any    `json:"attributes"`
+				Tasks      []struct {
+					ID string `json:"id"`
+				} `json:"tasks"`
 			} `json:"items"`
 		}
 		if err := json.Unmarshal(files[sec.Path], &f); err != nil {
@@ -765,6 +775,9 @@ func heldIDs(t *testing.T, files map[string][]byte) map[string]bool {
 		}
 		for _, it := range f.Items {
 			held[it.ID] = true
+			for _, k := range it.Tasks {
+				held[k.ID] = true
+			}
 			if attrs, ok := it.Attributes.([]any); ok {
 				for _, a := range attrs {
 					if def, ok := a.(map[string]any); ok {

@@ -1,14 +1,13 @@
 // Package trash keeps a project's trash (PRD FR-PROJ-06): the boards, the
-// nodes, the variables, and the components that were deleted to it, where
-// each stays for as many days from its deletion as its workspace's retention
-// of its trash says (retention.Settings.TrashDays, FR-GDPR-03), from which the
-// command of its
-// kind restores it where it was, as board.restore does (package board), and
-// after which the purge deletes it for good. What belongs to a board, as a
-// board's nodes and variables, is in the trash with its board while the
-// board is there, which the list holds alone, and is purged with it, even one
-// deleted on its own, before its board, which the list holds, and whose own
-// time in the trash ends first.
+// nodes, the variables, the components, and the quests that were deleted to
+// it, where each stays for as many days from its deletion as its workspace's
+// retention of its trash says (retention.Settings.TrashDays, FR-GDPR-03),
+// from which the command of its kind restores it where it was, as
+// board.restore does (package board), and after which the purge deletes it
+// for good. What belongs to a board, as a board's nodes and variables, is in
+// the trash with its board while the board is there, which the list holds
+// alone, and is purged with it, even one deleted on its own, before its
+// board, which the list holds, and whose own time in the trash ends first.
 //
 // A row of the project's content is in the trash while its deleted_at is
 // set. Nothing reads it there but its restoration and this package: the
@@ -34,14 +33,16 @@
 // does an annotation of a board (package annotation), which is in the trash
 // with its board too, and a comment (package comment), whose thread is in the
 // trash with its target too, and of which a root is purged only once its
-// replies are.
+// replies are, and a task of a quest (package quest), which is in the trash
+// with its quest too, and comes back with it, unless it was deleted before.
 //
 // A table whose rows go to the trash is registered with it by its live view,
 // its branch of the list's query (TrashItems) if its rows are listed, and
 // its purge (PurgeBoards, PurgeNodes, PurgeBranchOutputs, PurgeConnections,
 // PurgeVariables, PurgeComponents, PurgeAttributeDefs, PurgeComponentTypes,
-// PurgeFolders, PurgePlayStates, PurgeAnnotations, PurgeComments), which the
-// package's tests hold every table of a project's content with a deleted_at to.
+// PurgeQuests, PurgeQuestTasks, PurgeFolders, PurgePlayStates,
+// PurgeAnnotations, PurgeComments), which the package's tests hold every table
+// of a project's content with a deleted_at to.
 //
 // Listing the trash is reading the project's content (§5.6): it needs a role
 // on the project that is not none, and project:read of an API token.
@@ -65,7 +66,7 @@ import (
 
 // kinds are the kinds of entity that the trash lists, as FR-PROJ-06 names
 // them, in the order of the schema's enum (Item.Kind).
-var kinds = []ids.Kind{ids.Board, ids.Node, ids.Variable, ids.Component}
+var kinds = []ids.Kind{ids.Board, ids.Node, ids.Variable, ids.Component, ids.Quest}
 
 // Kinds returns the names of the kinds of entity that the trash lists, as an
 // Item's Kind names them, in the order of the schema's enum.
@@ -97,7 +98,7 @@ func kindNamed(name string) (ids.Kind, bool) {
 
 // Item is an entity in a project's trash, as the API lists it.
 type Item struct {
-	Kind string `json:"kind" enum:"board,node,variable,component" doc:"What the entity is: a board, a node, a variable, or a component (PRD FR-PROJ-06). The command of its kind, as board.restore, restores it with its ID as id."`
+	Kind string `json:"kind" enum:"board,node,variable,component,quest" doc:"What the entity is: a board, a node, a variable, a component, or a quest (PRD FR-PROJ-06). The command of its kind, as board.restore, restores it with its ID as id."`
 	ID   string `json:"id" doc:"The entity's ID"`
 	Name string `json:"name" doc:"The entity's name, a node's title, which may be empty, or a variable's key"`
 	// DeletedAt is when the entity was deleted to the trash.

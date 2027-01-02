@@ -74,7 +74,7 @@ const (
 	// changing their slugs (P, "Create/rename/archive boards", FR-PROJ-02).
 	ManageBoards Operation = "project.boards"
 	// ManageFolders is creating, renaming, moving, deleting, and restoring a
-	// project's folders, of boards, variables, and components alike (P,
+	// project's folders, of boards, variables, components, and quests alike (P,
 	// "Create, rename, move, and delete folders", FR-PROJ-02).
 	ManageFolders Operation = "project.folders"
 	// EditContent is creating, changing, moving, duplicating, deleting, and
@@ -85,10 +85,10 @@ const (
 	// ManageVariablesAndComponents is creating a project's variables, and
 	// renaming, describing, retyping, rescoping, moving, deleting, and
 	// restoring them, and changing their defaults (P, "Manage variables,
-	// components, component types, host functions", FR-VAR-01), which the
-	// components and their types (plan item 34) join, and declaring the
-	// project's host functions, changing them, and declaring them no more
-	// (FR-EXPR-05).
+	// components, component types, quests, host functions", FR-VAR-01), which
+	// the components and their types (plan item 34) and the quests and their
+	// tasks (plan item 141) join, and declaring the project's host functions,
+	// changing them, and declaring them no more (FR-EXPR-05).
 	ManageVariablesAndComponents Operation = "project.variables"
 	// Comment is starting a project's threads of comments, replying to
 	// them, and resolving and unresolving them, and editing, deleting, and

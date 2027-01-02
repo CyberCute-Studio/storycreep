@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/board"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
@@ -47,6 +48,12 @@ type Section struct {
 	// root is the type of its file.
 	root reflect.Type
 	read func(context.Context, *reading) (any, int, error)
+	// omitted says whether an archive leaves the section out, once it is read
+	// and holds no item, as a server that does not know the section refuses an
+	// archive that lists it: nil for a section that every archive of its kind
+	// lists. An archive without the section is imported as one whose section
+	// is empty.
+	omitted func(*reading) bool
 	// store decodes the section's file of an archive into what an import
 	// writes (plan item 84), or refuses it. A section without one is a
 	// section that this server declares and cannot import, whose presence in
@@ -105,6 +112,12 @@ var sections = []Section{
 	section(Section{Name: "components", Path: "draft/components.json",
 		Tables: []string{"component", "attribute_value"}, DraftOnly: true}, readComponents,
 		func(c *archived, v []Component) error { c.components = v; return nil }),
+	// Left out of an archive of a project with neither a quest nor a folder of
+	// quests, which a server of before the quests imports: it refuses any
+	// other by the name of the section (N4).
+	section(Section{Name: "quests", Path: "draft/quests.json", Tables: []string{"quest", "quest_task"}, DraftOnly: true,
+		omitted: func(r *reading) bool { return !r.questFolders }}, readQuests,
+		func(c *archived, v []Quest) error { c.quests = v; return nil }),
 	section(Section{Name: "nodes", Path: "draft/nodes.json", Tables: []string{"node"}, DraftOnly: true}, readNodes,
 		func(c *archived, v []Node) error { c.nodes = v; return nil }),
 	section(Section{Name: "branch_outputs", Path: "draft/branch_outputs.json", Tables: []string{"branch_output"},
@@ -186,6 +199,9 @@ type reading struct {
 	assets []assetFile
 	// releases are the releases to copy.
 	releases []Release
+	// questFolders says that the draft has a folder of quests, as the section
+	// of the folders found, which is read before that of the quests.
+	questFolders bool
 }
 
 // assetFile is a file of an asset to copy into the archive.
@@ -311,6 +327,7 @@ func readFolders(ctx context.Context, r *reading) ([]Folder, error) {
 	for i, f := range rows {
 		out[i] = Folder{ID: encode(ids.Folder, f.ID), Kind: f.Kind, ParentID: encode(ids.Folder, f.ParentID),
 			Name: f.Name, Order: f.SortKey}
+		r.questFolders = r.questFolders || f.Kind == board.KindQuest
 	}
 	return out, nil
 }
@@ -406,6 +423,33 @@ func readComponents(ctx context.Context, r *reading) ([]Component, error) {
 		out[i] = Component{ID: encode(ids.Component, c.ID), ComponentTypeID: encode(ids.ComponentType, c.ComponentTypeID),
 			FolderID: encode(ids.Folder, c.FolderID), Order: c.SortKey, Key: c.Key, Name: c.Name,
 			Description: Text(c.Description), ImageAssetID: encode(ids.Asset, c.ImageAssetID), Values: vals}
+	}
+	return out, nil
+}
+
+func readQuests(ctx context.Context, r *reading) ([]Quest, error) {
+	rows, err := r.q.AuthoringQuests(ctx, queries.AuthoringQuestsParams{WorkspaceID: r.ws, ProjectID: r.project})
+	if err != nil {
+		return nil, err
+	}
+	tasks, err := r.q.AuthoringQuestTasks(ctx, queries.AuthoringQuestTasksParams{WorkspaceID: r.ws,
+		ProjectID: r.project})
+	if err != nil {
+		return nil, err
+	}
+	byQuest := map[pgtype.UUID][]QuestTask{}
+	for _, t := range tasks {
+		byQuest[t.QuestID] = append(byQuest[t.QuestID], QuestTask{ID: encode(ids.QuestTask, t.ID), Order: t.SortKey,
+			Key: t.Key, Name: t.Name, Optional: t.Optional})
+	}
+	out := make([]Quest, len(rows))
+	for i, u := range rows {
+		list := byQuest[u.ID]
+		if list == nil {
+			list = []QuestTask{}
+		}
+		out[i] = Quest{ID: encode(ids.Quest, u.ID), FolderID: encode(ids.Folder, u.FolderID), Order: u.SortKey,
+			Key: u.Key, Name: u.Name, Description: Text(u.Description), CompletesItself: u.CompletesItself, Tasks: list}
 	}
 	return out, nil
 }

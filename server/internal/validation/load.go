@@ -115,6 +115,13 @@ func load(ctx context.Context, tx pgx.Tx, ws, projectID ids.UUID) (*draft, error
 	for _, a := range attributes {
 		m.attributes[a.ID.Bytes] = attribute{typ: a.ComponentTypeID.Bytes, runtime: a.IsRuntime}
 	}
+	quests, err := q.ValidationQuests(ctx, queries.ValidationQuestsParams{WorkspaceID: w, ProjectID: p})
+	if err != nil {
+		return nil, fmt.Errorf("validation: read the quests: %w", err)
+	}
+	for _, id := range quests {
+		live[ref{ids.Quest, id.Bytes}] = true
+	}
 	if err := d.loadTexts(ctx, q, w, p, live, at); err != nil {
 		return nil, err
 	}
@@ -217,10 +224,10 @@ func (d *draft) loadExpressions(ctx context.Context, q *queries.Queries, w, p pg
 	return at, nil
 }
 
-// loadTexts reads what the texts of the nodes, the connections, and the
-// components that live holds, by their kinds and their UUIDs, refer to, each
-// of which reads the variables that its value references show, whose places
-// among the model's at holds.
+// loadTexts reads what the texts of the nodes, the connections, the
+// components, and the quests that live holds, by their kinds and their UUIDs,
+// refer to, each of which reads the variables that its value references show,
+// whose places among the model's at holds.
 func (d *draft) loadTexts(ctx context.Context, q *queries.Queries, w, p pgtype.UUID, live map[ref]bool,
 	at map[ids.UUID]int) error {
 	m := d.model
@@ -236,6 +243,8 @@ func (d *draft) loadTexts(ctx context.Context, q *queries.Queries, w, p pgtype.U
 			owner = ref{ids.Node, r.NodeID.Bytes}
 		case r.ConnectionID.Valid:
 			owner = ref{ids.Connection, r.ConnectionID.Bytes}
+		case r.QuestID.Valid:
+			owner = ref{ids.Quest, r.QuestID.Bytes}
 		default:
 			owner = ref{ids.Component, r.ComponentID.Bytes}
 		}

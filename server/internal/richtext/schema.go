@@ -57,8 +57,9 @@ func Schema() []byte {
 		"$id":     SchemaID,
 		"title":   "Storycreep rich text",
 		"description": "A rich-text document of Storycreep, version 1: a ProseMirror document of a constrained schema, " +
-			"which node bodies, connection labels, component descriptions, and comments' bodies hold, of which a " +
-			"comment's body alone may mention a member (memberMention), as the server checks beyond this schema. " +
+			"which node bodies, connection labels, the descriptions of components and quests, and comments' bodies " +
+			"hold, of which a comment's body alone may mention a member (memberMention), as the server checks beyond " +
+			"this schema. " +
 			"schema/rich-text/README.md in the repository describes it, the limits that the server checks beyond this " +
 			"schema, and what is derived from it.",
 		"$ref":     defsPrefix + "doc",

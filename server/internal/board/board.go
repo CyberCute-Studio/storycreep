@@ -1,7 +1,7 @@
 // Package board keeps a project's boards and its folders (PRD FR-PROJ-02,
 // §5.3): the named canvases of the project, organised in a tree of folders,
-// and the folders of its variables and components, each tree of its own
-// kind. Register registers the board and the folder as entities of the
+// and the folders of its variables, components, and quests, each tree of its
+// own kind. Register registers the board and the folder as entities of the
 // pipeline's registry (package commands), whose revisions a client expects as
 // it does any entity's (§5.7, ADR-006), with their commands, the one way that
 // they change; Service reads them.
@@ -18,13 +18,14 @@
 // The children of a folder, or those at the top, are ordered among
 // themselves by keys of package orderkey, which the client picks, so that
 // moving one changes it alone, and the boards of a folder of boards, and the
-// variables of a folder of variables (package variable, which places them
-// with LiveFolder and SortKey), share that order with its folders. A command
-// that leaves the key out puts the child after the folder's last, the deleted
-// ones included, or after its last that is not deleted once no key comes
-// after that, and a move that leaves it out keeps the key of a child that is
-// the folder's last that is not deleted already, a variable in the trash
-// with its board counting as a deleted one.
+// variables, the components, and the quests of a folder of theirs (packages
+// variable, component, and quest, which place them with LiveFolder and
+// SortKey), share that order with its folders. A command that leaves the key
+// out puts the child after the folder's last, the deleted ones included, or
+// after its last that is not deleted once no key comes after that, and a move
+// that leaves it out keeps the key of a child that is the folder's last that
+// is not deleted already, a variable in the trash with its board counting as
+// a deleted one.
 //
 // A deleted board goes to the project's trash, from which restoring it
 // brings it back where it was, with the folders above it that were deleted
@@ -93,10 +94,11 @@ const (
 	KindBoard     = "board"
 	KindVariable  = "variable"
 	KindComponent = "component"
+	KindQuest     = "quest"
 )
 
 // kinds are the kinds of folder.
-var kinds = []string{KindBoard, KindVariable, KindComponent}
+var kinds = []string{KindBoard, KindVariable, KindComponent, KindQuest}
 
 // Kinds returns the kinds of folder, in the order of the database's check
 // and of the schemas' enums, as a copy that the caller may change.
@@ -113,10 +115,11 @@ var (
 	// (commands.RefusedError), which the API answers with slug_taken.
 	ErrSlugTaken = errors.New("board: another board of the project has the slug")
 	// ErrFolderNotEmpty is the reason of a command's refusal to delete a
-	// folder that holds a folder, a board, a variable, or a component that
-	// is not in the trash, which the API answers with folder_not_empty.
-	ErrFolderNotEmpty = errors.New("board: the folder holds folders, boards, variables, or components that are not " +
-		"deleted")
+	// folder that holds a folder, a board, a variable, a component, or a
+	// quest that is not in the trash, which the API answers with
+	// folder_not_empty.
+	ErrFolderNotEmpty = errors.New("board: the folder holds folders, boards, variables, components, or quests that " +
+		"are not deleted")
 )
 
 // Board is a board as the API shows it, and as an answer of revision_conflict
@@ -144,10 +147,10 @@ type Board struct {
 type Folder struct {
 	ID        string `json:"id" doc:"The folder's ID"`
 	ProjectID string `json:"project_id" doc:"The ID of the folder's project"`
-	Kind      string `json:"kind" enum:"board,variable,component" doc:"What the folder holds: boards, variables, or components, each in a tree of folders of its own"`
+	Kind      string `json:"kind" enum:"board,variable,component,quest" doc:"What the folder holds: boards, variables, components, or quests, each in a tree of folders of its own"`
 	ParentID  string `json:"parent_id,omitempty" doc:"The ID of the folder that the folder is in, of the same kind, if it is in one, or none for a folder at the top"`
 	Name      string `json:"name" doc:"The folder's name"`
-	Order     string `json:"order" doc:"The folder's place among the folders, and for a folder of boards the boards, of its parent, or of the top: they are ordered by their order, compared by its bytes, then by their IDs without the prefix, bd_ or fld_, compared by their bytes too (package orderkey)"`
+	Order     string `json:"order" doc:"The folder's place among the folders, and the boards, the variables, the components, or the quests, whichever its kind holds, of its parent, or of the top: they are ordered by their order, compared by its bytes, then by their IDs without the prefix, fld_, bd_, var_, cmp_, or qst_, compared by their bytes too (package orderkey)"`
 	Rev       int64  `json:"rev" doc:"The folder's revision, which every change of it increments, and which a change expects with expected_rev"`
 	// DeletedAt is set for a deleted folder.
 	DeletedAt *time.Time `json:"deleted_at,omitempty" doc:"When the folder was deleted, if it is"`

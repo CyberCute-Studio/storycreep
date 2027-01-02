@@ -353,16 +353,18 @@ var codes = []codeSpec{
 			"the project has it, in the project's trash or not, which a board's is unique within (FR-PROJ-02 AC1). " +
 			"`details.errors` names the field, with its `location` and a `message`, as for `validation_failed`."},
 	{CodeFolderNotEmpty, http.StatusConflict, i18n.K("error.folder_not_empty"),
-		"A `folder.delete` command names a folder that still holds folders, boards, variables, or components that " +
-			"are not deleted, so nothing of its batch is applied (PRD FR-PROJ-02). Move them out of it, or delete " +
-			"them, first; what is in the trash does not count, a variable of a board in the trash among it. " +
+		"A `folder.delete` command names a folder that still holds folders, boards, variables, components, or " +
+			"quests that are not deleted, so nothing of its batch is applied (PRD FR-PROJ-02). Move them out of " +
+			"it, or delete them, first; what is in the trash does not count, a variable of a board in the trash " +
+			"among it. " +
 			"`details.errors` names the field, with its `location` and a `message`, as for `validation_failed`."},
 	{CodeKeyTaken, http.StatusConflict, i18n.K("error.key_taken"),
 		"Another entity of the scope that a key is unique within has the key, of those that are not in the " +
 			"project's trash: another variable of the variable's scope, among the project's global variables for a " +
 			"global, or among its board's for a board's (PRD FR-VAR-01), another component type of the project, " +
-			"another attribute definition of the definition's type (FR-COMP-01 AC3), or another component of the " +
-			"project (FR-COMP-02 AC1). A command creates the entity with the key, or changes its key to it, moves a " +
+			"another attribute definition of the definition's type (FR-COMP-01 AC3), another component of the " +
+			"project (FR-COMP-02 AC1), another quest of the project, or another task of the task's quest " +
+			"(FR-QUEST-01 AC1). A command creates the entity with the key, or changes its key to it, moves a " +
 			"variable to a scope where another has its key, or restores an entity from the trash, or a component's " +
 			"type with it, once another has taken its key. A deleted entity's key is free. `details.errors` names " +
 			"the field, with its `location` and a `message`, as for `validation_failed`."},
@@ -691,12 +693,13 @@ var codes = []codeSpec{
 			"`admin` or `api`. `details.reason` says which rule it breaks: `format` or `reserved`. `details.errors` " +
 			"names the field, with its `location` and a `message`, as for `validation_failed`."},
 	{CodeKeyInvalid, http.StatusUnprocessableEntity, i18n.K("error.key_invalid"),
-		"The key of a variable, a component type, an attribute definition, or a component is not an identifier of " +
-			"the expression language (PRD FR-VAR-01 AC1, FR-COMP-01 AC3, FR-COMP-02 AC1, §5.8.1): an ASCII " +
-			"letter or an underscore, then ASCII letters, digits, and underscores, as `met_elara`, of at most 64 " +
-			"characters, compared case by case, and not one of the language's reserved words, `true`, `false`, " +
-			"`and`, `or`, `not`, `global`, `board`, `null`, `if`, `else`, and `elseif`. `details.reason` says which " +
-			"rule it breaks: `format` or `reserved`. `details.errors` names the field, with its `location` and a " +
+		"The key of a variable, a component type, an attribute definition, a component, a quest, or a quest's task " +
+			"is not an identifier of the expression language (PRD FR-VAR-01 AC1, FR-COMP-01 AC3, FR-COMP-02 AC1, " +
+			"FR-QUEST-01, §5.8.1): an ASCII letter or an underscore, then ASCII letters, digits, and underscores, as " +
+			"`met_elara`, of at most 64 characters, compared case by case, and not one of the language's reserved " +
+			"words, `true`, `false`, `and`, `or`, `not`, `global`, `board`, `null`, `if`, `else`, and `elseif`. " +
+			"`details.reason` says which rule it breaks: `format` or `reserved`. `details.errors` names the field, " +
+			"with its `location` and a " +
 			"`message`, as for `validation_failed`."},
 	{CodeMentionNoAccess, http.StatusUnprocessableEntity, i18n.K("error.mention_no_access"),
 		"A comment's body mentions a user who cannot read the project, whom a comment cannot mention (PRD " +

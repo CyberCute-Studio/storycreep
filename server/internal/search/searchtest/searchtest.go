@@ -1,9 +1,8 @@
 // Package searchtest checks the index of project search (package search, PRD
 // FR-PROJ-03) against a recomputation of it from scratch: from what every
-// node, connection, variable, component, and comment of a project holds, as
-// it is
-// stored, rather than from what the batches that wrote them changed, which
-// is how the pipeline keeps the index.
+// node, connection, variable, component, comment, and quest of a project
+// holds, as it is stored, rather than from what the batches that wrote them
+// changed, which is how the pipeline keeps the index.
 package searchtest
 
 import (
@@ -30,7 +29,7 @@ type Querier interface {
 // document that the index lacks, or holds otherwise, as "lacks …", and each
 // that it has beyond them, as "has …", or nothing if they are the same: a
 // document of the current version of each node, connection, variable,
-// component, and comment of the project, in the trash or not.
+// component, comment, and quest of the project, in the trash or not.
 func Drift(ctx context.Context, conn Querier, project ids.UUID) ([]string, error) {
 	rows, err := conn.Query(ctx, `SELECT 'node', id, title, text, '', '', '{}'::text[] FROM node
 			WHERE project_id = $1
@@ -47,7 +46,13 @@ func Drift(ctx context.Context, conn Querier, project ids.UUID) ([]string, error
 			ORDER BY d.id)
 		FROM component m WHERE m.project_id = $1
 		UNION ALL
-		SELECT 'comment', id, '', body, '', '', '{}' FROM comment WHERE project_id = $1`, project)
+		SELECT 'comment', id, '', body, '', '', '{}' FROM comment WHERE project_id = $1
+		UNION ALL
+		SELECT 'quest', q.id, q.name, q.description, q.key COLLATE "default", '', ARRAY(
+			SELECT w.word FROM quest_task k, LATERAL (VALUES (1, k.name), (2, k.key COLLATE "default")) w (n, word)
+			WHERE k.quest_id = q.id AND k.deleted_at IS NULL
+			ORDER BY k.id, w.n)
+		FROM quest q WHERE q.project_id = $1`, project)
 	if err != nil {
 		return nil, err
 	}

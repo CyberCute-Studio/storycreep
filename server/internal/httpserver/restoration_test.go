@@ -1089,7 +1089,7 @@ func TestRestoreSharedUUIDs(t *testing.T) {
 func (r *restoring) purge(s *server) {
 	r.t.Helper()
 	for _, table := range []string{"folder", "board", "variable", "component_type", "attribute_def", "component",
-		"node", "branch_output", "connection", "annotation", "comment"} {
+		"node", "branch_output", "connection", "annotation", "comment", "quest", "quest_task"} {
 		if _, err := r.conn.Exec(context.Background(), "UPDATE "+table+" SET deleted_at = deleted_at - "+
 			"interval '60 days' WHERE project_id = $1 AND deleted_at IS NOT NULL", r.project); err != nil {
 			r.t.Fatal(err)

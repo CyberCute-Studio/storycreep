@@ -768,6 +768,22 @@
       ],
       "type": "object"
     },
+    "ItemsQuest": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "description": "The section's items.",
+          "items": {
+            "$ref": "#/$defs/Quest"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
     "ItemsRelease": {
       "additionalProperties": false,
       "properties": {
@@ -1214,6 +1230,88 @@
         "slug",
         "description",
         "settings"
+      ],
+      "type": "object"
+    },
+    "Quest": {
+      "additionalProperties": false,
+      "properties": {
+        "completesItself": {
+          "description": "Whether it completes once its tasks that are not optional are done.",
+          "type": "boolean"
+        },
+        "description": {
+          "$ref": "#/$defs/RichTextDoc",
+          "description": "Its description, which a player reads."
+        },
+        "folderId": {
+          "description": "Its folder, if any.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The quest's ID.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Its key.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "order": {
+          "description": "Its order among its folder's children.",
+          "type": "string"
+        },
+        "tasks": {
+          "description": "Its tasks, in their order.",
+          "items": {
+            "$ref": "#/$defs/QuestTask"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "order",
+        "key",
+        "name",
+        "completesItself",
+        "tasks"
+      ],
+      "type": "object"
+    },
+    "QuestTask": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "The task's ID.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Its key.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "optional": {
+          "description": "Whether its quest completes without it.",
+          "type": "boolean"
+        },
+        "order": {
+          "description": "Its order among its quest's.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "order",
+        "key",
+        "name",
+        "optional"
       ],
       "type": "object"
     },
@@ -1877,6 +1975,9 @@
     },
     "draft/project.json": {
       "$ref": "#/$defs/Project"
+    },
+    "draft/quests.json": {
+      "$ref": "#/$defs/ItemsQuest"
     },
     "draft/validation_mutes.json": {
       "$ref": "#/$defs/ItemsValidationMute"

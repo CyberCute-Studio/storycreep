@@ -167,6 +167,8 @@ func (w *usageWorld) key(t *testing.T, u dependency.Usage) dependency.Key {
 		k.Site = id(u.ConnectionID)
 	case dependency.SiteComponentDescription:
 		k.Site = id(u.ComponentID)
+	case dependency.SiteQuestDescription:
+		k.Site = id(u.QuestID)
 	default:
 		owner := cmp.Or(u.ConnectionID, u.BranchOutputID, u.NodeID)
 		e, ok := w.expressions[u.Site+" "+owner]
@@ -222,7 +224,8 @@ func usages(t *testing.T, h http.Handler, si signedIn, path string, limit int) [
 
 // sites returns the usages as lines of their sites and what they name, in
 // their order: the site, its board's and its node's names, and the ID of its
-// connection, output, or component, and of its attribute, where it has one.
+// connection, output, component, or quest, and of its attribute, where it has
+// one.
 func sites(us []dependency.Usage) []string {
 	out := make([]string, len(us))
 	for i, u := range us {
@@ -230,7 +233,7 @@ func sites(us []dependency.Usage) []string {
 		if u.BoardID != "" {
 			line += " " + *u.BoardName + "/" + *u.NodeTitle
 		}
-		for _, id := range []string{u.ConnectionID, u.BranchOutputID, u.ComponentID, u.AttributeID} {
+		for _, id := range []string{u.ConnectionID, u.BranchOutputID, u.ComponentID, u.QuestID, u.AttributeID} {
 			if id != "" {
 				line += " " + id
 			}

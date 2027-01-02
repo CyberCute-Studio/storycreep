@@ -273,11 +273,12 @@ func TestUndoRoundTrip(t *testing.T) {
 // kind of what it names, as indexedUses lists them: a variable's and an
 // attribute's reads and writes by expressions, a node's reads by them, and a
 // variable's and an attribute's reads and a component's mentions by a node's
-// text, a connection's label, and a component's description.
+// text, a connection's label, and a component's and a quest's description.
 var indexUses = []string{"expression read variable", "expression write variable", "expression read attribute",
 	"expression write attribute", "expression read node", "node read variable", "node read attribute",
 	"node read component", "connection read variable", "connection read attribute", "connection read component",
-	"component read variable", "component read attribute", "component read component"}
+	"component read variable", "component read attribute", "component read component", "quest read variable",
+	"quest read attribute", "quest read component"}
 
 // undoRoundTrip runs the property test of undo with the seed, and returns the
 // types of command that it applied and undid, and the kinds of row that the
@@ -339,7 +340,8 @@ func undoRoundTrip(t *testing.T, seed uint64) (applied, uses []string) {
 		"connection.create", "connection.create", "variable.create", "variable.create", "component_type.create",
 		"attribute.create", "attribute.create", "component.create", "component.create", "branch_output.create",
 		"branch_output.create", "play_state.create", "annotation.create", "annotation.create", "comment.create",
-		"comment.create"}
+		"comment.create", "quest.create", "quest.create", "quest_task.create", "quest_task.create",
+		"quest_task.create"}
 	for i := range 120 {
 		if i%40 == 20 {
 			// The releases that the draft is restored from.
@@ -500,7 +502,7 @@ func indexedUses(t *testing.T, conn *pgx.Conn, project ids.UUID) []string {
 	t.Helper()
 	rows, err := conn.Query(context.Background(), `SELECT DISTINCT CASE WHEN expression_id IS NOT NULL
 			THEN 'expression' WHEN node_id IS NOT NULL THEN 'node' WHEN connection_id IS NOT NULL THEN 'connection'
-			ELSE 'component' END || ' ' || access || ' ' || target_kind
+			WHEN quest_id IS NOT NULL THEN 'quest' ELSE 'component' END || ' ' || access || ' ' || target_kind
 		FROM expression_ref WHERE project_id = $1`, project)
 	if err != nil {
 		t.Fatal(err)
@@ -637,7 +639,7 @@ var undoTables = []struct{ table, live string }{
 	{"component_type", "live_component_type"}, {"attribute_def", "live_attribute_def"},
 	{"component", "live_component"}, {"node", "live_node"}, {"branch_output", "live_branch_output"},
 	{"connection", "live_connection"}, {"annotation", "live_annotation"}, {"play_state", "live_play_state"},
-	{"comment", "live_comment"},
+	{"comment", "live_comment"}, {"quest", "live_quest"}, {"quest_task", "live_quest_task"},
 }
 
 // undoRevisions returns the revision of every entity of the project, by its
@@ -647,7 +649,8 @@ func undoRevisions(t *testing.T, conn *pgx.Conn, project ids.UUID) map[string]in
 	kinds := map[string]ids.Kind{"folder": ids.Folder, "board": ids.Board, "variable": ids.Variable,
 		"component_type": ids.ComponentType, "attribute_def": ids.AttributeDef, "component": ids.Component,
 		"node": ids.Node, "branch_output": ids.BranchOutput, "connection": ids.Connection,
-		"annotation": ids.Annotation, "play_state": ids.PlayState, "comment": ids.Comment}
+		"annotation": ids.Annotation, "play_state": ids.PlayState, "comment": ids.Comment,
+		"quest": ids.Quest, "quest_task": ids.QuestTask}
 	revs := map[string]int64{}
 	var rev int64
 	if err := conn.QueryRow(context.Background(), "SELECT rev FROM project WHERE id = $1", project).
@@ -776,6 +779,8 @@ type undoModel struct {
 	// their first comments' IDs: those that live_comment holds a comment of.
 	comments []undoEntity
 	threads  map[string]bool
+	quests   []undoEntity
+	tasks    []undoEntity
 	// functions are the host functions that the project declares.
 	functions []project.HostFunction
 }
@@ -864,6 +869,9 @@ func readUndoModel(t *testing.T, conn *pgx.Conn, projectID ids.UUID) *undoModel 
 		"FROM comment t WHERE t.project_id = $1 ORDER BY t.id", &m.comments, func(e *undoEntity) []any {
 		return []any{encoded(ids.Comment, &e.thread), &e.reply, &e.resolved}
 	})
+	read(ids.Quest, common("quest")+" FROM quest t WHERE t.project_id = $1 ORDER BY t.id", &m.quests, none)
+	read(ids.QuestTask, common("quest_task")+" FROM quest_task t WHERE t.project_id = $1 ORDER BY t.id", &m.tasks,
+		none)
 	m.threads = map[string]bool{}
 	for _, c := range m.comments {
 		if c.live {
@@ -1056,7 +1064,7 @@ var undoGenerators = map[string]func(g *undoGen) (map[string]any, bool){
 	},
 
 	"folder.create": func(g *undoGen) (map[string]any, bool) {
-		kind := []string{"board", "variable", "component"}[g.r.IntN(3)]
+		kind := []string{"board", "variable", "component", "quest"}[g.r.IntN(4)]
 		p := obj("id", g.id(ids.Folder), "kind", kind, "name", g.name())
 		g.maybeFolder(p, "parent_id", kind)
 		g.maybeOrder(p)
@@ -1367,6 +1375,80 @@ var undoGenerators = map[string]func(g *undoGen) (map[string]any, bool){
 	},
 	"component.delete":  func(g *undoGen) (map[string]any, bool) { return g.deletion(g.m.components) },
 	"component.restore": func(g *undoGen) (map[string]any, bool) { return g.idOf(g.m.components, false) },
+
+	"quest.create": func(g *undoGen) (map[string]any, bool) {
+		p := obj("id", g.id(ids.Quest), "name", g.name())
+		if g.coin() {
+			p["key"] = g.key()
+		}
+		if g.coin() {
+			p["description"] = g.richText()
+		}
+		if g.coin() {
+			p["completes_itself"] = g.coin()
+		}
+		g.maybeFolder(p, "folder_id", "quest")
+		g.maybeOrder(p)
+		return p, true
+	},
+	"quest.rename": func(g *undoGen) (map[string]any, bool) {
+		return g.onLive(g.m.quests, func(q undoEntity) map[string]any { return obj("id", q.id, "name", g.name()) })
+	},
+	"quest.set_key": func(g *undoGen) (map[string]any, bool) {
+		return g.onLive(g.m.quests, func(q undoEntity) map[string]any { return obj("id", q.id, "key", g.key()) })
+	},
+	"quest.describe": func(g *undoGen) (map[string]any, bool) {
+		return g.onLive(g.m.quests, func(q undoEntity) map[string]any {
+			return obj("id", q.id, "description", g.richText())
+		})
+	},
+	"quest.set_completes_itself": func(g *undoGen) (map[string]any, bool) {
+		return g.onLive(g.m.quests, func(q undoEntity) map[string]any {
+			return obj("id", q.id, "completes_itself", g.coin())
+		})
+	},
+	"quest.move": func(g *undoGen) (map[string]any, bool) {
+		return g.onLive(g.m.quests, func(q undoEntity) map[string]any {
+			p := obj("id", q.id)
+			g.maybeFolder(p, "folder_id", "quest")
+			g.maybeOrder(p)
+			return p
+		})
+	},
+	"quest.delete":  func(g *undoGen) (map[string]any, bool) { return g.idOf(g.m.quests, true) },
+	"quest.restore": func(g *undoGen) (map[string]any, bool) { return g.idOf(g.m.quests, false) },
+
+	"quest_task.create": func(g *undoGen) (map[string]any, bool) {
+		return g.onLive(g.m.quests, func(q undoEntity) map[string]any {
+			p := obj("id", g.id(ids.QuestTask), "quest_id", q.id, "name", g.name())
+			if g.coin() {
+				p["key"] = g.key()
+			}
+			if g.coin() {
+				p["optional"] = g.coin()
+			}
+			g.maybeOrder(p)
+			return p
+		})
+	},
+	"quest_task.rename": func(g *undoGen) (map[string]any, bool) {
+		return g.onLive(g.m.tasks, func(k undoEntity) map[string]any { return obj("id", k.id, "name", g.name()) })
+	},
+	"quest_task.set_key": func(g *undoGen) (map[string]any, bool) {
+		return g.onLive(g.m.tasks, func(k undoEntity) map[string]any { return obj("id", k.id, "key", g.key()) })
+	},
+	"quest_task.set_optional": func(g *undoGen) (map[string]any, bool) {
+		return g.onLive(g.m.tasks, func(k undoEntity) map[string]any { return obj("id", k.id, "optional", g.coin()) })
+	},
+	"quest_task.move": func(g *undoGen) (map[string]any, bool) {
+		return g.onLive(g.m.tasks, func(k undoEntity) map[string]any {
+			p := obj("id", k.id)
+			g.maybeOrder(p)
+			return p
+		})
+	},
+	"quest_task.delete":  func(g *undoGen) (map[string]any, bool) { return g.idOf(g.m.tasks, true) },
+	"quest_task.restore": func(g *undoGen) (map[string]any, bool) { return g.idOf(g.m.tasks, false) },
 
 	"node.create": func(g *undoGen) (map[string]any, bool) {
 		return g.onLive(g.m.boards, func(b undoEntity) map[string]any {

@@ -21,7 +21,9 @@
 // of them as a query of its own, which the store reads again as an operation of
 // them applies (followed), so their appliers change nothing, and neither is a
 // comment, which the server reads to the page as the project's threads, so that
-// its appliers change nothing either.
+// its appliers change nothing either. Nor does the document hold the project's
+// quests and their tasks (FR-QUEST-01), which no page shows yet, so that
+// theirs change nothing too.
 
 import type { MuteItem } from "@storycreep/shared/api";
 import { type Appliers, canonical } from "../apply";
@@ -44,9 +46,24 @@ type Types =
   | "comment.delete"
   | "comment.restore"
   | "comment.resolve"
-  | "comment.unresolve";
+  | "comment.unresolve"
+  | "quest.create"
+  | "quest.rename"
+  | "quest.set_key"
+  | "quest.describe"
+  | "quest.set_completes_itself"
+  | "quest.move"
+  | "quest.delete"
+  | "quest.restore"
+  | "quest_task.create"
+  | "quest_task.rename"
+  | "quest_task.set_key"
+  | "quest_task.set_optional"
+  | "quest_task.move"
+  | "quest_task.delete"
+  | "quest_task.restore";
 
-/** Changes nothing of the document, which holds no play state and no comment. */
+/** Changes nothing of the document, which holds no play state, no comment, and no quest. */
 function none(): void {}
 
 /** Changes the entity of entityId, whose finding a mute changes, as the server changes it: its revision alone. */
@@ -183,4 +200,19 @@ export const otherAppliers: Appliers<Types> = {
   "comment.restore": none,
   "comment.resolve": none,
   "comment.unresolve": none,
+  "quest.create": none,
+  "quest.rename": none,
+  "quest.set_key": none,
+  "quest.describe": none,
+  "quest.set_completes_itself": none,
+  "quest.move": none,
+  "quest.delete": none,
+  "quest.restore": none,
+  "quest_task.create": none,
+  "quest_task.rename": none,
+  "quest_task.set_key": none,
+  "quest_task.set_optional": none,
+  "quest_task.move": none,
+  "quest_task.delete": none,
+  "quest_task.restore": none,
 };

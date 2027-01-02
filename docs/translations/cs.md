@@ -57,6 +57,8 @@ The terms of the narrative model, then of the rest of the tool, as each is writt
 | component | komponenta | |
 | component type | typ komponenty | Character: postava, Faction: frakce, Item: předmět, Location: místo, Custom: vlastní |
 | attribute | atribut | *attribute definition*: definice atributu |
+| quest | quest (m) | *questy*, *questů*; what a player sets out to do |
+| task (of a quest) | úkol | |
 | folder | složka | |
 | tag | štítek | |
 | label (of a connection) | popisek | |

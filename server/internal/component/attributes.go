@@ -20,6 +20,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/expression"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/input"
+	"github.com/CyberCute-Studio/storycreep/server/internal/keys"
 	"github.com/CyberCute-Studio/storycreep/server/internal/scope"
 	"github.com/CyberCute-Studio/storycreep/server/internal/value"
 )
@@ -470,13 +471,13 @@ func applyCreateAttribute(ctx context.Context, tx *commands.Tx, p CreateAttribut
 	key := p.Key
 	owner := attributeKeyOwner(q, ws, project, t.ID)
 	if key == "" {
-		if key, err = deriveKey(ctx, func(ctx context.Context, stem string) ([]string, error) {
+		if key, err = keys.Derive(ctx, func(ctx context.Context, stem string) ([]string, error) {
 			return q.AttributeKeysFrom(ctx, queries.AttributeKeysFromParams{WorkspaceID: ws, ProjectID: project,
 				ComponentTypeID: t.ID, Stem: stem})
 		}, p.Name, "attribute"); err != nil {
 			return fmt.Errorf("component: derive the attribute definition's key: %w", err)
 		}
-	} else if err := checkKey(ctx, owner, "key", key, pgtype.UUID{}, "attribute definition of the type"); err != nil {
+	} else if err := keys.Check(ctx, owner, "key", key, pgtype.UUID{}, "attribute definition of the type"); err != nil {
 		return err
 	}
 	order, err := attributeSortKey(ctx, q, ws, project, t.ID, p.Order, nil)
@@ -525,7 +526,7 @@ func applyRestoreAttribute(ctx context.Context, tx *commands.Tx, p attributeIDPa
 	}
 	a := row.AttributeDef
 	q := queries.New(tx)
-	if err := keyFree(ctx, attributeKeyOwner(q, a.WorkspaceID, a.ProjectID, a.ComponentTypeID), "id", a.Key, a.ID,
+	if err := keys.Free(ctx, attributeKeyOwner(q, a.WorkspaceID, a.ProjectID, a.ComponentTypeID), "id", a.Key, a.ID,
 		"is an attribute definition whose key another definition of its type, which is not in the trash, has taken "+
 			"since it was deleted: change that definition's key, or delete it, first"); err != nil {
 		return err
@@ -975,7 +976,7 @@ func attributeSortKey(ctx context.Context, q *queries.Queries, ws, project, type
 
 // attributeKeyOwner returns the owner of a key among the definitions of the
 // type typeID.
-func attributeKeyOwner(q *queries.Queries, ws, project, typeID pgtype.UUID) keyOwner {
+func attributeKeyOwner(q *queries.Queries, ws, project, typeID pgtype.UUID) keys.Owner {
 	return func(ctx context.Context, key string) (pgtype.UUID, error) {
 		return q.AttributeDefWithKey(ctx, queries.AttributeDefWithKeyParams{WorkspaceID: ws, ProjectID: project,
 			ComponentTypeID: typeID, Key: key})
@@ -1030,7 +1031,7 @@ func inverseSetAttributeKey(ctx context.Context, tx *commands.Tx, p attributeKey
 	}
 	// The key is checked before the rewrites are planned, which need a key
 	// that the definition may have, as Apply checks it.
-	if err := checkKey(ctx, attributeKeyOwner(queries.New(tx), a.WorkspaceID, a.ProjectID, a.ComponentTypeID),
+	if err := keys.Check(ctx, attributeKeyOwner(queries.New(tx), a.WorkspaceID, a.ProjectID, a.ComponentTypeID),
 		"key", p.Key, a.ID, "attribute definition of the type"); err != nil {
 		return nil, err
 	}
@@ -1049,7 +1050,7 @@ func applySetAttributeKey(ctx context.Context, tx *commands.Tx, p attributeKeyPa
 		return err
 	}
 	q := queries.New(tx)
-	if err := checkKey(ctx, attributeKeyOwner(q, a.WorkspaceID, a.ProjectID, a.ComponentTypeID), "key", p.Key,
+	if err := keys.Check(ctx, attributeKeyOwner(q, a.WorkspaceID, a.ProjectID, a.ComponentTypeID), "key", p.Key,
 		a.ID, "attribute definition of the type"); err != nil {
 		return err
 	}

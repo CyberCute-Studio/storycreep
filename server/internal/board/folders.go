@@ -21,8 +21,8 @@ import (
 // The types of command of a folder (PRD §5.7). Each names the folder that it
 // is about by its ID, id.
 const (
-	// CreateFolder creates a folder of boards, variables, or components,
-	// whose ID the client makes. Deleting it undoes it.
+	// CreateFolder creates a folder of boards, variables, components, or
+	// quests, whose ID the client makes. Deleting it undoes it.
 	CreateFolder commands.Type = "folder.create"
 	// RenameFolder renames a folder. Renaming it back undoes it.
 	RenameFolder commands.Type = "folder.rename"
@@ -39,10 +39,10 @@ const (
 // CreateFolderPayload is CreateFolder's payload.
 type CreateFolderPayload struct {
 	ID       string `json:"id" doc:"The new folder's ID, a fld_ ID of a UUIDv7 that the client makes, which no entity of the instance has (PRD §5.2)"`
-	Kind     string `json:"kind" enum:"board,variable,component" doc:"What the folder holds: boards, variables, or components, each in a tree of folders of its own"`
+	Kind     string `json:"kind" enum:"board,variable,component,quest" doc:"What the folder holds: boards, variables, components, or quests, each in a tree of folders of its own"`
 	Name     string `json:"name" maxLength:"100" doc:"The folder's name, of 1 to 100 characters, not all of them blank, without white space around it, and without control characters, bidirectional controls, and line separators among them"`
 	ParentID string `json:"parent_id,omitempty" doc:"The ID of the folder of the same kind that the folder goes into, which is not deleted. Without it, the folder goes at the top."`
-	Order    string `json:"order,omitempty" maxLength:"128" pattern:"^[0-9A-Za-z]*[1-9A-Za-z]$" doc:"The folder's place among the children of its parent, or of the top. A key of base-62 digits, 0-9, A-Z, and a-z, that does not end in 0, of at most 128 digits, which orders the children by its bytes, and those with the same key by their IDs without the prefix, bd_ or fld_, compared by their bytes too: pick one between the keys of the children that it goes between, as V where there are none, 8 between 7 and 9, or 7V between 7 and 8. Without it, the folder goes after the last child."`
+	Order    string `json:"order,omitempty" maxLength:"128" pattern:"^[0-9A-Za-z]*[1-9A-Za-z]$" doc:"The folder's place among the children of its parent, or of the top. A key of base-62 digits, 0-9, A-Z, and a-z, that does not end in 0, of at most 128 digits, which orders the children by its bytes, and those with the same key by their IDs without the prefix, fld_, bd_, var_, cmp_, or qst_, compared by their bytes too: pick one between the keys of the children that it goes between, as V where there are none, 8 between 7 and 9, or 7V between 7 and 8. Without it, the folder goes after the last child."`
 }
 
 // renameFolderPayload is RenameFolder's payload.
@@ -55,7 +55,7 @@ type renameFolderPayload struct {
 type moveFolderPayload struct {
 	ID       string `json:"id" doc:"The folder's ID"`
 	ParentID string `json:"parent_id,omitempty" doc:"The ID of the folder of the same kind that the folder goes into, which is not deleted, and neither the folder itself nor a folder inside it. Without it, the folder goes to the top."`
-	Order    string `json:"order,omitempty" maxLength:"128" pattern:"^[0-9A-Za-z]*[1-9A-Za-z]$" doc:"The folder's place among the children of its new parent, or of the top. A key of base-62 digits, 0-9, A-Z, and a-z, that does not end in 0, of at most 128 digits, which orders the children by its bytes, and those with the same key by their IDs without the prefix, bd_ or fld_, compared by their bytes too: pick one between the keys of the children that it goes between, as V where there are none, 8 between 7 and 9, or 7V between 7 and 8. Without it, the folder goes after the last child, or stays where it is if it is the last child of its parent already that is not deleted."`
+	Order    string `json:"order,omitempty" maxLength:"128" pattern:"^[0-9A-Za-z]*[1-9A-Za-z]$" doc:"The folder's place among the children of its new parent, or of the top. A key of base-62 digits, 0-9, A-Z, and a-z, that does not end in 0, of at most 128 digits, which orders the children by its bytes, and those with the same key by their IDs without the prefix, fld_, bd_, var_, cmp_, or qst_, compared by their bytes too: pick one between the keys of the children that it goes between, as V where there are none, 8 between 7 and 9, or 7V between 7 and 8. Without it, the folder goes after the last child, or stays where it is if it is the last child of its parent already that is not deleted."`
 }
 
 // folderIDPayload is the payload of a command that needs nothing but its
@@ -66,7 +66,7 @@ type folderIDPayload struct {
 
 // deleteFolderPayload is DeleteFolder's payload.
 type deleteFolderPayload struct {
-	ID string `json:"id" doc:"The ID of the folder to delete, which holds no folder, no board, no variable, and no component that is not deleted, or the command is answered with 409 folder_not_empty. What is in the project's trash does not count, a variable of a board in the trash among it, and stays in the folder, which restoring it restores too."`
+	ID string `json:"id" doc:"The ID of the folder to delete, which holds no folder, no board, no variable, no component, and no quest that is not deleted, or the command is answered with 409 folder_not_empty. What is in the project's trash does not count, a variable of a board in the trash among it, and stays in the folder, which restoring it restores too."`
 }
 
 // Register registers in r the folder and the board as entities of the
@@ -191,8 +191,8 @@ func registerFolders(r *commands.Registry) {
 			case err != nil:
 				return fmt.Errorf("board: read what the folder holds: %w", err)
 			case holds:
-				return commands.Refuse("id", "is a folder that holds folders, boards, variables, or components "+
-					"that are not deleted, which must be moved out of it or deleted first", ErrFolderNotEmpty)
+				return commands.Refuse("id", "is a folder that holds folders, boards, variables, components, "+
+					"or quests that are not deleted, which must be moved out of it or deleted first", ErrFolderNotEmpty)
 			}
 			return changed(tx, ids.Folder, f.ID)(q.TrashFolder(ctx, queries.TrashFolderParams{UpdatedBy: by(tx),
 				WorkspaceID: f.WorkspaceID, ProjectID: f.ProjectID, ID: f.ID}))

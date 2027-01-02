@@ -19,6 +19,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/expression"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/input"
+	"github.com/CyberCute-Studio/storycreep/server/internal/keys"
 	"github.com/CyberCute-Studio/storycreep/server/internal/richtext"
 	"github.com/CyberCute-Studio/storycreep/server/internal/scope"
 	"github.com/CyberCute-Studio/storycreep/server/internal/value"
@@ -426,7 +427,7 @@ func applyCreate(ctx context.Context, tx *commands.Tx, p CreatePayload) error {
 		}
 	}
 	if p.Key != "" {
-		if err := checkKey(ctx, componentKeyOwner(q, ws, project), "key", key, pgtype.UUID{},
+		if err := keys.Check(ctx, componentKeyOwner(q, ws, project), "key", key, pgtype.UUID{},
 			"component"); err != nil {
 			return err
 		}
@@ -569,7 +570,7 @@ func createKey(ctx context.Context, q *queries.Queries, ws, project pgtype.UUID,
 	if p.Key != "" {
 		return p.Key, nil
 	}
-	key, err := deriveKey(ctx, func(ctx context.Context, stem string) ([]string, error) {
+	key, err := keys.Derive(ctx, func(ctx context.Context, stem string) ([]string, error) {
 		return q.ComponentKeysFrom(ctx, queries.ComponentKeysFromParams{WorkspaceID: ws, ProjectID: project,
 			Stem: stem})
 	}, p.Name, "component")
@@ -614,7 +615,7 @@ func inverseSetKey(ctx context.Context, tx *commands.Tx, p keyPayload) ([]comman
 	}
 	// The key is checked before the rewrites are planned, which need a key
 	// that the component may have, as Apply checks it.
-	if err := checkKey(ctx, componentKeyOwner(queries.New(tx), c.WorkspaceID, c.ProjectID), "key", p.Key, c.ID,
+	if err := keys.Check(ctx, componentKeyOwner(queries.New(tx), c.WorkspaceID, c.ProjectID), "key", p.Key, c.ID,
 		"component"); err != nil {
 		return nil, err
 	}
@@ -633,7 +634,7 @@ func applySetKey(ctx context.Context, tx *commands.Tx, p keyPayload) error {
 		return err
 	}
 	q := queries.New(tx)
-	if err := checkKey(ctx, componentKeyOwner(q, c.WorkspaceID, c.ProjectID), "key", p.Key, c.ID,
+	if err := keys.Check(ctx, componentKeyOwner(q, c.WorkspaceID, c.ProjectID), "key", p.Key, c.ID,
 		"component"); err != nil {
 		return err
 	}
@@ -659,7 +660,7 @@ func applyRestore(ctx context.Context, tx *commands.Tx, p idPayload) error {
 	// The component in the trash, which nothing but its restore changes,
 	// keeps its key, so the component that has taken it is the one to
 	// change.
-	if err := keyFree(ctx, componentKeyOwner(q, c.WorkspaceID, c.ProjectID), "id", c.Key, c.ID,
+	if err := keys.Free(ctx, componentKeyOwner(q, c.WorkspaceID, c.ProjectID), "id", c.Key, c.ID,
 		"is a component whose key another component, which is not in the trash, has taken since it was deleted: "+
 			"change that component's key, or delete it, first"); err != nil {
 		return err
@@ -742,7 +743,7 @@ func currentValue(ctx context.Context, q *queries.Queries, c queries.Component, 
 
 // componentKeyOwner returns the owner of a key among the project's
 // components.
-func componentKeyOwner(q *queries.Queries, ws, project pgtype.UUID) keyOwner {
+func componentKeyOwner(q *queries.Queries, ws, project pgtype.UUID) keys.Owner {
 	return func(ctx context.Context, key string) (pgtype.UUID, error) {
 		return q.ComponentWithKey(ctx, queries.ComponentWithKeyParams{WorkspaceID: ws, ProjectID: project, Key: key})
 	}

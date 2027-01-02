@@ -38,8 +38,8 @@ export const Route = createFileRoute("/projects/$projectId/trash")({
 });
 
 // What is in a project's trash (PRD FR-PROJ-06): its boards, nodes,
-// variables, and components, the most recently deleted first, each until
-// its time in the trash has passed, as the workspace's retention says
+// variables, components, and quests, the most recently deleted first, each
+// until its time in the trash has passed, as the workspace's retention says
 // (FR-GDPR-03), which an editor restores where it was, while the
 // project is not archived.
 function Trash() {
@@ -95,6 +95,8 @@ function kindName(t: TFunction, kind: TrashItemBody["kind"]): string {
       return t("trash.kind_variable");
     case "component":
       return t("trash.kind_component");
+    case "quest":
+      return t("trash.kind_quest");
   }
 }
 
@@ -110,6 +112,8 @@ function restoreCommand(item: TrashItemBody): Command {
       return { type: "variable.restore", payload };
     case "component":
       return { type: "component.restore", payload };
+    case "quest":
+      return { type: "quest.restore", payload };
   }
 }
 

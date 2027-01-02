@@ -1,8 +1,8 @@
 -- Project search (package search, PRD FR-PROJ-03, plan note N57): a document
--- of each node, connection, variable, component, and comment of a project, in
--- the trash or not, which a search reads of the entities that are not. A
--- batch's transaction writes the documents of the entities that it changed,
--- once every command of the batch has applied, under the lock of the
+-- of each node, connection, variable, component, comment, and quest of a
+-- project, in the trash or not, which a search reads of the entities that are
+-- not. A batch's transaction writes the documents of the entities that it
+-- changed, once every command of the batch has applied, under the lock of the
 -- project's row (NodeSearchSources and the other kinds', which read each
 -- entity's document with it, its title, the SHA-256 of its body, as
 -- lowercase hexadecimal of the body's UTF-8, rather than the body itself,
@@ -109,6 +109,37 @@ LEFT JOIN search_entry e ON e.workspace_id = c.workspace_id AND e.project_id = c
     AND e.kind = 'comment' AND e.entity_id = c.id
 WHERE c.workspace_id = @workspace_id AND c.project_id = @project_id AND c.id = ANY(@ids::uuid[]);
 
+-- name: QuestSearchSources :many
+-- QuestSearchSources returns what the documents of the project's quests
+-- whose IDs are among ids, or that a task among task_ids is of, are made of,
+-- in the trash or not: their names, their keys, their descriptions, and the
+-- names and the keys of their tasks that are not deleted themselves, each
+-- task's name and then its key, in the order of the tasks' IDs, so that a
+-- move of one changes no document, and whatever becomes of their quests'
+-- place in the trash; with each quest's document as the index holds it, or
+-- none.
+SELECT u.id, u.name, u.key::text AS key, u.description AS doc,
+    ARRAY(
+        SELECT w.word
+        FROM quest_task k, LATERAL (VALUES (1, k.name), (2, k.key::text)) AS w (n, word)
+        WHERE k.workspace_id = u.workspace_id AND k.project_id = u.project_id AND k.quest_id = u.id
+            AND k.deleted_at IS NULL
+        ORDER BY k.id, w.n
+    )::text[] AS tasks,
+    e.title AS entry_title,
+    coalesce(encode(sha256(convert_to(e.body, 'UTF8')), 'hex'), '')::text AS entry_body_sha256,
+    e.version AS entry_version
+FROM quest u
+LEFT JOIN search_entry e ON e.workspace_id = u.workspace_id AND e.project_id = u.project_id AND e.kind = 'quest'
+    AND e.entity_id = u.id
+WHERE u.workspace_id = @workspace_id AND u.project_id = @project_id AND (
+    u.id = ANY(@ids::uuid[])
+    OR u.id IN (
+        SELECT k.quest_id FROM quest_task k
+        WHERE k.workspace_id = @workspace_id AND k.project_id = @project_id AND k.id = ANY(@task_ids::uuid[])
+    )
+);
+
 -- name: UpsertSearchEntries :exec
 -- UpsertSearchEntries writes the documents of the project's entities that
 -- kinds, entity_ids, titles, and bodies list, one of each for each, of the
@@ -214,6 +245,12 @@ WITH hits AS (
     WHERE e.workspace_id = @workspace_id AND e.project_id = @project_id AND e.kind = 'component'
         AND @kind::text IN ('', 'component') AND e.vector @@ @query::tsquery
     UNION ALL
+    SELECT e.kind, e.entity_id, NULL::uuid, NULL::uuid, NULL, NULL, e.vector
+    FROM search_entry e
+    JOIN live_quest u ON u.workspace_id = e.workspace_id AND u.project_id = e.project_id AND u.id = e.entity_id
+    WHERE e.workspace_id = @workspace_id AND e.project_id = @project_id AND e.kind = 'quest'
+        AND @kind::text IN ('', 'quest') AND e.vector @@ @query::tsquery
+    UNION ALL
     SELECT e.kind, e.entity_id, t.board_id, t.node_id, t.target_type, t.target_id, e.vector
     FROM search_entry e
     JOIN comment c ON c.workspace_id = e.workspace_id AND c.project_id = e.project_id AND c.id = e.entity_id
@@ -300,6 +337,12 @@ WITH hits AS (
         AND m.id = e.entity_id
     WHERE e.workspace_id = @workspace_id AND e.project_id = @project_id AND e.kind = 'component'
         AND @kind::text IN ('', 'component') AND e.vector @@ @query::tsquery
+    UNION ALL
+    SELECT e.kind, e.entity_id, NULL::uuid, NULL::uuid, NULL, NULL, e.vector
+    FROM search_entry e
+    JOIN live_quest u ON u.workspace_id = e.workspace_id AND u.project_id = e.project_id AND u.id = e.entity_id
+    WHERE e.workspace_id = @workspace_id AND e.project_id = @project_id AND e.kind = 'quest'
+        AND @kind::text IN ('', 'quest') AND e.vector @@ @query::tsquery
 ), title_words AS MATERIALIZED (
     SELECT t.word::tsquery AS query FROM unnest(@title_words::text[]) AS t (word)
 ), ranked AS (
@@ -372,8 +415,8 @@ FOR NO KEY UPDATE;
 
 -- name: UnindexedSearchEntities :many
 -- UnindexedSearchEntities returns at most max_rows of the project's nodes,
--- connections, variables, components, and comments, in the trash or not,
--- that have no document of the version, or of a newer one, which an older
+-- connections, variables, components, comments, and quests, in the trash or
+-- not, that have no document of the version, or of a newer one, which an older
 -- version's job leaves as it is, each with its kind.
 SELECT 'node'::text AS kind, n.id
 FROM node n
@@ -408,6 +451,13 @@ FROM comment c
 WHERE c.workspace_id = @workspace_id AND c.project_id = @project_id AND NOT EXISTS (
     SELECT 1 FROM search_entry e WHERE e.workspace_id = c.workspace_id AND e.project_id = c.project_id
         AND e.kind = 'comment' AND e.entity_id = c.id AND e.version >= @version
+)
+UNION ALL
+SELECT 'quest', u.id
+FROM quest u
+WHERE u.workspace_id = @workspace_id AND u.project_id = @project_id AND NOT EXISTS (
+    SELECT 1 FROM search_entry e WHERE e.workspace_id = u.workspace_id AND e.project_id = u.project_id
+        AND e.kind = 'quest' AND e.entity_id = u.id AND e.version >= @version
 )
 LIMIT @max_rows;
 

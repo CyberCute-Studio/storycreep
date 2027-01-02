@@ -832,6 +832,8 @@
             "component_type",
             "attribute_def",
             "component",
+            "quest",
+            "quest_task",
             "node",
             "branch_output",
             "connection",

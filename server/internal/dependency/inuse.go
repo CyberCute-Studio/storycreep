@@ -83,8 +83,8 @@ type textRef struct {
 	use Use
 }
 
-// textOwners are owners of texts, a node, a connection, or a component, by
-// their kinds, each listed once.
+// textOwners are owners of texts, a node, a connection, a component, or a
+// quest, by their kinds, each listed once.
 type textOwners map[ids.Kind][]pgtype.UUID
 
 // add lists the owner o.
@@ -95,30 +95,30 @@ func (t textOwners) add(o commands.Ref) {
 // textSites are the types of the sites of the texts of each kind of owner,
 // as a usage list names them (Usage.Site).
 var textSites = map[ids.Kind]string{ids.Node: SiteNodeText, ids.Connection: SiteConnectionLabel,
-	ids.Component: SiteComponentDescription}
+	ids.Component: SiteComponentDescription, ids.Quest: SiteQuestDescription}
 
 // textOwnerKinds are the kinds of the owners of texts by the names that
 // LiveTextOwners gives them.
 var textOwnerKinds = map[string]ids.Kind{ids.Node.String(): ids.Node, ids.Connection.String(): ids.Connection,
-	ids.Component.String(): ids.Component}
+	ids.Component.String(): ids.Component, ids.Quest.String(): ids.Quest}
 
 // TextsUsing returns the texts of the batch's project, of its nodes, its
-// connections, and its components outside its trash, that use the variable,
-// or the component, of the kind, ids.Variable or ids.Component, whose UUID is
-// target, as the batch's commands before the one that calls it leave them:
-// those whose rows of the index name it, and those whose texts the batch may
-// have changed so far (ChangedTexts, commands.Tx.Changes), which the index
-// holds as they were before the batch until its derivation indexes them
+// connections, its components, and its quests outside its trash, that use the
+// variable, or the component, of the kind, ids.Variable or ids.Component,
+// whose UUID is target, as the batch's commands before the one that calls it
+// leave them: those whose rows of the index name it, and those whose texts the
+// batch may have changed so far (ChangedTexts, commands.Tx.Changes), which the
+// index holds as they were before the batch until its derivation indexes them
 // again, each read anew, but once at each of its owner's revisions: what a
-// text that the batch has changed names is kept for the batch's later
-// commands (commands.Tx.Keep), so that 300 creations of variables after 2,000
-// of nodes read each node's text once, not 300 times. A text reads the
-// variable or the component's attributes that its value references show,
-// each once, and a component that it mentions is a use of its own. A
-// component's own description is no use of it: it goes to the trash with the
-// component, and leaves nothing broken that names it, so that a component
-// whose description mentions it, or shows one of its attributes, is deleted
-// as one whose description does not, by the undo of its creation too.
+// text that the batch has changed names is kept for the batch's later commands
+// (commands.Tx.Keep), so that 300 creations of variables after 2,000 of nodes
+// read each node's text once, not 300 times. A text reads the variable or the
+// component's attributes that its value references show, each once, and a
+// component that it mentions is a use of its own. A component's own
+// description is no use of it: it goes to the trash with the component, and
+// leaves nothing broken that names it, so that a component whose description
+// mentions it, or shows one of its attributes, is deleted as one whose
+// description does not, by the undo of its creation too.
 func TextsUsing(ctx context.Context, tx *commands.Tx, kind ids.Kind, target ids.UUID) ([]Found, error) {
 	q := queries.New(tx)
 	ws, project := nullUUID(tx.WorkspaceID()), nullUUID(tx.ProjectID())
@@ -152,7 +152,7 @@ func TextsUsing(ctx context.Context, tx *commands.Tx, kind ids.Kind, target ids.
 		toRead.add(c.Ref)
 	}
 	for _, r := range referrers {
-		if o := textOwner(r.NodeID, r.ConnectionID, r.ComponentID); !changed[o] {
+		if o := textOwner(r.NodeID, r.ConnectionID, r.ComponentID, r.QuestID); !changed[o] {
 			changed[o] = true
 			toRead.add(o)
 		}
@@ -160,7 +160,7 @@ func TextsUsing(ctx context.Context, tx *commands.Tx, kind ids.Kind, target ids.
 	if len(toRead) > 0 {
 		rows, err := q.TextReferences(ctx, queries.TextReferencesParams{WorkspaceID: ws, ProjectID: project,
 			NodeIds: list(toRead[ids.Node]), ConnectionIds: list(toRead[ids.Connection]),
-			ComponentIds: list(toRead[ids.Component])})
+			ComponentIds: list(toRead[ids.Component]), QuestIds: list(toRead[ids.Quest])})
 		if err != nil {
 			return nil, fmt.Errorf("dependency: read what the texts name: %w", err)
 		}
@@ -170,7 +170,7 @@ func TextsUsing(ctx context.Context, tx *commands.Tx, kind ids.Kind, target ids.
 				return nil, err
 			}
 			ref := textRef{row: r, use: u}
-			if owner := textOwner(r.NodeID, r.ConnectionID, r.ComponentID); stale[owner] {
+			if owner := textOwner(r.NodeID, r.ConnectionID, r.ComponentID, r.QuestID); stale[owner] {
 				t := read[owner]
 				t.refs = append(t.refs, ref)
 				read[owner] = t
@@ -190,7 +190,7 @@ func TextsUsing(ctx context.Context, tx *commands.Tx, kind ids.Kind, target ids.
 			continue
 		}
 		hits = append(hits, h)
-		if owner := textOwner(r.NodeID, r.ConnectionID, r.ComponentID); !owned[owner] {
+		if owner := textOwner(r.NodeID, r.ConnectionID, r.ComponentID, r.QuestID); !owned[owner] {
 			owned[owner] = true
 			hitOwners.add(owner)
 		}
@@ -200,7 +200,7 @@ func TextsUsing(ctx context.Context, tx *commands.Tx, kind ids.Kind, target ids.
 	}
 	live, err := q.LiveTextOwners(ctx, queries.LiveTextOwnersParams{WorkspaceID: ws, ProjectID: project,
 		NodeIds: list(hitOwners[ids.Node]), ConnectionIds: list(hitOwners[ids.Connection]),
-		ComponentIds: list(hitOwners[ids.Component])})
+		ComponentIds: list(hitOwners[ids.Component]), QuestIds: list(hitOwners[ids.Quest])})
 	if err != nil {
 		return nil, fmt.Errorf("dependency: read the owners of the texts: %w", err)
 	}
@@ -215,7 +215,7 @@ func TextsUsing(ctx context.Context, tx *commands.Tx, kind ids.Kind, target ids.
 	found := map[Key]map[string]bool{}
 	for _, h := range hits {
 		r, u := h.row, h.use
-		owner := textOwner(r.NodeID, r.ConnectionID, r.ComponentID)
+		owner := textOwner(r.NodeID, r.ConnectionID, r.ComponentID, r.QuestID)
 		l, ok := sites[owner]
 		if !ok {
 			continue
@@ -234,6 +234,8 @@ func TextsUsing(ctx context.Context, tx *commands.Tx, kind ids.Kind, target ids.
 			f.ConnectionID = ids.Encode(ids.Connection, owner.ID)
 		case ids.Component:
 			f.ComponentID = ids.Encode(ids.Component, owner.ID)
+		case ids.Quest:
+			f.QuestID = ids.Encode(ids.Quest, owner.ID)
 		}
 		if found[f.key] == nil {
 			found[f.key] = map[string]bool{}
@@ -247,14 +249,16 @@ func TextsUsing(ctx context.Context, tx *commands.Tx, kind ids.Kind, target ids.
 }
 
 // textOwner returns the owner of a text, as a row of the index of its
-// references holds it, one of node, connection, and component alone: a node,
-// a connection, or a component.
-func textOwner(node, connection, component pgtype.UUID) commands.Ref {
+// references holds it, one of node, connection, component, and quest alone: a
+// node, a connection, a component, or a quest.
+func textOwner(node, connection, component, quest pgtype.UUID) commands.Ref {
 	switch {
 	case connection.Valid:
 		return commands.Ref{Kind: ids.Connection, ID: connection.Bytes}
 	case component.Valid:
 		return commands.Ref{Kind: ids.Component, ID: component.Bytes}
+	case quest.Valid:
+		return commands.Ref{Kind: ids.Quest, ID: quest.Bytes}
 	}
 	return commands.Ref{Kind: ids.Node, ID: node.Bytes}
 }

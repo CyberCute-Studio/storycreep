@@ -41,10 +41,10 @@ type Finding struct {
 	Message  string   `json:"message" doc:"What is wrong, in the request's locale"`
 	// EntityType and EntityID are the entity that the finding is about,
 	// whose editor a client opens (FR-DEP-03 AC3).
-	EntityType string `json:"entity_type" enum:"project,board,node,branch_output,connection,variable,component" doc:"The type of the entity that the finding is about: an expression's or a text's owner, what holds a dangling reference, or what the rule is about"`
+	EntityType string `json:"entity_type" enum:"project,board,node,branch_output,connection,variable,component,quest" doc:"The type of the entity that the finding is about: an expression's or a text's owner, what holds a dangling reference, or what the rule is about"`
 	EntityID   string `json:"entity_id" doc:"The ID of the entity that the finding is about, by which a client opens its editor, and which a mute names"`
 	Field      string `json:"field,omitempty" enum:"on_enter,on_exit,condition,on_traverse,text,label,description,speaker_component_id,entry_node_id,entry,target" doc:"The field of the entity that the finding is about, if it is about one: the expression of expr_invalid; the text, the speaker, the board's entry node, or the project's entry of ref_dangling; or a jumper's target"`
-	BoardID    string `json:"board_id,omitempty" doc:"The ID of the board of the entity, by which a client opens it: a node's, a connection's, an output's, a board's own, and a board's variable's. A global variable, a component, and the project have none."`
+	BoardID    string `json:"board_id,omitempty" doc:"The ID of the board of the entity, by which a client opens it: a node's, a connection's, an output's, a board's own, and a board's variable's. A global variable, a component, a quest, and the project have none."`
 	// BoardName and NodeTitle name the board and the node that a client
 	// opens the entity by, as a usage's site names them (package
 	// dependency), so that a client names what a finding is about without
