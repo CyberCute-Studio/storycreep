@@ -499,7 +499,7 @@ func createValues(ctx context.Context, q *queries.Queries, t queries.ComponentTy
 	}
 	vals := make(map[string]json.RawMessage, len(defs))
 	for _, row := range defs {
-		a := queries.AttributeDef(row.LiveAttributeDef)
+		a := row.AttributeDef
 		var v value.Value
 		if g, ok := byID[a.ID.Bytes]; ok {
 			delete(byID, a.ID.Bytes)

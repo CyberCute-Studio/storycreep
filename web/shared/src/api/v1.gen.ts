@@ -1940,7 +1940,7 @@ export interface ComponentSetKeyPayload {
 }
 
 export interface ComponentType {
-  /** The type's attribute definitions that are not in the project's trash, in their order: by their order, compared by its bytes, then by their IDs without the prefix, atr_, compared by their bytes too (package orderkey) */
+  /** The type's attribute definitions that are not in the project's trash, in their order: by their order, compared by its bytes, then by their IDs without the prefix, atr_, compared by their bytes too (package orderkey). An answer of revision_conflict for a type in the trash shows those that are there with it alone, which come back with it. */
   attributes: Array<Attribute>;
   /** When the type was created */
   created_at: string;

@@ -745,12 +745,11 @@ func TestTrashIsolation(t *testing.T) {
 		}},
 		{Name: "a project's live attribute definitions", Run: func(ctx context.Context, tx pgx.Tx,
 			target *isolationtest.Workspace) ([]ids.UUID, error) {
-			rows, err := queries.New(tx).TypeAttributeDefs(ctx, queries.TypeAttributeDefsParams{
-				WorkspaceID: uuid(target.ID), ProjectID: uuid(target.Rows["project"]),
-				TypeIds: []pgtype.UUID{uuid(target.Rows["component_type"])}})
+			rows, err := queries.New(tx).ExpressionAttributes(ctx, queries.ExpressionAttributesParams{
+				WorkspaceID: uuid(target.ID), ProjectID: uuid(target.Rows["project"])})
 			var out []ids.UUID
 			for _, r := range rows {
-				out = append(out, r.LiveAttributeDef.ID.Bytes)
+				out = append(out, r.ID.Bytes)
 			}
 			return out, err
 		}},

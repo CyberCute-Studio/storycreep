@@ -1180,7 +1180,8 @@ type InsertComponentTypeParams struct {
 // these queries read of the project's components stays as it is until the
 // batch changes it. What is not in the project's trash is read through the
 // live views, live_component_type, live_attribute_def, and live_component
-// (package trash).
+// (package trash), but for the attribute definitions of given types, which
+// TypeAttributeDefs reads of a type in the trash too.
 // InsertComponentType adds a component type.
 func (q *Queries) InsertComponentType(ctx context.Context, arg InsertComponentTypeParams) error {
 	_, err := q.db.Exec(ctx, insertComponentType,
@@ -1709,8 +1710,9 @@ func (q *Queries) TrashComponentType(ctx context.Context, arg TrashComponentType
 }
 
 const typeAttributeDefs = `-- name: TypeAttributeDefs :many
-SELECT live_attribute_def.id, live_attribute_def.workspace_id, live_attribute_def.project_id, live_attribute_def.component_type_id, live_attribute_def."order", live_attribute_def.key, live_attribute_def.name, live_attribute_def.type, live_attribute_def.enum_options, live_attribute_def.default_value, live_attribute_def.is_runtime, live_attribute_def.rev, live_attribute_def.deleted_at, live_attribute_def.created_by, live_attribute_def.updated_by, live_attribute_def.created_at, live_attribute_def.updated_at FROM live_attribute_def
+SELECT attribute_def.id, attribute_def.workspace_id, attribute_def.project_id, attribute_def.component_type_id, attribute_def."order", attribute_def.key, attribute_def.name, attribute_def.type, attribute_def.enum_options, attribute_def.default_value, attribute_def.is_runtime, attribute_def.rev, attribute_def.deleted_at, attribute_def.created_by, attribute_def.updated_by, attribute_def.created_at, attribute_def.updated_at FROM attribute_def
 WHERE workspace_id = $1 AND project_id = $2 AND component_type_id = ANY($3::uuid[])
+    AND deleted_at IS NULL
 ORDER BY component_type_id, "order", id
 `
 
@@ -1721,12 +1723,14 @@ type TypeAttributeDefsParams struct {
 }
 
 type TypeAttributeDefsRow struct {
-	LiveAttributeDef LiveAttributeDef
+	AttributeDef AttributeDef
 }
 
-// TypeAttributeDefs returns the attribute definitions that are not in the
-// trash of the project's types whose IDs are among type_ids, by their types,
-// each type's in their order: by their orders, then by their IDs.
+// TypeAttributeDefs returns the attribute definitions of the project's types
+// whose IDs are among type_ids that are not deleted on their own, by their
+// types, each type's in their order: by their orders, then by their IDs. They
+// are those that are not in the trash, of a type that is not, and those that
+// are there with it alone, which come back with it, of a type in the trash.
 func (q *Queries) TypeAttributeDefs(ctx context.Context, arg TypeAttributeDefsParams) ([]TypeAttributeDefsRow, error) {
 	rows, err := q.db.Query(ctx, typeAttributeDefs, arg.WorkspaceID, arg.ProjectID, arg.TypeIds)
 	if err != nil {
@@ -1737,23 +1741,23 @@ func (q *Queries) TypeAttributeDefs(ctx context.Context, arg TypeAttributeDefsPa
 	for rows.Next() {
 		var i TypeAttributeDefsRow
 		if err := rows.Scan(
-			&i.LiveAttributeDef.ID,
-			&i.LiveAttributeDef.WorkspaceID,
-			&i.LiveAttributeDef.ProjectID,
-			&i.LiveAttributeDef.ComponentTypeID,
-			&i.LiveAttributeDef.Order,
-			&i.LiveAttributeDef.Key,
-			&i.LiveAttributeDef.Name,
-			&i.LiveAttributeDef.Type,
-			&i.LiveAttributeDef.EnumOptions,
-			&i.LiveAttributeDef.DefaultValue,
-			&i.LiveAttributeDef.IsRuntime,
-			&i.LiveAttributeDef.Rev,
-			&i.LiveAttributeDef.DeletedAt,
-			&i.LiveAttributeDef.CreatedBy,
-			&i.LiveAttributeDef.UpdatedBy,
-			&i.LiveAttributeDef.CreatedAt,
-			&i.LiveAttributeDef.UpdatedAt,
+			&i.AttributeDef.ID,
+			&i.AttributeDef.WorkspaceID,
+			&i.AttributeDef.ProjectID,
+			&i.AttributeDef.ComponentTypeID,
+			&i.AttributeDef.Order,
+			&i.AttributeDef.Key,
+			&i.AttributeDef.Name,
+			&i.AttributeDef.Type,
+			&i.AttributeDef.EnumOptions,
+			&i.AttributeDef.DefaultValue,
+			&i.AttributeDef.IsRuntime,
+			&i.AttributeDef.Rev,
+			&i.AttributeDef.DeletedAt,
+			&i.AttributeDef.CreatedBy,
+			&i.AttributeDef.UpdatedBy,
+			&i.AttributeDef.CreatedAt,
+			&i.AttributeDef.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

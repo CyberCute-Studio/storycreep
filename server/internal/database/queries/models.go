@@ -251,26 +251,6 @@ type LiveAnnotation struct {
 	UpdatedAt   pgtype.Timestamptz
 }
 
-type LiveAttributeDef struct {
-	ID              pgtype.UUID
-	WorkspaceID     pgtype.UUID
-	ProjectID       pgtype.UUID
-	ComponentTypeID pgtype.UUID
-	Order           string
-	Key             string
-	Name            string
-	Type            string
-	EnumOptions     []string
-	DefaultValue    []byte
-	IsRuntime       bool
-	Rev             int64
-	DeletedAt       pgtype.Timestamptz
-	CreatedBy       pgtype.UUID
-	UpdatedBy       pgtype.UUID
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
-}
-
 type LiveBoard struct {
 	ID          pgtype.UUID
 	WorkspaceID pgtype.UUID
