@@ -2507,7 +2507,7 @@ describe("the component appliers", () => {
     expect(derived.sure(id("component_type", 9))).toBe(false);
   });
 
-  // As the server does (component/keys.go), so that what the page makes
+  // As the server does (keys/keys.go), so that what the page makes
   // offline has no two entities of one key in a scope, which nothing that
   // analyses or plays the project there takes, until the server answers.
   it("derives a key that no other entity of the scope outside the trash has, and that is no reserved word", () => {

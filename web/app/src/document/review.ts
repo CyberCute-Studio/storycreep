@@ -52,10 +52,10 @@ export const keysChanged = "@keys:changed";
 
 /**
  * The member of the entity set of a change that places a board, a folder, a
- * variable, or a component at the top of its tree, which reads the order of
- * the top's children, as one placed after the last does, or writes it, as
- * one given an order does, and which no ID stands for, as a folder's does
- * for its children (topPlaced): it has this member alone in common with
+ * variable, a component, or a quest at the top of its tree, which reads the
+ * order of the top's children, as one placed after the last does, or writes
+ * it, as one given an order does, and which no ID stands for, as a folder's
+ * does for its children (topPlaced): it has this member alone in common with
  * another set, so that two such changes are never reordered.
  */
 export const atTop = "@top";

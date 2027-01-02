@@ -649,12 +649,12 @@ func TestOrder(t *testing.T) {
 }
 
 // TestFolderChildren checks that the tables whose rows go into a folder, by a
-// foreign key to it, are the folders', the boards', and the variables', which
-// alone a folder's deletion finds in it (FolderHolds), and the purge of the
-// trash (PurgeFolders), so that a later table of rows in a folder, as the
-// components' (plan item 34), fails it until a folder that holds its rows
-// that are not deleted is refused its deletion too, and one that holds any
-// of its rows is not purged.
+// foreign key to it, are the folders', the boards', the variables', the
+// components', and the quests', which alone a folder's deletion finds in it
+// (FolderHolds), and the purge of the trash (PurgeFolders), so that a later
+// table of rows in a folder fails it until a folder that holds its rows that
+// are not deleted is refused its deletion too, and one that holds any of its
+// rows is not purged.
 func TestFolderChildren(t *testing.T) {
 	t.Parallel()
 	d := dbtest.New(t)

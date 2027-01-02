@@ -407,6 +407,9 @@ function usagesOf(
         case "component_description":
           usage.component_id = s.owner;
           break;
+        case "quest_description":
+          usage.quest_id = s.owner;
+          break;
       }
       if (u.attribute !== undefined) {
         usage.attribute_id = u.attribute;
@@ -430,8 +433,8 @@ export function usageOrder(a: Usage, b: Usage): number {
     compareIds(a.node_id, b.node_id) ||
     siteTypes.indexOf(a.site) - siteTypes.indexOf(b.site) ||
     compareIds(
-      a.connection_id ?? a.branch_output_id ?? a.component_id,
-      b.connection_id ?? b.branch_output_id ?? b.component_id,
+      a.connection_id ?? a.branch_output_id ?? a.component_id ?? a.quest_id,
+      b.connection_id ?? b.branch_output_id ?? b.component_id ?? b.quest_id,
     ) ||
     compareIds(a.attribute_id, b.attribute_id)
   );

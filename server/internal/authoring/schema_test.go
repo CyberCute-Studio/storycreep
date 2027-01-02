@@ -169,7 +169,8 @@ func TestReadme(t *testing.T) {
 	release.Source = Source{Kind: "release", SnapshotID: "snp_1", Version: "1.2.0"}
 	release.LeftOut = LeftOut{Comments: 3, PlayStates: 1, Annotations: 2}
 	got := readme(release)
-	for _, want := range []string{"release 1.2.0", "no folders", "3 comment(s), 1 play state(s), and 2 annotation(s)"} {
+	for _, want := range []string{"release 1.2.0", "no folders", "no quests",
+		"3 comment(s), 1 play state(s), and 2 annotation(s)"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("a release's README lacks %q:\n%s", want, got)
 		}

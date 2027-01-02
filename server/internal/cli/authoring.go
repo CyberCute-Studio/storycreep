@@ -204,19 +204,24 @@ is larger than STORYCREEP_IMPORT_MAX_BYTES, or if the archive is refused.
 		if i.Failure != nil {
 			return fmt.Errorf("the archive was refused, and nothing was imported: %s", describeFailure(i.Failure))
 		}
-		r := i.Report
-		fmt.Fprintf(inv.stderr, "Imported %q with the ID policy %s: %d boards, %d nodes, %d variables, %d components, "+
-			"%d comments, %d play states, %d annotations, %d releases, and %d assets. %d people are shown as imported "+
-			"users.\n",
-			r.ProjectName, r.Policy, r.Boards, r.Nodes, r.Variables, r.Components, r.Comments, r.PlayStates,
-			r.Annotations, r.Releases, r.Assets, r.ImportedUsers)
-		if r.MissingAssets > 0 {
-			fmt.Fprintf(inv.stderr, "The archive holds no assets, so %d references to them were not kept.\n",
-				r.MissingAssets)
-		}
-		fmt.Fprintln(inv.stdout, r.ProjectID)
+		fmt.Fprint(inv.stderr, describeReport(i.Report))
+		fmt.Fprintln(inv.stdout, i.Report.ProjectID)
 		return nil
 	},
+}
+
+// describeReport says what an import made, by the counts of its report, each
+// of which it names.
+func describeReport(r *authoring.ImportReport) string {
+	out := fmt.Sprintf("Imported %q with the ID policy %s: %d boards, %d nodes, %d variables, %d components, "+
+		"%d quests, %d comments, %d play states, %d annotations, %d releases, and %d assets. %d people are shown as "+
+		"imported users.\n",
+		r.ProjectName, r.Policy, r.Boards, r.Nodes, r.Variables, r.Components, r.Quests, r.Comments, r.PlayStates,
+		r.Annotations, r.Releases, r.Assets, r.ImportedUsers)
+	if r.MissingAssets > 0 {
+		out += fmt.Sprintf("The archive holds no assets, so %d references to them were not kept.\n", r.MissingAssets)
+	}
+	return out
 }
 
 // describeFailure says why an import was refused.

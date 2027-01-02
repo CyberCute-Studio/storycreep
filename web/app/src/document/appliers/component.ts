@@ -42,14 +42,14 @@ type Values = Record<string, Value>;
 /** The most characters that a key has (PRD §5.8.1). */
 const maxKeyLength = 64;
 
-/** The most characters of what makes a derived key unique, an underscore and its number, as the server has it (component/keys.go). */
+/** The most characters of what makes a derived key unique, an underscore and its number, as the server has it (keys/keys.go). */
 const maxSuffixLength = 10;
 
 /**
  * Returns the key that the server derives from a name (keyOf) for the
  * entity of id, which a command creates in the scope whose entities the
  * document holds as held, as far as the document can tell
- * (component/keys.go): that key, or, where another that is not in the trash
+ * (keys/keys.go): that key, or, where another that is not in the trash
  * has it, or it is a reserved word, the first of it with _2, _3, and so on
  * that is neither, so that the page's own entities do not have one key
  * before the server answers. The scope may have more than the document

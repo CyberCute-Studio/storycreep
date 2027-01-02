@@ -279,12 +279,18 @@ describe("the index", () => {
       { site: "node_text", board_id: "bd_2", node_id: "nd_1" },
       { site: "node_on_enter", board_id: "bd_2", node_id: "nd_1" },
       { site: "node_text", board_id: "bd_1", node_id: "nd_9" },
+      { site: "quest_description", quest_id: "qst_2" },
+      { site: "quest_description", quest_id: "qst_1" },
       { site: "component_description", component_id: "cmp_1" },
     ];
     expect(
-      [...usages].sort(usageOrder).map((u) => `${u.site} ${u.board_id ?? ""}`),
+      [...usages]
+        .sort(usageOrder)
+        .map((u) => `${u.site} ${u.board_id ?? u.quest_id ?? ""}`),
     ).toEqual([
       "component_description ",
+      "quest_description qst_1",
+      "quest_description qst_2",
       "node_text bd_1",
       "node_on_enter bd_2",
       "node_text bd_2",

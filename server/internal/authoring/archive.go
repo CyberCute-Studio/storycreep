@@ -308,7 +308,7 @@ func readme(m Manifest) string {
 	if m.Source.Kind == "release" {
 		line("The content is release %s, whose files are under `release/`, byte for byte as its build stored", m.Source.Version)
 		line("them. A release holds only what a game needs, so this archive has **no folders, no descriptions of")
-		line("components, and none of the other data that only the draft holds**.")
+		line("components, no quests, and none of the other data that only the draft holds**.")
 		if m.Profile == ProfileFull {
 			line("")
 			line("Comments, play states, and annotations are those of the project when the archive was made, about")

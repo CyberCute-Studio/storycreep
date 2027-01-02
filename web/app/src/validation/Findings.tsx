@@ -56,7 +56,7 @@ export function useFindingNames(
   };
 }
 
-/** Returns where finding is, of what it is about, and of which field: a node of its board, a choice or an output of one, a board, a variable, a component's description, or the project's entry. */
+/** Returns where finding is, of what it is about, and of which field: a node of its board, a choice or an output of one, a board, a variable, a component's or a quest's description, or the project's entry. */
 export function whereText(
   t: TFunction,
   finding: Finding,

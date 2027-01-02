@@ -19,7 +19,7 @@
 // its ID (writer.resolve). What the format does not hold stays as the draft
 // has it: the folders and what is in them, the places of the boards, the
 // variables, and the components, the descriptions of boards and components,
-// colours, sizes, annotations, comments, and mutes (AC3).
+// colours, sizes, quests, annotations, comments, and mutes (AC3).
 //
 // The client that restores has shown the user the diff and had it confirmed,
 // which the command holds it to: it names the content hash of the draft that

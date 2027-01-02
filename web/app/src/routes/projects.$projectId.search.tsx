@@ -85,7 +85,8 @@ function searchQuery(projectId: string, q: string, type: Kind | undefined) {
 // by its node, which the canvas selects and shows whole, as a usage list's
 // site does (plan item 61), a variable or a component in its panel, and a
 // comment, which has no title, by what its thread is on, where its comments
-// show (plan item 74), as the project's list of comments links to it.
+// show (plan item 74), as the project's list of comments links to it. A
+// quest has no link, as it has no page until plan item 145.
 // The search's command, Ctrl+/ on every platform, gives the field the focus here,
 // and opens the page with the focus in it from the project's other pages
 // (FR-EDIT-10).

@@ -73,7 +73,8 @@ type Rule struct {
 	Severity Severity
 	// Entity is the kind of entity that the rule's findings are about, or
 	// zero for ref_dangling, whose findings are about whatever holds the
-	// reference: a node, a connection, a component, a board, or the project.
+	// reference: a node, a connection, a component, a quest, a board, or the
+	// project.
 	Entity  ids.Kind
 	message i18n.Key
 }
