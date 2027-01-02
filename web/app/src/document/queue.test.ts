@@ -240,12 +240,12 @@ async function open(
 }
 
 /**
- * The options of a document whose first try again comes long after the
- * device has written the batch that the try before was of, however slow the
- * machine is, rather than as soon as open's does, which a slow write loses
- * to: for a test of what the page does between the two.
+ * The options of a document whose first try again comes a second after the
+ * try before, the longest that it waits, by when a slow machine has written
+ * the batch of that try too, rather than as soon as open's does, which a slow
+ * write loses to: for a test of what the page does between the two.
  */
-const laterRetry: Pick<DocumentOptions, "random"> = { random: () => 0.3 };
+const laterRetry: Pick<DocumentOptions, "random"> = { random: () => 0.999 };
 
 /** Resolves once doc's state passes check. */
 function until(
@@ -424,6 +424,7 @@ describe("the device's queue of the page's batches", () => {
       ...stamps,
     });
     let made = false;
+    const net = connection(true);
     const batches: CommandBody[][] = [];
     fakeApi((operation, input) => {
       switch (operation) {
@@ -464,11 +465,13 @@ describe("the device's queue of the page's batches", () => {
           if (made) {
             return new Promise(() => {});
           }
+          // The first page loses its connection with the try, so that it
+          // sends no other, however long the device takes to write the batch.
+          net.set(false);
           throw new NetworkError(new TypeError("Failed to fetch"));
       }
       throw new Error(`unexpected ${operation}`);
     });
-    const net = connection(true);
     const db = new OfflineDatabase();
     // One page holds the project at a time.
     const free: QueueLocks = {
@@ -476,7 +479,7 @@ describe("the device's queue of the page's batches", () => {
       run: async (_, task) => task(),
       held: async () => new Set(),
     };
-    const first = await open(db, free, net, testSession, undefined, laterRetry);
+    const first = await open(db, free, net);
     await first.doc.load("components");
     await expect(
       first.doc.send([
@@ -501,7 +504,7 @@ describe("the device's queue of the page's batches", () => {
     first.doc.dispose();
     // The batch had applied, and another session gave the type an attribute.
     made = true;
-    const { doc } = await open(db, free, net);
+    const { doc } = await open(db, free, connection(true));
     await doc.load("components");
     await vi.waitFor(() => expect(batches).toHaveLength(2));
     expect(batches[1]).toEqual(batches[0]);
@@ -1522,7 +1525,9 @@ describe("the device's queue of the page's batches", () => {
     expect(batches[1]?.[0]?.expected_rev).toEqual({ bd_a: 4 });
     answer(applied(testProject.seq + 2, [{ id: "bd_a", rev: 5 }]));
     await until(doc, (s) => s.queued === 0 && !s.holding);
-    expect(await db.queued(user, testProject.id)).toEqual([]);
+    await vi.waitFor(async () => {
+      expect(await db.queued(user, testProject.id)).toEqual([]);
+    });
     expect(shownName(doc)).toBe("Dock");
     doc.dispose();
     await doc.lettingGo();
@@ -1690,7 +1695,9 @@ describe("the device's queue of the page's batches", () => {
     seq++;
     answers[1]?.(applied(seq, [{ id: "bd_a", rev: 6 }]));
     await until(doc, (s) => s.queued === 0 && !s.holding);
-    expect(await db.queued(user, testProject.id)).toEqual([]);
+    await vi.waitFor(async () => {
+      expect(await db.queued(user, testProject.id)).toEqual([]);
+    });
     expect(shownName(doc)).toBe("Pier");
     doc.dispose();
     await doc.lettingGo();

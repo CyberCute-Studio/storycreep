@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { newId } from "@storycreep/shared/ids";
 import {
   canvasOf,
@@ -6,6 +6,7 @@ import {
   drawn,
   makeBoard,
   makeProject,
+  nextFrames,
   onPage,
   pointOf,
   sentBatches,
@@ -54,6 +55,23 @@ async function openBoard(
 /** The middle of the node of the grid's col and row, 240 by 128 at 320 by 200 apart. */
 function middleOf(col: number, row: number) {
   return { x: col * 320 + 120, y: row * 200 + 64 };
+}
+
+/**
+ * Scrolls the page, as the user does, until its window shows but the last
+ * 200 pixels of canvas, on which the editor of an element's text has just
+ * had the focus. The editor looks at what the window shows of the canvas as
+ * the focus comes into it, and again in the page's next frame, and scrolls
+ * the page to the canvas where that is too little. No user scrolls before
+ * that frame, but a test does on a machine that draws its frames late, as
+ * one whose screen is off, and the editor would then take the scroll back:
+ * so the frame is waited for first.
+ */
+async function showLittleOf(canvas: Locator): Promise<void> {
+  await nextFrames(canvas.page());
+  await canvas.evaluate((el) => {
+    window.scrollBy(0, el.getBoundingClientRect().bottom - 200);
+  });
 }
 
 /** Returns the position of the node of id, as the server has it. */
@@ -334,9 +352,7 @@ test.describe("a board's canvas, editing its nodes", () => {
       await page.keyboard.type(words);
       // The user scrolls the page until its window shows but the canvas's last
       // 200 pixels, less than the page scrolls into view as the editor opens.
-      await canvas.evaluate((el) => {
-        window.scrollBy(0, el.getBoundingClientRect().bottom - 200);
-      });
+      await showLittleOf(canvas);
       // The editor is as low as what is left of the canvas, and scrolls: its
       // buttons are at its end.
       await expect
@@ -368,12 +384,7 @@ test.describe("a board's canvas, editing its nodes", () => {
         await page.mouse.down();
         // A press lasts for some frames, in which nothing moves the button
         // from under it.
-        await page.evaluate(
-          () =>
-            new Promise((done) =>
-              requestAnimationFrame(() => requestAnimationFrame(done)),
-            ),
-        );
+        await nextFrames(page);
         expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
         await page.mouse.up();
       }
@@ -425,9 +436,7 @@ test.describe("a board's canvas, editing its nodes", () => {
     });
     await expect(text).toBeFocused();
     await page.keyboard.type("The lamp is lit. ");
-    await canvas.evaluate((el) => {
-      window.scrollBy(0, el.getBoundingClientRect().bottom - 200);
-    });
+    await showLittleOf(canvas);
     await expect
       .poll(() => editor.evaluate((el) => el.clientHeight))
       .toBeLessThan(200);

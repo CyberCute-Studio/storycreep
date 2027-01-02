@@ -185,6 +185,16 @@ export async function viewOf(canvas: Locator): Promise<View> {
   return { x, y, zoom };
 }
 
+/** Waits for page's next frame and the one after it, and so until page has done what it had put off until its next one. */
+export async function nextFrames(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+}
+
 /**
  * Returns what canvas shows once it has stopped moving, as after the
  * animation of a zoom or a fit, which a test that reads it waits for: the
@@ -198,12 +208,7 @@ export async function settled(canvas: Locator): Promise<View> {
   let last = await viewOf(canvas);
   for (let tries = 0; tries < 20; tries++) {
     await canvas.page().waitForTimeout(300);
-    await canvas.evaluate(
-      () =>
-        new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        ),
-    );
+    await nextFrames(canvas.page());
     const now = await viewOf(canvas);
     if (now.x === last.x && now.y === last.y && now.zoom === last.zoom) {
       return now;
