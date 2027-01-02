@@ -36,7 +36,8 @@
 // its components hold, which restoring it brings back. The purge deletes
 // each once its time in the trash has passed, a type once it holds no component
 // either. The reads of what is not in the trash read the live views,
-// live_component_type, live_attribute_def, and live_component.
+// live_component_type, live_attribute_def, and live_component, but for the
+// definitions of a type, which are read of one in the trash too (typesOf).
 //
 // Every command needs project:write of an API token (FR-AUTH-04), and the
 // actor's role on the project "Manage variables, components, component
@@ -136,7 +137,7 @@ type ComponentType struct {
 	Key        string      `json:"key" doc:"The type's key: an identifier of the expression language (PRD §5.8.1), unique among the project's types that are not in its trash"`
 	Name       string      `json:"name" doc:"The type's name, as Character"`
 	Icon       string      `json:"icon" enum:"none,person,group,item,location,event,book,star,heart,key,gem,shield,flag,tag" doc:"The type's icon, a name that the web app shows a glyph for, or none"`
-	Attributes []Attribute `json:"attributes" nullable:"false" doc:"The type's attribute definitions that are not in the project's trash, in their order: by their order, compared by its bytes, then by their IDs without the prefix, atr_, compared by their bytes too (package orderkey)"`
+	Attributes []Attribute `json:"attributes" nullable:"false" doc:"The type's attribute definitions that are not in the project's trash, in their order: by their order, compared by its bytes, then by their IDs without the prefix, atr_, compared by their bytes too (package orderkey). An answer of revision_conflict for a type in the trash shows those that are there with it alone, which come back with it."`
 	Rev        int64       `json:"rev" doc:"The type's revision, which every change of it increments, and which a change expects with expected_rev. A change of one of its attribute definitions changes the definition's revision, not the type's."`
 	// DeletedAt is set while the type is in the project's trash, which only
 	// an answer of revision_conflict shows.
@@ -299,8 +300,10 @@ func componentsOf(ctx context.Context, q *queries.Queries, rows []queries.Compon
 }
 
 // typesOf returns the types rows as the API shows them, with their attribute
-// definitions that are not in the trash, which it reads in q's transaction,
-// in the order of rows.
+// definitions that are not deleted on their own, which it reads in q's
+// transaction, in the order of rows: of a type in the trash, those that are
+// there with it alone, which come back with it, each with the type's
+// deleted_at, as an answer of revision_conflict shows it.
 func typesOf(ctx context.Context, q *queries.Queries, rows []queries.ComponentType) ([]ComponentType, error) {
 	if len(rows) == 0 {
 		return nil, nil
@@ -316,15 +319,18 @@ func typesOf(ctx context.Context, q *queries.Queries, rows []queries.ComponentTy
 	}
 	attrs := map[ids.UUID][]Attribute{}
 	for _, d := range defs {
-		a, err := attributeOf(queries.AttributeDef(d.LiveAttributeDef))
+		a, err := attributeOf(d.AttributeDef)
 		if err != nil {
 			return nil, err
 		}
-		attrs[d.LiveAttributeDef.ComponentTypeID.Bytes] = append(attrs[d.LiveAttributeDef.ComponentTypeID.Bytes], a)
+		attrs[d.AttributeDef.ComponentTypeID.Bytes] = append(attrs[d.AttributeDef.ComponentTypeID.Bytes], a)
 	}
 	out := make([]ComponentType, len(rows))
 	for i, t := range rows {
 		out[i] = typeOf(t, attrs[t.ID.Bytes])
+		for j := range out[i].Attributes {
+			out[i].Attributes[j].DeletedAt = out[i].DeletedAt
+		}
 	}
 	return out, nil
 }

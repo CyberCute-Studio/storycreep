@@ -1250,13 +1250,16 @@ func TestRichText(t *testing.T) {
 
 // TestRevisionConflict checks that a batch that expects a stale revision of a
 // component is answered with its current state, its values and its
-// description among it, and that of a definition of a type in the trash with
-// the type's deletion.
+// description among it; and that, for a type in the trash, the state of a
+// definition that is there with it says when it went there, as its type did,
+// in the type's state as in its own, and the type's leaves out a definition
+// that was deleted before it.
 func TestRevisionConflict(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	ship := f.newType(t, "Ship", nil)
 	add, trust := newAttribute(ship, "Trust", value.Int, map[string]any{"default": 4})
+	addMast, mast := newAttribute(ship, "Mast", value.Bool, nil)
 	c, elara := newComponent(ship, "Elara", nil)
 	// The definition added after the component changes it too.
 	f.must(t, c, add)
@@ -1277,17 +1280,47 @@ func TestRevisionConflict(t *testing.T) {
 		string(state.Attributes[trust]) != "4" || len(state.Description) == 0 {
 		t.Errorf("the conflict holds %s, %v", conflict.Conflicts[0].State, err)
 	}
-	f.must(t, cmd{component.Delete, map[string]any{"id": elara}}, cmd{component.DeleteType, map[string]any{"id": ship}})
-	raw, _ = json.Marshal(map[string]any{"id": trust, "name": "Faith"})
-	_, err = f.pipeline.Apply(context.Background(), f.actor(), f.project, []commands.Command{{ID: ids.New(),
-		Type: component.RenameAttribute, Payload: raw, ExpectedRev: map[commands.Ref]int64{
-			{Kind: ids.AttributeDef, ID: decodeID(t, ids.AttributeDef, trust)}: 7}}})
-	var attr struct {
-		DeletedAt *time.Time `json:"deleted_at"`
+	// states returns the states of the type and of its definition trust, as
+	// the answers of batches against stale revisions of them hold them.
+	states := func() (component.ComponentType, component.Attribute) {
+		t.Helper()
+		var ct component.ComponentType
+		var attr component.Attribute
+		for _, stale := range []struct {
+			typ    commands.Type
+			kind   ids.Kind
+			entity string
+			state  any
+		}{{component.RenameType, ids.ComponentType, ship, &ct}, {component.RenameAttribute, ids.AttributeDef, trust, &attr}} {
+			raw, _ := json.Marshal(map[string]any{"id": stale.entity, "name": "Faith"})
+			_, err := f.pipeline.Apply(context.Background(), f.actor(), f.project, []commands.Command{{ID: ids.New(),
+				Type: stale.typ, Payload: raw, ExpectedRev: map[commands.Ref]int64{
+					{Kind: stale.kind, ID: decodeID(t, stale.kind, stale.entity)}: 99}}})
+			if !errors.As(err, &conflict) || len(conflict.Conflicts) != 1 {
+				t.Fatalf("%s against a stale revision: %v", stale.typ, err)
+			}
+			if err := json.Unmarshal(conflict.Conflicts[0].State, stale.state); err != nil {
+				t.Fatalf("%s against a stale revision is answered with %s: %v", stale.typ, conflict.Conflicts[0].State, err)
+			}
+		}
+		return ct, attr
 	}
-	if !errors.As(err, &conflict) || len(conflict.Conflicts) != 1 ||
-		json.Unmarshal(conflict.Conflicts[0].State, &attr) != nil || attr.DeletedAt == nil {
-		t.Errorf("the conflict of a definition of a type in the trash: %v", err)
+	f.must(t, addMast, cmd{component.DeleteAttribute, map[string]any{"id": mast}})
+	ct, attr := states()
+	if ct.DeletedAt != nil || len(ct.Attributes) != 1 || ct.Attributes[0].ID != trust ||
+		ct.Attributes[0].DeletedAt != nil || attr.ID != trust || attr.DeletedAt != nil {
+		t.Errorf("the conflicts hold %+v and %+v, want the type with the definition %s alone", ct, attr, trust)
+	}
+	f.must(t, cmd{component.Delete, map[string]any{"id": elara}}, cmd{component.DeleteType, map[string]any{"id": ship}})
+	ct, attr = states()
+	if ct.DeletedAt == nil || len(ct.Attributes) != 1 || ct.Attributes[0].ID != trust {
+		t.Fatalf("the conflict of a type in the trash holds %+v, want it there, with the definition %s alone", ct, trust)
+	}
+	for in, a := range map[string]component.Attribute{"the type's": ct.Attributes[0], "its own": attr} {
+		if a.DeletedAt == nil || !a.DeletedAt.Equal(*ct.DeletedAt) {
+			t.Errorf("by %s state, the definition went to the trash at %v, want %v, as its type did", in, a.DeletedAt,
+				ct.DeletedAt)
+		}
 	}
 }
 
@@ -1475,6 +1508,17 @@ func TestComponentIsolation(t *testing.T) {
 				WorkspaceID: uuid(target.ID), ProjectID: uuid(target.Rows["project"]),
 				ID: uuid(target.Rows["attribute_def"])})
 			return one(row.AttributeDef.ID, err)
+		}},
+		{Name: "a type's attribute definitions", Run: func(ctx context.Context, tx pgx.Tx,
+			target *isolationtest.Workspace) ([]ids.UUID, error) {
+			rows, err := queries.New(tx).TypeAttributeDefs(ctx, queries.TypeAttributeDefsParams{
+				WorkspaceID: uuid(target.ID), ProjectID: uuid(target.Rows["project"]),
+				TypeIds: []pgtype.UUID{uuid(target.Rows["component_type"])}})
+			var out []ids.UUID
+			for _, r := range rows {
+				out = append(out, r.AttributeDef.ID.Bytes)
+			}
+			return out, err
 		}},
 		{Name: "a definition's values", Run: func(ctx context.Context, tx pgx.Tx,
 			target *isolationtest.Workspace) ([]ids.UUID, error) {

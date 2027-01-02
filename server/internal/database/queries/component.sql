@@ -5,7 +5,8 @@
 -- these queries read of the project's components stays as it is until the
 -- batch changes it. What is not in the project's trash is read through the
 -- live views, live_component_type, live_attribute_def, and live_component
--- (package trash).
+-- (package trash), but for the attribute definitions of given types, which
+-- TypeAttributeDefs reads of a type in the trash too.
 
 -- name: InsertComponentType :exec
 -- InsertComponentType adds a component type.
@@ -142,11 +143,14 @@ SELECT id, rev FROM attribute_def
 WHERE workspace_id = @workspace_id AND project_id = @project_id AND id = ANY(@ids::uuid[]);
 
 -- name: TypeAttributeDefs :many
--- TypeAttributeDefs returns the attribute definitions that are not in the
--- trash of the project's types whose IDs are among type_ids, by their types,
--- each type's in their order: by their orders, then by their IDs.
-SELECT sqlc.embed(live_attribute_def) FROM live_attribute_def
+-- TypeAttributeDefs returns the attribute definitions of the project's types
+-- whose IDs are among type_ids that are not deleted on their own, by their
+-- types, each type's in their order: by their orders, then by their IDs. They
+-- are those that are not in the trash, of a type that is not, and those that
+-- are there with it alone, which come back with it, of a type in the trash.
+SELECT sqlc.embed(attribute_def) FROM attribute_def
 WHERE workspace_id = @workspace_id AND project_id = @project_id AND component_type_id = ANY(@type_ids::uuid[])
+    AND deleted_at IS NULL
 ORDER BY component_type_id, "order", id;
 
 -- name: TypeDeletedAttributeDefs :many
