@@ -1572,7 +1572,7 @@ Each Phase 1.1 item depends on 139 (the v1 exit review) as a phase gate, plus an
 **Done when:** `pnpm docs:check` passes with every requirement of v1.1 in the coverage matrix, and fails on one without a row.
 
 ### 141. Quests and tasks on the server
-**Status:** todo · **Depends on:** 139, 140
+**Status:** done ([#194](https://github.com/CyberCute-Studio/storycreep/pull/194)) · **Depends on:** 139, 140
 **PRD:** FR-QUEST-01, FR-PROJ-01 (quests), FR-PROJ-03 (quests), FR-PROJ-06 (quests), FR-DATA-01 (quests in an archive), FR-DEP-01 (a quest's description), FR-DEP-03 (`ref_dangling` of a quest), FR-COMP-04 and FR-VAR-04 (a quest's description), §5.2 prefixes `qst_` and `tsk_`, §5.3 `quest` and `quest_task`, §5.6 (N158)
 - Tables with row-level security (migration 00057), commands with their inverses, and REST reads for quests and tasks (`server/internal/quest`), with folders and order, keys derived from names (`server/internal/keys`, which the components share), and the two limits. §5.6's row for variables and components covers quests.
 - A quest's description as rich text, whose references are in the usage lists and hold up the guarded deletions. A board's variable that it shows is stored, and is the error `ref_dangling`.
