@@ -4,6 +4,7 @@ import {
   drawn,
   makeBoard,
   makeProject,
+  nextFrames,
   onPage,
   settled,
   type TestBoard,
@@ -505,12 +506,7 @@ test.describe("a board's canvas", () => {
     // At once, the frame after the press shows where the fit goes, and the
     // frames after it, which an animation would go on in, move nothing.
     await fitContent();
-    await page.evaluate(
-      () =>
-        new Promise((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(resolve)),
-        ),
-    );
+    await nextFrames(page);
     expect(await zooms()).toBe(1);
   });
 
